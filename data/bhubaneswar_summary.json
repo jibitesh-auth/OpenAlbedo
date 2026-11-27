@@ -1,0 +1,33 @@
+{
+  "city": "Bhubaneswar",
+  "total_buildings_evaluated": 50,
+  "meteorological_conditions": {
+    "t_amb_c": 41.5,
+    "rh_amb_percent": 55.0,
+    "i_solar_w_m2": 920.0
+  },
+  "scenarios": {
+    "Scenario_I_All_Compatible": {
+      "description": "Full citywide deployment across all structurally and geometrically safe rooftops.",
+      "retrofitted_buildings_count": 40,
+      "total_effective_cool_area_m2": 12729.9,
+      "citywide_air_temperature_drop_c": 1.018
+    },
+    "Scenario_II_Efficiency_Priority": {
+      "description": "Top 10% largest rooftops capturing maximum sensible heat mitigation per municipal rupee.",
+      "retrofitted_buildings_count": 5,
+      "total_effective_cool_area_m2": 4511.4,
+      "citywide_air_temperature_drop_c": 0.361
+    },
+    "Scenario_III_Humanitarian_Equity": {
+      "description": "Top 10% highest wet-bulb indoor stress zones (informal tin roof settlements).",
+      "retrofitted_buildings_count": 5,
+      "total_effective_cool_area_m2": 4511.4,
+      "citywide_air_temperature_drop_c": 0.361
+    }
+  },
+  "performance": {
+    "total_elapsed_seconds": 0.1,
+    "throughput_buildings_per_sec": 4823.1
+  }
+}
