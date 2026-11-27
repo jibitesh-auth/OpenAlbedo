@@ -8,7 +8,19 @@ Usage:
 """
 
 import argparse
-from openalbedo.ingestion.geonames import GeoNamesStore
+import importlib.util
+from pathlib import Path
+
+
+def _load_geonames_store():
+    """Load GeoNamesStore directly without triggering heavy geospatial __init__ imports."""
+    mod_path = Path(__file__).resolve().parents[1] / "openalbedo" / "ingestion" / "geonames.py"
+    spec = importlib.util.spec_from_file_location("openalbedo_geonames_standalone", mod_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not load {mod_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.GeoNamesStore
 
 
 def main():
@@ -16,6 +28,7 @@ def main():
     parser.add_argument("--country", default="IN", help="Country code (e.g. IN, US, FR) or 'allCountries'")
     args = parser.parse_args()
 
+    GeoNamesStore = _load_geonames_store()
     store = GeoNamesStore()
     print(f"Downloading & indexing GeoNames ({args.country}) into {store.db_path} ...")
     stats = store.ingest_country_dump(args.country)
