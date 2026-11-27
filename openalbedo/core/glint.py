@@ -1,0 +1,216 @@
+"""
+Specular Glint Inversion and Diurnal Solar Modeling Engine.
+
+This module implements the non-Lambertian microfacet optics and solar position
+astronomy derived by Jibitesh Kumar Mishra and Ankita Singh in Research Update #13:
+1. Microfacet Cook-Torrance Specular BRDF (Beckmann D, Schlick Fresnel F, Geometric Masking G)
+2. Directional Specular Glint Inversion (eliminates the "Shiny Metal Roof Illusion")
+3. NOAA Solar Position Algorithm (SPA) for solar vectors at any overpass time
+4. Peak 2:00 PM Clear-Sky Irradiance Extrapolation and Microclimate Cooling (ACE)
+"""
+
+import math
+import numpy as np
+from typing import Tuple, NamedTuple
+
+
+class GlintCorrectionResult(NamedTuple):
+    i_obs: float            # Normalized observed intensity (0 to 1)
+    i_spec: float           # Modeled directional specular glint intensity
+    i_diffuse: float        # Recovered diffuse reflection intensity
+    scale_factor: float     # Multi-spectral RGB correction factor s
+    alpha_surface: float    # True physical surface albedo (clamped to min 0.10)
+    is_glint_flagged: bool  # Whether specular contribution exceeded significance threshold
+
+
+def calculate_half_vector(solar_vector: np.ndarray, view_vector: np.ndarray) -> np.ndarray:
+    """
+    Computes normalized halfway vector H = normalize(L + V).
+    Maximum specular reflection occurs when surface normal N aligns with H.
+    """
+    total = solar_vector + view_vector
+    norm = np.linalg.norm(total)
+    if norm < 1e-9:
+        return np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    return total / norm
+
+
+def cook_torrance_specular_brdf(
+    normal: np.ndarray,
+    solar_vector: np.ndarray,
+    view_vector: np.ndarray,
+    roughness_m: float = 0.15,
+    refractive_index_n: float = 1.85,
+) -> float:
+    """
+    Computes the Cook-Torrance microfacet specular BRDF:
+    f_spec = (D * F * G) / [4 * (N . L) * (N . V)]
+
+    Where:
+    - D: Beckmann Microfacet Normal Distribution Function
+    - F: Schlick's Approximation of Fresnel Reflectance
+    - G: Geometric Shadowing and Masking Function
+    """
+    n = normal / np.linalg.norm(normal)
+    l = solar_vector / np.linalg.norm(solar_vector)
+    v = view_vector / np.linalg.norm(view_vector)
+
+    n_dot_l = float(np.dot(n, l))
+    n_dot_v = float(np.dot(n, v))
+
+    # Surface points away from light or sensor
+    if n_dot_l <= 1e-6 or n_dot_v <= 1e-6:
+        return 0.0
+
+    h = calculate_half_vector(l, v)
+    n_dot_h = max(1e-6, min(1.0, float(np.dot(n, h))))
+    v_dot_h = max(1e-6, min(1.0, float(np.dot(v, h))))
+
+    # 1. Beckmann Normal Distribution (D)
+    cos_alpha = n_dot_h
+    sin_alpha = math.sqrt(max(0.0, 1.0 - cos_alpha * cos_alpha))
+    tan_alpha = sin_alpha / cos_alpha
+    m_sq = roughness_m * roughness_m
+    d_exponent = -(tan_alpha * tan_alpha) / m_sq
+    d_distribution = (1.0 / (math.pi * m_sq * (cos_alpha ** 4))) * math.exp(d_exponent)
+
+    # 2. Schlick Fresnel Reflectance (F)
+    f0 = ((refractive_index_n - 1.0) / (refractive_index_n + 1.0)) ** 2
+    f_fresnel = f0 + (1.0 - f0) * ((1.0 - v_dot_h) ** 5)
+
+    # 3. Geometric Shadowing & Masking (G)
+    g1 = (2.0 * n_dot_h * n_dot_v) / v_dot_h
+    g2 = (2.0 * n_dot_h * n_dot_l) / v_dot_h
+    g_geometry = min(1.0, max(0.0, g1), max(0.0, g2))
+
+    # Cook-Torrance Specular Quotient
+    denominator = 4.0 * n_dot_l * n_dot_v
+    return (d_distribution * f_fresnel * g_geometry) / denominator
+
+
+def invert_specular_glint(
+    observed_intensity: float,
+    alpha_base: float,
+    normal: np.ndarray,
+    solar_vector: np.ndarray,
+    view_vector: np.ndarray,
+    roughness_m: float = 0.15,
+    ks: float = 0.65,
+    refractive_index_n: float = 1.85,
+    significance_threshold: float = 0.05,
+    min_physical_albedo: float = 0.10,
+) -> GlintCorrectionResult:
+    """
+    Evaluates specular reflection and subtracts modeled solar flash:
+    I_spec = ks * f_spec * (N . L)
+    I_diffuse = max(0, I_obs - I_spec)
+    alpha_surface = max(0.10, alpha_base - I_spec)
+    """
+    n = normal / np.linalg.norm(normal)
+    l = solar_vector / np.linalg.norm(solar_vector)
+    n_dot_l = max(0.0, float(np.dot(n, l)))
+
+    f_spec = cook_torrance_specular_brdf(
+        normal=n,
+        solar_vector=l,
+        view_vector=view_vector,
+        roughness_m=roughness_m,
+        refractive_index_n=refractive_index_n,
+    )
+
+    i_spec = ks * f_spec * n_dot_l
+    is_flagged = i_spec > significance_threshold
+
+    if is_flagged:
+        i_diffuse = max(0.0, observed_intensity - i_spec)
+        scale_factor = i_diffuse / (observed_intensity + 1e-6)
+        alpha_surface = max(min_physical_albedo, alpha_base - i_spec)
+    else:
+        i_diffuse = observed_intensity
+        scale_factor = 1.0
+        alpha_surface = alpha_base
+
+    return GlintCorrectionResult(
+        i_obs=observed_intensity,
+        i_spec=i_spec,
+        i_diffuse=i_diffuse,
+        scale_factor=scale_factor,
+        alpha_surface=alpha_surface,
+        is_glint_flagged=is_flagged,
+    )
+
+
+def compute_solar_position(
+    latitude_deg: float,
+    day_of_year: int,
+    solar_hour: float = 14.0,  # 2:00 PM standard afternoon peak
+) -> Tuple[float, float, np.ndarray]:
+    """
+    Computes solar geometry using standard NOAA Solar Position equations:
+    - Hour angle: omega = 15.0 * (solar_hour - 12.0) degrees (at 2:00 PM, omega = +30 deg)
+    - Solar declination: delta = 23.45 * sin(2*pi/365 * (day - 81))
+    - Zenith angle: cos(theta_z) = sin(phi)*sin(delta) + cos(phi)*cos(delta)*cos(omega)
+
+    Returns:
+    (zenith_deg, azimuth_deg, solar_unit_vector)
+    """
+    phi = math.radians(latitude_deg)
+    delta = math.radians(23.45 * math.sin(math.radians((360.0 / 365.0) * (day_of_year - 81))))
+    omega = math.radians(15.0 * (solar_hour - 12.0))
+
+    cos_theta_z = math.sin(phi) * math.sin(delta) + math.cos(phi) * math.cos(delta) * math.cos(omega)
+    cos_theta_z = max(-1.0, min(1.0, cos_theta_z))
+    theta_z = math.acos(cos_theta_z)
+
+    # Solar Azimuth Angle
+    sin_theta_z = math.sin(theta_z)
+    if sin_theta_z > 1e-5:
+        cos_azimuth = (math.sin(delta) * math.cos(phi) - math.cos(delta) * math.sin(phi) * math.cos(omega)) / sin_theta_z
+        cos_azimuth = max(-1.0, min(1.0, cos_azimuth))
+        azimuth = math.acos(cos_azimuth)
+        if omega > 0:
+            azimuth = 2.0 * math.pi - azimuth
+    else:
+        azimuth = 0.0
+
+    # 3D Unit Solar Vector L pointing toward the solar disc
+    # Coordinate system: [East, North, Up]
+    l_x = math.sin(theta_z) * math.sin(azimuth)
+    l_y = math.sin(theta_z) * math.cos(azimuth)
+    l_z = math.cos(theta_z)
+    solar_vector = np.array([l_x, l_y, l_z], dtype=np.float64)
+    solar_vector /= np.linalg.norm(solar_vector)
+
+    return math.degrees(theta_z), math.degrees(azimuth), solar_vector
+
+
+def calc_peak_solar_irradiance(
+    cos_theta_z: float,
+    i0: float = 1361.0,
+    tau_b: float = 0.70,
+    tau_d: float = 0.18,
+) -> float:
+    """
+    Estimates 2:00 PM clear-sky global horizontal solar irradiance:
+    G_peak = I0 * tau_b * cos(theta_z) + I0 * tau_d
+    Typically ~950 to 1,050 W/m2 at solar noon/early afternoon.
+    """
+    if cos_theta_z <= 0:
+        return 0.0
+    return i0 * tau_b * cos_theta_z + i0 * tau_d
+
+
+def calc_albedo_cooling_effectiveness(
+    total_effective_cool_area_m2: float,
+    city_area_m2: float,
+    ace_factor: float = 4.0,
+) -> float:
+    """
+    Computes ambient urban air temperature reduction:
+    Delta_T = 4.0 * [Total Effective Cool Area / City Area]
+    Based on the empirical sensitivity of 0.4 C cooling per 0.10 increase in citywide albedo.
+    """
+    if city_area_m2 <= 0:
+        return 0.0
+    delta_city_albedo = total_effective_cool_area_m2 / city_area_m2
+    return ace_factor * delta_city_albedo
