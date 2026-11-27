@@ -1,0 +1,30 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Large geospatial Parquet / SQLite / PMTiles downloads (cloud-hosted or generated via scripts/)
+data/*.parquet
+data/world_tiles/
+data/sovereign_tiles/
+data/*.db
+data/*.db-*
+data/*.sqlite*
+data/cnn_dataset/
+data/temp_*.geojson
+*.pmtiles
+*.osm.pbf
+*.tif
+*.tiff
+*.jar
+openalbedo/models/weights/resnet18_rooftop.pth
+
+# Environments & OS clutter
+.env
+.venv/
+venv/
+.DS_Store
+Thumbs.db
