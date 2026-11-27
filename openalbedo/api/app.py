@@ -1,0 +1,1006 @@
+"""
+OpenAlbedo FastAPI Production Service.
+
+Exposes RESTful endpoints for:
+1. Parcel-level satellite-to-indoor thermodynamic simulations
+2. Municipal portfolio batch processing (GeoJSON)
+3. Cool-roof deployment scenario generation (Scenarios I, II, III)
+4. Material prior and optical parameter registry
+"""
+
+import json
+import math
+import os
+from pathlib import Path
+from typing import List, Dict, Any, Optional
+import numpy as np
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from shapely.geometry import Polygon, mapping, shape
+
+from openalbedo.api.schemas import (
+    BuildingSimulationRequest,
+    BuildingSimulationResponse,
+    BatchSimulationRequest,
+    BatchSimulationResponse,
+    ScenarioSummary,
+    MaterialPriorInfo,
+    GlobalExploreRequest,
+    GlobalGeocodeResponse,
+    VectorBatchExploreRequest,
+    LiveCalibrationRequest,
+    LiveCalibrationResponse,
+    CommunityPlaceCreate,
+)
+from openalbedo.core.geometry import compute_polygon_area_m2, calculate_sky_view_factor
+from openalbedo.core.glint import compute_solar_position
+from openalbedo.engine.pipeline import OpenAlbedoPipeline, BuildingAssessment
+from openalbedo.engine.policy import screen_municipal_intervention
+from openalbedo.ingestion.community import CommunityMapStore
+from openalbedo.ingestion.fusion import LiveSatelliteFusionEngine
+from openalbedo.ingestion.gee import generate_sentinel2_gee_script
+from openalbedo.ingestion.geonames import GeoNamesStore
+from openalbedo.ingestion.osm import GlobalOSMClient, OSMBuildingFootprint
+from openalbedo.ingestion.overture import (
+    BHUBANESWAR_BBOX,
+    query_local_bhubaneswar_footprints,
+    fetch_remote_overture_footprints,
+    get_or_build_world_tile_footprints,
+    _classify_overture_row,
+)
+from openalbedo.models.cnn import RooftopMaterial, MATERIAL_PRIORS
+
+
+app = FastAPI(
+    title="OpenAlbedo API",
+    description=(
+        "High-Resolution Urban Reflection Explorer & Microclimate Simulator. "
+        "Democratizing sub-meter rooftop albedo, non-Lambertian glint inversion, "
+        "and CRIMS indoor wet-bulb heat stress simulation."
+    ),
+    version="0.1.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+
+# Enable CORS for browser visualization dashboards
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Mount Web UI static assets and templates
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+STATIC_DIR = WEB_DIR / "static"
+TEMPLATES_DIR = WEB_DIR / "templates"
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+# Global pipeline instance (lazy evaluation on startup)
+_pipeline: Optional[OpenAlbedoPipeline] = None
+
+
+def get_pipeline() -> OpenAlbedoPipeline:
+    global _pipeline
+    if _pipeline is None:
+        _pipeline = OpenAlbedoPipeline(backbone="mobilenet_v3_small", pretrained=False)
+    return _pipeline
+
+
+@app.get("/", tags=["General"])
+async def root():
+    return {
+        "platform": "OpenAlbedo",
+        "tagline": "Building Intelligence for Cooler Cities",
+        "version": "0.1.0",
+        "founders": ["Ankita Singh", "Jibitesh Kumar Mishra", "Antigravity"],
+        "docs": "/docs",
+        "dashboard": "/dashboard",
+    }
+
+
+@app.get("/dashboard", response_class=HTMLResponse, tags=["Visualization"])
+async def dashboard():
+    """Serves the OpenAlbedo 3D GPU Microclimate Simulator & Reflection Explorer."""
+    index_file = TEMPLATES_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(status_code=404, detail="Dashboard index template not found.")
+    return HTMLResponse(
+        content=index_file.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
+@app.get("/report", response_class=HTMLResponse, tags=["Visualization"])
+async def citywide_report_page():
+    """Serves the Bhubaneswar Full-City Heat Relief & Overture Microclimate Report."""
+    report_file = TEMPLATES_DIR / "report.html"
+    if not report_file.exists():
+        raise HTTPException(status_code=404, detail="Report template not found.")
+    return HTMLResponse(content=report_file.read_text(encoding="utf-8"))
+
+
+@app.get("/api/v1/reports/bhubaneswar", tags=["Reports"])
+async def get_bhubaneswar_report():
+    """Returns structured JSON analytics for the full Bhubaneswar Overture GeoParquet run."""
+    report_path = Path(__file__).resolve().parent.parent.parent / "data" / "bhubaneswar_citywide_report.json"
+    if not report_path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Citywide report JSON not generated yet. Run scripts/ingest_overture_bhubaneswar.py first.",
+        )
+    return json.loads(report_path.read_text(encoding="utf-8"))
+
+
+@app.get("/health", tags=["General"])
+async def health():
+    return {
+        "status": "healthy",
+        "engine": "OpenAlbedo Core & CRIMS",
+        "version": "0.1.0",
+    }
+
+
+@app.get("/api/v1/materials", response_model=List[MaterialPriorInfo], tags=["Materials"])
+async def list_materials():
+    """Returns the registered rooftop substrates and their physical thermodynamic priors."""
+    result = []
+    for material, prior in MATERIAL_PRIORS.items():
+        result.append(
+            MaterialPriorInfo(
+                material=material.value,
+                class_id=prior.class_id,
+                u_mat_w_m2k=prior.u_mat,
+                is_specular=prior.is_specular,
+                roughness_m=prior.roughness_m,
+                ks=prior.ks,
+                kd=prior.kd,
+                blocks_white_paint=prior.blocks_white_paint,
+                recommended_intervention=prior.recommended_intervention,
+            )
+        )
+    return result
+
+
+def parse_geojson_polygon(coords: List[List[List[float]]]) -> Polygon:
+    """Parses GeoJSON coordinate rings into a valid Shapely Polygon."""
+    if not coords or len(coords[0]) < 3:
+        raise ValueError("Polygon must contain at least 3 vertices in outer ring.")
+    
+    outer_ring = [(float(pt[0]), float(pt[1])) for pt in coords[0]]
+    holes = []
+    if len(coords) > 1:
+        for hole in coords[1:]:
+            holes.append([(float(pt[0]), float(pt[1])) for pt in hole])
+
+    poly = Polygon(outer_ring, holes)
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    return poly
+
+
+def map_assessment_to_response(
+    assessment: BuildingAssessment,
+    roof_area: float,
+) -> BuildingSimulationResponse:
+    return BuildingSimulationResponse(
+        building_id=assessment.building_id,
+        material=assessment.material.value,
+        material_confidence=float(assessment.material_confidence),
+        roof_area_m2=float(roof_area),
+        svf=float(assessment.svf),
+        baseline_albedo=float(assessment.baseline_albedo),
+        surface_albedo=float(assessment.surface_albedo),
+        is_specular_glint_removed=bool(assessment.is_specular_glint_removed),
+        baseline_indoor_temp_c=float(assessment.baseline_indoor_temp_c),
+        baseline_indoor_wet_bulb_c=float(assessment.baseline_indoor_wet_bulb_c),
+        indoor_wet_bulb_exceedance_c=float(assessment.indoor_wet_bulb_exceedance_c),
+        recommended_intervention=assessment.recommended_intervention,
+        target_albedo=float(assessment.target_albedo),
+        post_retrofit_indoor_temp_c=float(assessment.post_retrofit_indoor_temp_c),
+        post_retrofit_indoor_wet_bulb_c=float(assessment.post_retrofit_indoor_wet_bulb_c),
+        indoor_dry_bulb_relief_c=float(assessment.indoor_dry_bulb_relief_c),
+        indoor_wet_bulb_relief_c=float(assessment.indoor_wet_bulb_relief_c),
+        effective_cool_area_m2=float(assessment.effective_cool_area_m2),
+        priority_equity_rank_score=float(assessment.priority_equity_rank_score),
+    )
+
+
+@app.post(
+    "/api/v1/simulate/building",
+    response_model=BuildingSimulationResponse,
+    tags=["Simulation"],
+)
+async def simulate_single_building(request: BuildingSimulationRequest):
+    """
+    Evaluates a single building footprint through Tiers 1-4:
+    Rooftop material CNN, canyon gating, glint removal, and CRIMS thermodynamics.
+    """
+    try:
+        polygon = parse_geojson_polygon(request.geometry.coordinates)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid GeoJSON polygon coordinates: {str(e)}",
+        )
+
+    override_mat = None
+    if request.override_material:
+        matched = [m for m in RooftopMaterial if m.value.lower() == request.override_material.lower()]
+        if matched:
+            override_mat = matched[0]
+
+    pipeline = get_pipeline()
+    assessment = pipeline.evaluate_building(
+        building_id=request.building_id,
+        footprint_polygon=polygon,
+        height_m=request.height_m,
+        street_width_m=request.street_width_m,
+        observed_albedo=request.observed_albedo,
+        override_material=override_mat,
+        t_amb=request.t_amb,
+        rh_amb=request.rh_amb,
+        i_solar=request.i_solar,
+        ach=request.ach,
+    )
+
+    return map_assessment_to_response(assessment, compute_polygon_area_m2(polygon))
+
+
+@app.post(
+    "/api/v1/simulate/batch",
+    response_model=BatchSimulationResponse,
+    tags=["Simulation"],
+)
+async def simulate_batch_portfolio(request: BatchSimulationRequest):
+    """
+    Evaluates a collection of building footprints and generates the 3 global cool roof scenarios:
+    - Scenario I: All eligible buildings converted
+    - Scenario II: Top 10% largest buildings (Commercial / Large industrial)
+    - Scenario III: Top 10% highest indoor wet-bulb stress (Climate Equity Priority)
+    """
+    if not request.buildings:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Buildings list cannot be empty.",
+        )
+
+    pipeline = get_pipeline()
+    results: List[BuildingSimulationResponse] = []
+    total_effective_area = 0.0
+
+    for req in request.buildings:
+        try:
+            poly = parse_geojson_polygon(req.geometry.coordinates)
+        except Exception:
+            # Fallback square proxy if malformed
+            poly = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+
+        override_mat = None
+        if req.override_material:
+            matched = [m for m in RooftopMaterial if m.value.lower() == req.override_material.lower()]
+            if matched:
+                override_mat = matched[0]
+
+        assessment = pipeline.evaluate_building(
+            building_id=req.building_id,
+            footprint_polygon=poly,
+            height_m=req.height_m,
+            street_width_m=req.street_width_m,
+            observed_albedo=req.observed_albedo,
+            override_material=override_mat,
+            t_amb=req.t_amb,
+            rh_amb=req.rh_amb,
+            i_solar=req.i_solar,
+            ach=req.ach,
+        )
+        res = map_assessment_to_response(assessment, compute_polygon_area_m2(poly))
+        results.append(res)
+        total_effective_area += res.effective_cool_area_m2
+
+    total_buildings = len(results)
+    city_area = request.city_area_m2 or sum(b.roof_area_m2 for b in results) * 5.0  # Default ~20% roof fraction
+
+    # Scenario I: All buildings
+    scen_1_eff_area = sum(b.effective_cool_area_m2 for b in results)
+    scen_1_delta_albedo = scen_1_eff_area / city_area
+    scen_1_cooling = 4.0 * scen_1_delta_albedo
+
+    # Scenario II: Top 10% Largest buildings
+    sorted_by_area = sorted(results, key=lambda b: b.roof_area_m2, reverse=True)
+    top_10_count = max(1, int(math.ceil(total_buildings * 0.10)))
+    scen_2_buildings = sorted_by_area[:top_10_count]
+    scen_2_eff_area = sum(b.effective_cool_area_m2 for b in scen_2_buildings)
+    scen_2_delta_albedo = scen_2_eff_area / city_area
+    scen_2_cooling = 4.0 * scen_2_delta_albedo
+
+    # Scenario III: Top 10% Highest Wet-Bulb Stress (Heat Equity)
+    sorted_by_equity = sorted(results, key=lambda b: b.indoor_wet_bulb_exceedance_c, reverse=True)
+    scen_3_buildings = sorted_by_equity[:top_10_count]
+    scen_3_eff_area = sum(b.effective_cool_area_m2 for b in scen_3_buildings)
+    scen_3_delta_albedo = scen_3_eff_area / city_area
+    scen_3_cooling = 4.0 * scen_3_delta_albedo
+
+    scenarios = {
+        "Scenario_I": ScenarioSummary(
+            scenario_id="Scenario_I",
+            name="Universal Adoption",
+            description="All eligible rooftops converted to optimal cool coatings.",
+            buildings_retrofitted_count=total_buildings,
+            total_effective_cool_area_m2=float(scen_1_eff_area),
+            citywide_albedo_increase=float(scen_1_delta_albedo),
+            citywide_ambient_cooling_c=float(scen_1_cooling),
+            target_buildings_ids=[b.building_id for b in results],
+        ),
+        "Scenario_II": ScenarioSummary(
+            scenario_id="Scenario_II",
+            name="Large Footprint Prioritization",
+            description="Focuses solely on the top 10% largest buildings (high cost-effectiveness).",
+            buildings_retrofitted_count=len(scen_2_buildings),
+            total_effective_cool_area_m2=float(scen_2_eff_area),
+            citywide_albedo_increase=float(scen_2_delta_albedo),
+            citywide_ambient_cooling_c=float(scen_2_cooling),
+            target_buildings_ids=[b.building_id for b in scen_2_buildings],
+        ),
+        "Scenario_III": ScenarioSummary(
+            scenario_id="Scenario_III",
+            name="Climate Equity & Human Survival",
+            description="Prioritizes dwellings with the highest indoor wet-bulb stress exceedance.",
+            buildings_retrofitted_count=len(scen_3_buildings),
+            total_effective_cool_area_m2=float(scen_3_eff_area),
+            citywide_albedo_increase=float(scen_3_delta_albedo),
+            citywide_ambient_cooling_c=float(scen_3_cooling),
+            target_buildings_ids=[b.building_id for b in scen_3_buildings],
+        ),
+    }
+
+    citywide_summary = {
+        "total_evaluated_buildings": total_buildings,
+        "total_city_area_m2": float(city_area),
+        "average_baseline_indoor_dry_bulb_c": float(np.mean([b.baseline_indoor_temp_c for b in results])),
+        "average_baseline_indoor_wet_bulb_c": float(np.mean([b.baseline_indoor_wet_bulb_c for b in results])),
+        "max_indoor_wet_bulb_exceedance_c": float(np.max([b.indoor_wet_bulb_exceedance_c for b in results])),
+    }
+
+    return BatchSimulationResponse(
+        total_buildings=total_buildings,
+        results=results,
+        citywide_summary=citywide_summary,
+        scenarios=scenarios,
+    )
+
+
+_community_store: Optional[CommunityMapStore] = None
+_geonames_store: Optional[GeoNamesStore] = None
+SOVEREIGN_TILES_DIR = Path("data/sovereign_tiles")
+
+
+def get_community_store() -> CommunityMapStore:
+    global _community_store
+    if _community_store is None:
+        _community_store = CommunityMapStore()
+    return _community_store
+
+
+def get_geonames_store() -> GeoNamesStore:
+    global _geonames_store
+    if _geonames_store is None:
+        _geonames_store = GeoNamesStore()
+    return _geonames_store
+
+
+@app.get("/api/v1/map/sovereign-status", tags=["OpenAlbedo Sovereign Map"])
+async def get_sovereign_map_status():
+    """Reports self-hosted OpenAlbedo map data inventory (GeoNames, Community Atlas, World Tiles, PMTiles)."""
+    SOVEREIGN_TILES_DIR.mkdir(parents=True, exist_ok=True)
+    pmtiles_list = [
+        {"name": p.name, "size_mb": round(p.stat().st_size / (1024 * 1024), 2)}
+        for p in sorted(SOVEREIGN_TILES_DIR.glob("*.pmtiles"))
+    ]
+    world_tiles_dir = Path("data/world_tiles")
+    wt_count = len(list(world_tiles_dir.glob("tile_*.parquet"))) if world_tiles_dir.exists() else 0
+    return {
+        "cloud_only_mode": os.environ.get("OPENALBEDO_CLOUD_ONLY", "false").lower() in ("1", "true", "yes"),
+        "remote_pmtiles_url": os.environ.get("OPENALBEDO_REMOTE_PMTILES_URL", "").strip(),
+        "geonames_places": get_geonames_store().count_places(),
+        "community_places": len(get_community_store().list_places(limit=1000).get("features", [])),
+        "world_tiles_count": wt_count,
+        "pmtiles_archives": pmtiles_list,
+    }
+
+
+@app.api_route("/tiles/{archive_name}.pmtiles", methods=["GET", "HEAD"], tags=["OpenAlbedo Sovereign Map"])
+async def serve_sovereign_pmtiles(archive_name: str, request: Request):
+    """Native HTTP 206 Partial Content Range Server for self-hosted OpenAlbedo .pmtiles vector maps."""
+    safe_name = Path(archive_name).name
+    tile_file = SOVEREIGN_TILES_DIR / f"{safe_name}.pmtiles"
+    if not tile_file.exists() or not tile_file.is_file():
+        raise HTTPException(status_code=404, detail=f"Sovereign archive '{safe_name}.pmtiles' not found.")
+
+    file_size = tile_file.stat().st_size
+    base_headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Type": "application/vnd.pmtiles",
+        "Cache-Control": "public, max-age=86400",
+    }
+
+    if request.method == "HEAD":
+        base_headers["Content-Length"] = str(file_size)
+        return Response(status_code=200, headers=base_headers)
+
+    range_header = request.headers.get("range")
+    if range_header and range_header.startswith("bytes="):
+        try:
+            spec = range_header.replace("bytes=", "").split(",")[0].strip()
+            start_s, end_s = spec.split("-")
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else file_size - 1
+            start = max(0, min(start, file_size - 1))
+            end = max(start, min(end, file_size - 1))
+        except ValueError:
+            raise HTTPException(status_code=416, detail="Invalid Range header.")
+
+        length = end - start + 1
+        with open(tile_file, "rb") as f:
+            f.seek(start)
+            data = f.read(length)
+        base_headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+        base_headers["Content-Length"] = str(len(data))
+        return Response(content=data, status_code=206, headers=base_headers)
+
+    base_headers["Content-Length"] = str(file_size)
+    return Response(content=tile_file.read_bytes(), status_code=200, headers=base_headers)
+
+
+@app.get("/api/v1/community/places", tags=["OpenAlbedo Community Map"])
+async def list_community_places(
+    min_lon: Optional[float] = None,
+    min_lat: Optional[float] = None,
+    max_lon: Optional[float] = None,
+    max_lat: Optional[float] = None,
+):
+    """Returns GeoJSON FeatureCollection of dynamic community-mapped stores, colonies, and roofs."""
+    return get_community_store().list_places(min_lon=min_lon, min_lat=min_lat, max_lon=max_lon, max_lat=max_lat)
+
+
+@app.post("/api/v1/community/places", tags=["OpenAlbedo Community Map"])
+async def create_community_place(payload: CommunityPlaceCreate):
+    """Adds a new store, school, colony, or cool roof directly to OpenAlbedo's evolving global map."""
+    return get_community_store().add_place(
+        name=payload.name,
+        category=payload.category,
+        lat=payload.lat,
+        lon=payload.lon,
+        roof_material=payload.roof_material,
+        notes=payload.notes,
+    )
+
+
+@app.get("/api/v1/explore/suggest", tags=["Global Explorer"])
+async def suggest_global_places(
+    q: str,
+    limit: int = 6,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+):
+    """Live Google-Maps-style fuzzy autocomplete suggestions (OpenAlbedo Community #1 + Global Sources)."""
+    if not q or len(q.strip()) < 2:
+        return {"suggestions": []}
+    clean_q = q.strip()
+    local_hits = get_community_store().search_places(clean_q, limit=min(4, limit))
+    geo_hits = get_geonames_store().search_localities(clean_q, limit=min(4, limit))
+    client = GlobalOSMClient()
+    kwargs = {"limit": min(10, max(1, limit))}
+    if lat is not None and lon is not None:
+        kwargs["lat"] = lat
+        kwargs["lon"] = lon
+    ext_hits = client.autocomplete_places(clean_q, **kwargs)
+    return {"suggestions": (local_hits + geo_hits + ext_hits)[:limit]}
+
+
+@app.get("/api/v1/explore/weather", tags=["Global Explorer"])
+async def get_live_location_weather(lat: float, lon: float):
+    """Fetches real-time air temperature, humidity, and solar irradiance for any point on Earth."""
+    client = GlobalOSMClient()
+    w = client.fetch_live_weather(lat=lat, lon=lon)
+    if w is None:
+        return {"t_amb": 32.0, "rh_amb": 55.0, "i_solar": 550.0, "source": "fallback"}
+    return w
+
+
+@app.get("/api/v1/explore/streetview", tags=["Global Explorer"])
+async def get_nearby_street_photo(lat: float, lon: float):
+    """Fetches open zero-key ground/street context imagery (Panoramax / Wikimedia Commons)."""
+    client = GlobalOSMClient()
+    return client.fetch_nearby_street_photo(lat=lat, lon=lon)
+
+
+@app.get(
+    "/api/v1/explore/geocode",
+    response_model=GlobalGeocodeResponse,
+    tags=["Global Explorer"],
+)
+async def geocode_global_city(q: str, lat: Optional[float] = None, lon: Optional[float] = None):
+    """
+    Geocodes any city, neighborhood, or landmark worldwide via OpenStreetMap Nominatim + Photon
+    and returns coordinates plus an exploration bounding box.
+    """
+    if not q or not q.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Query parameter 'q' cannot be empty.",
+        )
+
+    clean_q = q.strip()
+    comm_hits = get_community_store().search_places(clean_q, limit=1)
+    if comm_hits:
+        hit = comm_hits[0]
+        d_lat = 0.0020
+        d_lon = 0.0020 / max(0.2, math.cos(math.radians(hit["lat"])))
+        return GlobalGeocodeResponse(
+            query=clean_q,
+            display_name=hit["display_name"],
+            lat=hit["lat"],
+            lon=hit["lon"],
+            bbox=[
+                round(hit["lon"] - d_lon, 6),
+                round(hit["lat"] - d_lat, 6),
+                round(hit["lon"] + d_lon, 6),
+                round(hit["lat"] + d_lat, 6),
+            ],
+        )
+
+    # Check OpenAlbedo self-hosted GeoNames FTS5 store for exact settlement/town/village names
+    if "," not in clean_q:
+        gn_hits = get_geonames_store().search_localities(clean_q, limit=1)
+        if gn_hits and gn_hits[0]["name"].lower() == clean_q.lower():
+            gh = gn_hits[0]
+            d_lat = 0.0025
+            d_lon = 0.0025 / max(0.2, math.cos(math.radians(gh["lat"])))
+            return GlobalGeocodeResponse(
+                query=clean_q,
+                display_name=gh["display_name"],
+                lat=gh["lat"],
+                lon=gh["lon"],
+                bbox=[
+                    round(gh["lon"] - d_lon, 6),
+                    round(gh["lat"] - d_lat, 6),
+                    round(gh["lon"] + d_lon, 6),
+                    round(gh["lat"] + d_lat, 6),
+                ],
+            )
+
+    client = GlobalOSMClient()
+    try:
+        if lat is not None and lon is not None:
+            loc = client.geocode_city(q.strip(), lat=lat, lon=lon)
+        else:
+            loc = client.geocode_city(q.strip())
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Geocoding service temporarily unavailable: {exc}",
+        )
+
+    if loc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No location matched '{q}'.",
+        )
+
+    return GlobalGeocodeResponse(
+        query=loc.query,
+        display_name=loc.display_name,
+        lat=loc.lat,
+        lon=loc.lon,
+        bbox=list(loc.bbox),
+    )
+
+
+@app.post("/api/v1/explore/area", tags=["Global Explorer"])
+async def explore_global_area(request: GlobalExploreRequest):
+    """
+    Live Global Mode: Zero-credential building footprint streaming for ANY bounding box
+    on Earth (using local Bhubaneswar 232k Overture Parquet when in BMC, or global
+    Overture Maps Azure Blob GeoParquet + OpenStreetMap Overpass fallback).
+    Runs Tier 1-4 OpenAlbedo physics + CRIMS indoor wet-bulb simulation and returns GeoJSON.
+    """
+    footprints = []
+    source_used = request.source
+
+    # 1. Instant (<150ms) local query if viewport is inside our cached Bhubaneswar Overture Parquet
+    in_bbsr = (
+        request.min_lon >= BHUBANESWAR_BBOX[0] - 0.02
+        and request.max_lon <= BHUBANESWAR_BBOX[2] + 0.02
+        and request.min_lat >= BHUBANESWAR_BBOX[1] - 0.02
+        and request.max_lat <= BHUBANESWAR_BBOX[3] + 0.02
+    )
+    if in_bbsr and request.source in {"auto", "overture"}:
+        footprints = query_local_bhubaneswar_footprints(
+            min_lon=request.min_lon,
+            min_lat=request.min_lat,
+            max_lon=request.max_lon,
+            max_lat=request.max_lat,
+            max_buildings=min(1200, request.max_buildings),
+        )
+        if footprints:
+            source_used = "overture_local_bhubaneswar"
+
+    # 2. Persistent Global World Tile Engine (Google Open Buildings + Microsoft + OSM via Overture Azure)
+    if not footprints and request.source in {"auto", "overture"}:
+        try:
+            footprints = get_or_build_world_tile_footprints(
+                min_lon=request.min_lon,
+                min_lat=request.min_lat,
+                max_lon=request.max_lon,
+                max_lat=request.max_lat,
+                max_buildings=min(1200, request.max_buildings),
+            )
+            if footprints:
+                source_used = "openalbedo_world_tile"
+        except Exception:
+            footprints = []
+
+    # 3. OpenStreetMap Overpass API (with automatic Overture fallback on timeout)
+    if not footprints:
+        client = GlobalOSMClient()
+        try:
+            footprints = client.fetch_buildings_in_bbox(
+                min_lon=request.min_lon,
+                min_lat=request.min_lat,
+                max_lon=request.max_lon,
+                max_lat=request.max_lat,
+                max_buildings=request.max_buildings,
+            )
+            source_used = "osm_overpass"
+        except Exception as exc:
+            if request.source == "osm":
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"OpenStreetMap Overpass API failed: {exc}",
+                )
+            try:
+                footprints = fetch_remote_overture_footprints(
+                    min_lon=request.min_lon,
+                    min_lat=request.min_lat,
+                    max_lon=request.max_lon,
+                    max_lat=request.max_lat,
+                    max_buildings=min(300, request.max_buildings),
+                )
+                source_used = "overture_global_fallback"
+            except Exception as ovt_exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"Both Overpass and Overture remote fetch failed: {ovt_exc}",
+                )
+
+    if not footprints:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No mapped building footprints found in this viewport. Try zooming into an urban neighborhood.",
+        )
+
+    return _evaluate_footprints_to_geojson(
+        footprints=footprints,
+        t_amb=request.t_amb,
+        rh_amb=request.rh_amb,
+        i_solar=request.i_solar,
+        target_albedo=request.target_albedo,
+        day_of_year=request.day_of_year,
+        source_used=source_used,
+        bbox=[request.min_lon, request.min_lat, request.max_lon, request.max_lat],
+        use_live_sentinel2=request.use_live_sentinel2,
+        solar_hour=request.solar_hour,
+    )
+
+
+def _evaluate_footprints_to_geojson(
+    footprints: List[OSMBuildingFootprint],
+    t_amb: float,
+    rh_amb: float,
+    i_solar: float,
+    target_albedo: float,
+    day_of_year: int,
+    source_used: str,
+    bbox: List[float],
+    use_live_sentinel2: bool = True,
+    solar_hour: float = 14.0,
+) -> Dict[str, Any]:
+    """Shared physics evaluation loop converting building footprints into 3D GeoJSON features."""
+    pipeline = get_pipeline()
+    features = []
+
+    s2_meta: Dict[str, Any] = {"available": False, "albedos": [None] * len(footprints)}
+    if use_live_sentinel2 and footprints and bbox:
+        try:
+            centroids = [(b.polygon.centroid.x, b.polygon.centroid.y) for b in footprints]
+            s2_meta = LiveSatelliteFusionEngine().sample_viewport_sentinel2_albedo(
+                bbox=bbox,
+                centroids=centroids,
+                lookback_days=45,
+            )
+        except Exception:
+            s2_meta = {"available": False, "albedos": [None] * len(footprints)}
+
+    s2_albedos = s2_meta.get("albedos", [])
+
+    for idx, b in enumerate(footprints):
+        area_m2 = compute_polygon_area_m2(b.polygon)
+        if area_m2 < 10.0:
+            continue
+
+        s2_obs = s2_albedos[idx] if idx < len(s2_albedos) else None
+        obs_albedo = float(s2_obs) if s2_obs is not None else b.estimated_albedo
+        alb_source = "Sentinel-2 L2A Live" if s2_obs is not None else "Morphological Prior"
+
+        assessment = pipeline.evaluate_building(
+            building_id=b.building_id,
+            footprint_polygon=b.polygon,
+            height_m=b.height_m,
+            street_width_m=b.street_width_m,
+            observed_albedo=obs_albedo,
+            override_material=b.inferred_material,
+            t_amb=t_amb,
+            rh_amb=rh_amb,
+            i_solar=i_solar,
+            roof_area_m2=area_m2,
+            day_of_year=day_of_year,
+            solar_hour=solar_hour,
+            target_albedo_override=target_albedo,
+        )
+
+        policy = screen_municipal_intervention(
+            building_id=b.building_id,
+            material=b.inferred_material,
+            building_height_m=b.height_m,
+            street_width_m=b.street_width_m,
+            current_albedo=obs_albedo,
+        )
+
+        zenith_deg, _, _ = compute_solar_position(
+            latitude_deg=b.polygon.centroid.y,
+            day_of_year=day_of_year,
+            solar_hour=solar_hour,
+        )
+        cos_theta_z = max(0.15, math.cos(math.radians(zenith_deg)))
+        prior = MATERIAL_PRIORS[b.inferred_material]
+
+        features.append(
+            {
+                "type": "Feature",
+                "id": b.building_id,
+                "geometry": mapping(b.polygon),
+                "properties": {
+                    "building_id": b.building_id,
+                    "name": b.name,
+                    "typology": b.typology,
+                    "scenario": b.scenario,
+                    "material": assessment.material.value,
+                    "u_mat": round(prior.u_mat, 2),
+                    "height_m": round(b.height_m, 1),
+                    "street_width_m": round(b.street_width_m, 1),
+                    "svf": round(assessment.svf, 3),
+                    "is_canyon_gated": policy.is_canyon_trap,
+                    "area_m2": round(area_m2, 1),
+                    "cos_theta_z": round(cos_theta_z, 3),
+                    "albedo_base": round(assessment.surface_albedo, 3),
+                    "albedo_cool": round(assessment.target_albedo, 3),
+                    "albedo_source": alb_source,
+                    "t_in_base": round(assessment.baseline_indoor_temp_c, 1),
+                    "t_wb_base": round(assessment.baseline_indoor_wet_bulb_c, 1),
+                    "delta_wb_in_base": round(assessment.indoor_wet_bulb_exceedance_c, 1),
+                    "t_in_cool": round(assessment.post_retrofit_indoor_temp_c, 1),
+                    "t_wb_cool": round(assessment.post_retrofit_indoor_wet_bulb_c, 1),
+                    "relief_t_in": round(assessment.indoor_dry_bulb_relief_c, 1),
+                    "relief_t_wb": round(assessment.indoor_wet_bulb_relief_c, 1),
+                    "exceedance_base": assessment.baseline_indoor_wet_bulb_c > 32.0,
+                    "exceedance_cool": assessment.post_retrofit_indoor_wet_bulb_c > 32.0,
+                    "action_type": policy.policy_action,
+                    "recommended_intervention": policy.approved_coating,
+                    "action_rationale": policy.rationale,
+                },
+            }
+        )
+
+    return {
+        "type": "FeatureCollection",
+        "name": "OpenAlbedo_Global_Viewport",
+        "features": features,
+        "meta": {
+            "buildings_count": len(features),
+            "source": source_used,
+            "bbox": bbox,
+            "sentinel2_live": bool(s2_meta.get("available")),
+            "sentinel2_scene": s2_meta.get("scene_id"),
+            "sentinel2_date": s2_meta.get("datetime"),
+            "sentinel2_cloud_percent": s2_meta.get("cloud_cover_percent"),
+        },
+    }
+
+
+@app.post("/api/v1/explore/vector-batch", tags=["Global Explorer"])
+async def explore_vector_batch(request: VectorBatchExploreRequest):
+    """
+    Instant zero-wait global simulation endpoint: evaluates building footprints rendered
+    directly from OpenFreeMap global vector tiles anywhere on Earth (any town or village).
+    """
+    footprints: List[OSMBuildingFootprint] = []
+    min_lons, min_lats, max_lons, max_lats = [], [], [], []
+
+    for item in request.features[:400]:
+        try:
+            geom = shape(item.geometry)
+            if geom.geom_type == "MultiPolygon" and len(geom.geoms) > 0:
+                geom = max(geom.geoms, key=lambda g: g.area)
+            if geom.geom_type != "Polygon":
+                continue
+            if not geom.is_valid:
+                geom = geom.buffer(0)
+                if geom.geom_type == "MultiPolygon" and len(geom.geoms) > 0:
+                    geom = max(geom.geoms, key=lambda g: g.area)
+            if geom.geom_type != "Polygon" or geom.is_empty:
+                continue
+
+            area_m2 = compute_polygon_area_m2(geom)
+            if area_m2 < 12.0:
+                continue
+
+            h_val = float(item.height_m) if item.height_m and item.height_m >= 2.5 else None
+            mat, alb, h, street_w, typology = _classify_overture_row(
+                b_class="",
+                subtype="",
+                roof_mat="",
+                roof_color="",
+                area_m2=area_m2,
+                height_val=h_val,
+                num_floors_val=None,
+            )
+            footprints.append(
+                OSMBuildingFootprint(
+                    building_id=item.building_id,
+                    name=item.name or f"{typology} Parcel",
+                    typology=typology,
+                    polygon=geom,
+                    height_m=round(h, 1),
+                    street_width_m=round(street_w, 1),
+                    inferred_material=mat,
+                    estimated_albedo=alb,
+                    scenario="1" if street_w < 8.0 else "2",
+                    tags={"source": "openfreemap_vector"},
+                )
+            )
+            bx0, by0, bx1, by1 = geom.bounds
+            min_lons.append(bx0)
+            min_lats.append(by0)
+            max_lons.append(bx1)
+            max_lats.append(by1)
+        except Exception:
+            continue
+
+    if not footprints:
+        return {
+            "type": "FeatureCollection",
+            "name": "OpenAlbedo_Global_Viewport",
+            "features": [],
+            "meta": {"buildings_count": 0, "source": "openfreemap_vector_3d", "bbox": []},
+        }
+
+    bbox = [min(min_lons), min(min_lats), max(max_lons), max(max_lats)]
+    return _evaluate_footprints_to_geojson(
+        footprints=footprints,
+        t_amb=request.t_amb,
+        rh_amb=request.rh_amb,
+        i_solar=request.i_solar,
+        target_albedo=request.target_albedo,
+        day_of_year=request.day_of_year,
+        source_used="openfreemap_vector_3d",
+        bbox=bbox,
+        use_live_sentinel2=request.use_live_sentinel2,
+        solar_hour=request.solar_hour,
+    )
+
+
+@app.get("/api/v1/gee/script", tags=["Google Earth Engine"])
+async def export_gee_viewport_script(
+    min_lon: float = 85.826,
+    min_lat: float = 20.285,
+    max_lon: float = 85.837,
+    max_lat: float = 20.294,
+    language: str = "javascript",
+):
+    """
+    Generates a ready-to-run Bring-Your-Own-GEE script (JavaScript or Python) synced
+    to the current map viewport so researchers with their own Google Earth Engine
+    account can run cloud Sentinel-2 + Cloud Score Plus composites without server quotas.
+    """
+    script = generate_sentinel2_gee_script(
+        min_lon=min_lon,
+        min_lat=min_lat,
+        max_lon=max_lon,
+        max_lat=max_lat,
+        language=language,
+    )
+    return {
+        "language": language,
+        "bbox": [min_lon, min_lat, max_lon, max_lat],
+        "code_editor_url": "https://code.earthengine.google.com/",
+        "script": script,
+    }
+
+
+@app.post(
+    "/api/v1/calibrate/building",
+    response_model=LiveCalibrationResponse,
+    tags=["Satellite Fusion"],
+)
+async def calibrate_building_from_space(request: LiveCalibrationRequest):
+    """
+    Live Multi-Sensor Calibration:
+    1. Fetches 76.8m x 76.8m (256x256 px @ 30 cm GSD) ESRI World Imagery around PIA.
+    2. Runs Inverse-sRGB linearization and Rayleigh cast-shadow detection.
+    3. Queries Sentinel-2 L2A COGs via OpenSTAC + CARE recency weights (when reachable)
+       and runs Shadow-Harmonized Convolutional Calibration (SH-CC).
+    4. Evaluates CNN + Cook-Torrance glint + CRIMS indoor stress on the calibrated albedo.
+    """
+    try:
+        polygon = parse_geojson_polygon(request.geometry.coordinates)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid GeoJSON polygon coordinates: {str(e)}",
+        )
+
+    fusion = LiveSatelliteFusionEngine()
+    try:
+        cal = fusion.calibrate_building(
+            polygon=polygon,
+            lookback_days=request.lookback_days,
+            attempt_sentinel2_cog=request.attempt_sentinel2_cog,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Live imagery calibration failed: {exc}",
+        )
+
+    override_mat = None
+    if request.override_material:
+        matched = [m for m in RooftopMaterial if m.value.lower() == request.override_material.lower()]
+        if matched:
+            override_mat = matched[0]
+
+    pipeline = get_pipeline()
+    assessment = pipeline.evaluate_building(
+        building_id=request.building_id,
+        footprint_polygon=polygon,
+        height_m=request.height_m,
+        street_width_m=request.street_width_m,
+        observed_albedo=cal.calibrated_albedo,
+        image_source=cal.patch_rgb_uint8,
+        override_material=override_mat,
+        t_amb=request.t_amb,
+        rh_amb=request.rh_amb,
+        i_solar=request.i_solar,
+    )
+
+    sim_resp = map_assessment_to_response(assessment, compute_polygon_area_m2(polygon))
+    return LiveCalibrationResponse(
+        building_id=request.building_id,
+        calibration_mode=cal.calibration_mode,
+        sentinel2_available=cal.sentinel2_available,
+        calibrated_albedo=cal.calibrated_albedo,
+        uncalibrated_rgb_luminance=cal.uncalibrated_rgb_luminance,
+        sentinel2_care_albedo=cal.sentinel2_care_albedo,
+        shadow_fraction=cal.shadow_fraction,
+        sentinel2_scenes=cal.sentinel2_scenes,
+        diagnostic_note=cal.diagnostic_note,
+        patch_png_base64=cal.patch_png_base64,
+        simulation=sim_resp,
+    )
