@@ -1,0 +1,326 @@
+{
+  "dataset": {
+    "total_patches": 450,
+    "train_patches": 355,
+    "val_patches": 95,
+    "class_counts": {
+      "Reinforced Concrete Slab": 90,
+      "Corrugated Industrial Metal": 90,
+      "Clay / Terracotta Tile": 90,
+      "Green / Vegetated Roof": 90,
+      "High-Albedo / Cool Membrane": 90
+    }
+  },
+  "models": {
+    "mobilenet_v3_small": {
+      "backbone": "mobilenet_v3_small",
+      "checkpoint_path": "openalbedo/models/weights/mobilenet_v3_small_rooftop.pth",
+      "parameters": 1522981,
+      "checkpoint_size_mb": 5.94,
+      "training_seconds": 158.33,
+      "cpu_latency_ms_per_building": 14.95,
+      "best_validation": {
+        "accuracy": 0.7474,
+        "macro_f1": 0.7502,
+        "confusion_matrix": [
+          [
+            14,
+            0,
+            1,
+            3,
+            0
+          ],
+          [
+            0,
+            16,
+            2,
+            0,
+            3
+          ],
+          [
+            0,
+            3,
+            16,
+            0,
+            0
+          ],
+          [
+            0,
+            7,
+            2,
+            9,
+            0
+          ],
+          [
+            0,
+            2,
+            0,
+            1,
+            16
+          ]
+        ],
+        "per_class": {
+          "Reinforced Concrete Slab": {
+            "support": 18,
+            "precision": 1.0,
+            "recall": 0.7778,
+            "f1": 0.875
+          },
+          "Corrugated Industrial Metal": {
+            "support": 21,
+            "precision": 0.5714,
+            "recall": 0.7619,
+            "f1": 0.6531
+          },
+          "Clay / Terracotta Tile": {
+            "support": 19,
+            "precision": 0.7619,
+            "recall": 0.8421,
+            "f1": 0.8
+          },
+          "Green / Vegetated Roof": {
+            "support": 18,
+            "precision": 0.6923,
+            "recall": 0.5,
+            "f1": 0.5806
+          },
+          "High-Albedo / Cool Membrane": {
+            "support": 19,
+            "precision": 0.8421,
+            "recall": 0.8421,
+            "f1": 0.8421
+          }
+        }
+      },
+      "history": [
+        {
+          "epoch": 1,
+          "train_loss": 1.4403,
+          "val_accuracy": 0.6316,
+          "val_macro_f1": 0.5913
+        },
+        {
+          "epoch": 2,
+          "train_loss": 0.9282,
+          "val_accuracy": 0.6105,
+          "val_macro_f1": 0.593
+        },
+        {
+          "epoch": 3,
+          "train_loss": 0.6926,
+          "val_accuracy": 0.6526,
+          "val_macro_f1": 0.6537
+        },
+        {
+          "epoch": 4,
+          "train_loss": 0.5782,
+          "val_accuracy": 0.7474,
+          "val_macro_f1": 0.7478
+        },
+        {
+          "epoch": 5,
+          "train_loss": 0.5082,
+          "val_accuracy": 0.7474,
+          "val_macro_f1": 0.7502
+        },
+        {
+          "epoch": 6,
+          "train_loss": 0.4615,
+          "val_accuracy": 0.7368,
+          "val_macro_f1": 0.7403
+        },
+        {
+          "epoch": 7,
+          "train_loss": 0.4492,
+          "val_accuracy": 0.6842,
+          "val_macro_f1": 0.6915
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.4128,
+          "val_accuracy": 0.7263,
+          "val_macro_f1": 0.7322
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.3768,
+          "val_accuracy": 0.7368,
+          "val_macro_f1": 0.7353
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.3655,
+          "val_accuracy": 0.7368,
+          "val_macro_f1": 0.736
+        },
+        {
+          "epoch": 11,
+          "train_loss": 0.3544,
+          "val_accuracy": 0.7474,
+          "val_macro_f1": 0.7492
+        },
+        {
+          "epoch": 12,
+          "train_loss": 0.3627,
+          "val_accuracy": 0.7368,
+          "val_macro_f1": 0.7397
+        }
+      ]
+    },
+    "resnet18": {
+      "backbone": "resnet18",
+      "checkpoint_path": "openalbedo/models/weights/resnet18_rooftop.pth",
+      "parameters": 11179077,
+      "checkpoint_size_mb": 42.72,
+      "training_seconds": 436.75,
+      "cpu_latency_ms_per_building": 38.09,
+      "best_validation": {
+        "accuracy": 0.6842,
+        "macro_f1": 0.6752,
+        "confusion_matrix": [
+          [
+            15,
+            1,
+            0,
+            2,
+            0
+          ],
+          [
+            1,
+            13,
+            1,
+            2,
+            4
+          ],
+          [
+            1,
+            1,
+            17,
+            0,
+            0
+          ],
+          [
+            2,
+            5,
+            4,
+            7,
+            0
+          ],
+          [
+            1,
+            3,
+            2,
+            0,
+            13
+          ]
+        ],
+        "per_class": {
+          "Reinforced Concrete Slab": {
+            "support": 18,
+            "precision": 0.75,
+            "recall": 0.8333,
+            "f1": 0.7895
+          },
+          "Corrugated Industrial Metal": {
+            "support": 21,
+            "precision": 0.5652,
+            "recall": 0.619,
+            "f1": 0.5909
+          },
+          "Clay / Terracotta Tile": {
+            "support": 19,
+            "precision": 0.7083,
+            "recall": 0.8947,
+            "f1": 0.7907
+          },
+          "Green / Vegetated Roof": {
+            "support": 18,
+            "precision": 0.6364,
+            "recall": 0.3889,
+            "f1": 0.4828
+          },
+          "High-Albedo / Cool Membrane": {
+            "support": 19,
+            "precision": 0.7647,
+            "recall": 0.6842,
+            "f1": 0.7222
+          }
+        }
+      },
+      "history": [
+        {
+          "epoch": 1,
+          "train_loss": 1.1313,
+          "val_accuracy": 0.5474,
+          "val_macro_f1": 0.5216
+        },
+        {
+          "epoch": 2,
+          "train_loss": 0.7084,
+          "val_accuracy": 0.5579,
+          "val_macro_f1": 0.534
+        },
+        {
+          "epoch": 3,
+          "train_loss": 0.6248,
+          "val_accuracy": 0.5789,
+          "val_macro_f1": 0.5823
+        },
+        {
+          "epoch": 4,
+          "train_loss": 0.5752,
+          "val_accuracy": 0.6632,
+          "val_macro_f1": 0.6484
+        },
+        {
+          "epoch": 5,
+          "train_loss": 0.5228,
+          "val_accuracy": 0.6,
+          "val_macro_f1": 0.5942
+        },
+        {
+          "epoch": 6,
+          "train_loss": 0.456,
+          "val_accuracy": 0.6632,
+          "val_macro_f1": 0.6538
+        },
+        {
+          "epoch": 7,
+          "train_loss": 0.4147,
+          "val_accuracy": 0.6632,
+          "val_macro_f1": 0.6605
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.4054,
+          "val_accuracy": 0.6421,
+          "val_macro_f1": 0.6494
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.3789,
+          "val_accuracy": 0.6842,
+          "val_macro_f1": 0.6752
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.3577,
+          "val_accuracy": 0.6737,
+          "val_macro_f1": 0.6702
+        },
+        {
+          "epoch": 11,
+          "train_loss": 0.3299,
+          "val_accuracy": 0.6526,
+          "val_macro_f1": 0.6502
+        },
+        {
+          "epoch": 12,
+          "train_loss": 0.3254,
+          "val_accuracy": 0.6526,
+          "val_macro_f1": 0.6467
+        }
+      ]
+    }
+  }
+}
