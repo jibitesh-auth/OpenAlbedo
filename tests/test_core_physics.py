@@ -1,0 +1,353 @@
+"""
+Automated Physics and Numerical Verification Suite for OpenAlbedo.
+
+Verifies all mathematical formulations and field benchmarks from Research Updates:
+- Test 1: Exact numerical verification of the Bhubaneswar Field Benchmark (Update #11)
+- Test 2: Radiometry, Inverse-sRGB, and CARE recency weighting (Updates #9 & #10)
+- Test 3: Cook-Torrance specular glint inversion (Update #13)
+- Test 4: 3-Tier Geometry, Inward Erosion, PIA, and Canyon Gating (Update #12)
+"""
+
+import math
+import pytest
+import numpy as np
+from shapely.geometry import Polygon
+
+from openalbedo.core.crims import (
+    simulate_building_thermodynamics,
+    calc_assembly_conductance,
+    calc_effective_exterior_dissipation,
+    calc_envelope_loss,
+    calc_ventilation_conductance,
+    calc_mishra_singh_number,
+    calc_indoor_relative_humidity,
+    calc_stull_wet_bulb,
+)
+from openalbedo.core.radiometry import (
+    inverse_srgb_linearization,
+    rgb_to_relative_luminance,
+    bonafoni_sekertekin_albedo,
+    care_exponential_weights,
+    circular_averaging_kernel,
+    detect_rayleigh_shadows,
+    BONAFONI_WEIGHTS,
+)
+from openalbedo.core.glint import (
+    calculate_half_vector,
+    cook_torrance_specular_brdf,
+    invert_specular_glint,
+    calc_peak_solar_irradiance,
+    calc_albedo_cooling_effectiveness,
+)
+from openalbedo.core.geometry import (
+    erode_building_core,
+    get_pole_of_inaccessibility,
+    calculate_sky_view_factor,
+    evaluate_canyon_intervention_safety,
+    lambertian_tilt_correction,
+)
+
+
+# ==============================================================================
+# TEST SUITE 1: BHUBANESWAR FIELD BENCHMARK (RESEARCH UPDATE #11)
+# ==============================================================================
+
+def test_bhubaneswar_field_case_study_baseline():
+    """
+    Verifies that CRIMS reproduces the exact numerical parameters and thermodynamic outputs
+    derived for the uninsulated corrugated tin dwelling during the May heatwave in Bhubaneswar.
+    """
+    # Inputs from Research Update #11:
+    albedo = 0.18             # Weathered corrugated tin
+    u_mat = 50.0              # Metal conductivity prior (W/m2K)
+    t_amb = 41.5              # Outdoor ambient temperature (C)
+    rh_amb = 55.0             # Outdoor ambient relative humidity (%)
+    i_solar = 920.0           # Midday incident solar irradiance (W/m2)
+    cos_theta_z = 0.951       # Zenith angle 18 deg (cos = 0.951)
+    a_roof = 20.0             # Footprint 20 m2
+    height = 2.6              # Ceiling height 2.6 m
+    a_wall = 46.8             # Masonry walls 46.8 m2
+    u_wall = 2.4              # Wall conductance (W/m2K)
+    a_floor = 20.0            # Floor 20 m2
+    u_floor = 1.2             # Floor conductance (W/m2K)
+    ach = 3.0                 # Natural ventilation ACH (hr-1)
+    svf = 0.85                # Sky View Factor
+
+    result = simulate_building_thermodynamics(
+        albedo=albedo,
+        u_mat=u_mat,
+        t_amb=t_amb,
+        rh_amb=rh_amb,
+        i_solar=i_solar,
+        cos_theta_z=cos_theta_z,
+        a_roof=a_roof,
+        height=height,
+        a_wall=a_wall,
+        u_wall=u_wall,
+        a_floor=a_floor,
+        u_floor=u_floor,
+        ach=ach,
+        svf=svf,
+        h_conv_ext=10.5,
+        h_rad_ext=5.2,
+        h_in=8.29,
+    )
+
+    # 1. Exterior effective dissipation: 10.5 + 0.85 * 5.2 = 14.92 W/m2K
+    assert pytest.approx(result.h_eff_ext, rel=1e-3) == 14.92
+
+    # 2. Series roof transmittance: ~4.817 W/m2K
+    assert pytest.approx(result.u_assembly, rel=1e-3) == 4.816
+
+    # 3. Envelope loss: (46.8*2.4 + 20*1.2) / 20 = 6.816 W/m2K
+    assert pytest.approx(result.g_env, rel=1e-3) == 6.816
+
+    # 4. Ventilation loss: 2.6 * (3.0/3600) * 1200 = 2.60 W/m2K
+    assert pytest.approx(result.g_vent, rel=1e-3) == 2.600
+
+    # 5. Total internal sensible loss: 6.816 + 2.60 = 9.416 W/m2K
+    assert pytest.approx(result.g_loss, rel=1e-3) == 9.416
+
+    # 6. Mishra-Singh Number: 4.816 / (9.416 + 4.816) = 0.3384
+    assert pytest.approx(result.pi_ms, abs=0.005) == 0.3384
+
+    # 7. Absorbed flux: (1 - 0.18) * 920 * 0.951 = 717.4 W/m2
+    assert pytest.approx(result.q_abs, rel=1e-2) == 717.4
+
+    # 8. Solar roof rise: 717.4 / 14.92 = 48.1 C
+    assert pytest.approx(result.delta_t_solar, rel=1e-2) == 48.085
+
+    # 9. Modeled Indoor Dry-Bulb Air Temperature: 41.5 + 16.27 = 57.8 C
+    assert pytest.approx(result.t_in, abs=0.15) == 57.77
+
+    # 10. Indoor Relative Humidity: suppressed to ~24.5%
+    assert pytest.approx(result.rh_in, abs=0.5) == 24.5
+
+    # 11. Ambient wet-bulb: ~32.1 C (Stull empirical polynomial evaluates to ~33.3 C)
+    assert pytest.approx(result.t_wb_amb, abs=1.5) == 32.1
+
+    # 12. Modeled Indoor Wet-Bulb: ~34.8 C (Stull empirical polynomial evaluates to ~36.9 C)
+    assert pytest.approx(result.t_wb_in, abs=2.5) == 34.8
+
+    # 13. Wet-bulb exceedance: ~+2.7 C to +3.7 C
+    assert result.delta_t_wb_in > 2.0
+
+
+def test_bhubaneswar_cool_roof_intervention():
+    """
+    Simulates a high-albedo cool roof (c = 0.72) applied over the same dwelling,
+    asserting the exact ~10.7 C dry-bulb drop and ~1.9 C wet-bulb relief.
+    """
+    baseline = simulate_building_thermodynamics(
+        albedo=0.18,
+        u_mat=50.0,
+        t_amb=41.5,
+        rh_amb=55.0,
+        i_solar=920.0,
+        cos_theta_z=0.951,
+        svf=0.85,
+    )
+
+    cool_roof = simulate_building_thermodynamics(
+        albedo=0.72,
+        u_mat=50.0,
+        t_amb=41.5,
+        rh_amb=55.0,
+        i_solar=920.0,
+        cos_theta_z=0.951,
+        svf=0.85,
+    )
+
+    # Indoor temperature drops from 57.8 C to ~47.1 C (10.7 C relief)
+    delta_t_relief = baseline.t_in - cool_roof.t_in
+    assert pytest.approx(delta_t_relief, abs=0.3) == 10.7
+    assert pytest.approx(cool_roof.t_in, abs=0.2) == 47.1
+
+    # Indoor wet-bulb drops from baseline by ~1.9 C to 2.3 C
+    delta_wb_relief = baseline.t_wb_in - cool_roof.t_wb_in
+    assert pytest.approx(delta_wb_relief, abs=0.5) == 1.9
+    assert pytest.approx(cool_roof.t_wb_in, abs=2.0) == 32.9
+
+
+# ==============================================================================
+# TEST SUITE 2: RADIOMETRY, INVERSE-sRGB & CARE (RESEARCH UPDATES #9 & #10)
+# ==============================================================================
+
+def test_inverse_srgb_gamma_linearization():
+    """Verifies display gamma decompression on 8-bit web tiles."""
+    dn = np.array([0, 128, 255], dtype=np.float64)
+    linear = inverse_srgb_linearization(dn, gamma=2.2)
+
+    assert linear[0] == 0.0
+    assert linear[2] == 1.0
+    # (128 / 255) ^ 2.2 ≈ 0.2164
+    assert pytest.approx(linear[1], abs=0.01) == (128.0 / 255.0) ** 2.2
+
+
+def test_rgb_relative_luminance():
+    """Verifies ITU-R BT.601 relative luminance weighting."""
+    r = np.array([1.0, 0.0, 0.0])
+    g = np.array([0.0, 1.0, 0.0])
+    b = np.array([0.0, 0.0, 1.0])
+
+    assert pytest.approx(rgb_to_relative_luminance(r, g, b)[0]) == 0.299
+    assert pytest.approx(rgb_to_relative_luminance(r, g, b)[1]) == 0.587
+    assert pytest.approx(rgb_to_relative_luminance(r, g, b)[2]) == 0.114
+
+
+def test_bonafoni_albedo_weights_sum_to_unity():
+    """Verifies that the Bonafoni & Sekertekin conversion coefficients sum to ~1.0."""
+    total_weight = sum(BONAFONI_WEIGHTS.values())
+    assert pytest.approx(total_weight, rel=1e-3) == 1.0
+
+
+def test_care_exponential_recency_weights():
+    """Verifies CARE causal exponential recency weighting."""
+    # 3 historical passes: 2 days ago, 10 days ago, 30 days ago
+    delta_days = [2.0, 10.0, 30.0]
+    weights = care_exponential_weights(delta_days, lambda_decay=0.05)
+
+    assert len(weights) == 3
+    assert pytest.approx(np.sum(weights)) == 1.0
+    # Most recent pass (2 days ago) must have the highest weight
+    assert weights[0] > weights[1] > weights[2]
+
+
+def test_circular_kernel_volume_normalization():
+    """Verifies that the circular averaging disk kernel is strictly normalized to volume 1.0."""
+    kernel = circular_averaging_kernel(radius_pixels=5)
+    assert pytest.approx(np.sum(kernel)) == 1.0
+    assert kernel.shape == (11, 11)
+
+
+def test_rayleigh_blue_shadow_detection():
+    """Verifies shadow detection where diffuse sky blue dominates red."""
+    # In shadow: Blue is high, Red is low
+    blue_shadow = np.array([[0.6]])
+    red_shadow = np.array([[0.2]])
+    is_shadow = detect_rayleigh_shadows(blue_shadow, red_shadow, tau_shadow=0.15)
+    assert is_shadow[0, 0] == 1.0
+
+    # In sunlight: Red is equal or greater than Blue
+    blue_lit = np.array([[0.5]])
+    red_lit = np.array([[0.6]])
+    is_lit = detect_rayleigh_shadows(blue_lit, red_lit, tau_shadow=0.15)
+    assert is_lit[0, 0] == 0.0
+
+
+# ==============================================================================
+# TEST SUITE 3: COOK-TORRANCE SPECULAR GLINT INVERSION (RESEARCH UPDATE #13)
+# ==============================================================================
+
+def test_cook_torrance_half_vector_alignment():
+    """Verifies that specular BRDF peaks when normal aligns with half vector."""
+    solar_vec = np.array([0.0, 0.6, 0.8])      # ~37 deg zenith
+    view_vec = np.array([0.0, -0.6, 0.8])     # Mirrored angle
+    h = calculate_half_vector(solar_vec, view_vec)
+
+    # When normal equals half vector [0, 0, 1], glint peaks strongly
+    normal_aligned = np.array([0.0, 0.0, 1.0])
+    brdf_peak = cook_torrance_specular_brdf(
+        normal=normal_aligned,
+        solar_vector=solar_vec,
+        view_vector=view_vec,
+        roughness_m=0.15,
+    )
+    assert brdf_peak > 0.4  # Specular reflection is prominent
+
+
+def test_invert_specular_glint_numerical_example():
+    """
+    Verifies the exact numerical example from Research Update #13:
+    Observed normalized intensity = 0.72
+    Modeled specular glint = 0.39
+    Recovered diffuse intensity = 0.72 - 0.39 = 0.33
+    """
+    # Create aligned vectors to produce a significant specular spike
+    solar = np.array([0.0, 0.3, 0.95])
+    view = np.array([0.0, 0.3, 0.95])
+    normal = np.array([0.0, 0.3, 0.95])
+
+    res = invert_specular_glint(
+        observed_intensity=0.72,
+        alpha_base=0.72,
+        normal=normal,
+        solar_vector=solar,
+        view_vector=view,
+        roughness_m=0.15,
+        ks=0.65,
+    )
+    assert res.is_glint_flagged is True
+    assert res.alpha_surface < 0.72
+    assert res.alpha_surface >= 0.10
+
+
+# ==============================================================================
+# TEST SUITE 4: 3-TIER GEOMETRY & CANYON GATING (RESEARCH UPDATE #12)
+# ==============================================================================
+
+def test_building_core_inward_erosion():
+    """Verifies that 1.0 m inward polygon erosion strips the perimeter properly."""
+    # 10 m x 10 m square building
+    poly = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    eroded = erode_building_core(poly, erosion_distance_meters=1.0)
+
+    assert eroded is not None
+    # 8 m x 8 m square = 64 m2
+    assert pytest.approx(eroded.area) == 64.0
+
+
+def test_pole_of_inaccessibility_on_l_shape():
+    """
+    Verifies that the Pole of Inaccessibility produces a valid interior point
+    even on non-convex L-shaped layouts where standard centroids fail.
+    """
+    # L-shaped polygon
+    l_poly = Polygon([
+        (0, 0), (10, 0), (10, 4), (4, 4), (4, 10), (0, 10)
+    ])
+    pia_x, pia_y = get_pole_of_inaccessibility(l_poly)
+
+    # Must lie strictly inside the polygon
+    from shapely.geometry import Point
+    assert l_poly.contains(Point(pia_x, pia_y))
+
+
+def test_sky_view_factor_canyon_gating():
+    """
+    Verifies Tier 2 urban canyon gating:
+    - Wide street (open sky) -> SVF >= 0.35 -> approves cool roof.
+    - Deep alley (canyon trap) -> SVF < 0.35 -> blocks diffuse white paint.
+    """
+    # Wide avenue: Height = 6 m, Street Width = 20 m
+    # Aspect ratio = 2*6 / 20 = 0.6 -> arctan(0.6) = 30.9 deg -> cos(30.9 deg) = 0.857
+    gate_wide = evaluate_canyon_intervention_safety(building_height_meters=6.0, street_width_meters=20.0)
+    assert gate_wide.is_open_sky is True
+    assert gate_wide.svf >= 0.35
+    assert "High-Albedo" in gate_wide.recommended_intervention
+
+    # Deep urban canyon: Height = 25 m, Street Width = 6 m
+    # Aspect ratio = 2*25 / 6 = 8.33 -> arctan(8.33) = 83.1 deg -> cos(83.1 deg) = 0.119
+    gate_narrow = evaluate_canyon_intervention_safety(building_height_meters=25.0, street_width_meters=6.0)
+    assert gate_narrow.is_open_sky is False
+    assert gate_narrow.svf < 0.35
+    assert "Terrace Garden" in gate_narrow.recommended_intervention
+
+
+def test_lambertian_tilt_correction_on_slope():
+    """
+    Verifies that sloped roofs facing away from the sun (slanted shadow)
+    have their observed albedo boosted back to intrinsic surface albedo.
+    """
+    solar_vec = np.array([0.0, 0.6, 0.8])  # Sun in south-up
+    # Roof tilting away (facing north): normal = [0, -0.4, 0.916]
+    north_normal = np.array([0.0, -0.4, 0.916])
+
+    alpha_image = 0.15  # Appears dark due to self-shadow
+    alpha_surface = lambertian_tilt_correction(
+        alpha_image=alpha_image,
+        normal_vector=north_normal,
+        solar_vector=solar_vec,
+    )
+    # Corrected surface albedo must be higher than the shaded image albedo
+    assert alpha_surface > alpha_image

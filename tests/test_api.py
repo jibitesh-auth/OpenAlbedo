@@ -1,0 +1,497 @@
+"""
+Automated Integration Tests for OpenAlbedo FastAPI Service.
+
+Verifies:
+1. Health and root discovery endpoints
+2. Material prior registry endpoint
+3. Single building simulation (Bhubaneswar benchmark via REST API)
+4. Batch portfolio simulation and Scenarios I, II, III generation
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from openalbedo.api.app import app
+
+
+@pytest.fixture(scope="module")
+def client():
+    return TestClient(app)
+
+
+def test_root_endpoint(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["platform"] == "OpenAlbedo"
+    assert "Ankita Singh" in data["founders"]
+    assert "Jibitesh Kumar Mishra" in data["founders"]
+
+
+def test_health_endpoint(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "healthy"
+
+
+def test_materials_endpoint(client):
+    response = client.get("/api/v1/materials")
+    assert response.status_code == 200
+    materials = response.json()
+    assert len(materials) == 5
+
+    names = [m["material"] for m in materials]
+    assert "Reinforced Concrete Slab" in names
+    assert "Corrugated Industrial Metal" in names
+    assert "Green / Vegetated Roof" in names
+
+
+def test_simulate_single_building_api(client):
+    """
+    Tests POST /api/v1/simulate/building with the Bhubaneswar field benchmark dwelling:
+    Uninsulated corrugated tin roof (albedo = 0.18) during 41.5 C heatwave.
+    """
+    payload = {
+        "building_id": "BHU_TIN_01",
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[0.0, 0.0], [5.0, 0.0], [5.0, 4.0], [0.0, 4.0], [0.0, 0.0]]],  # 20 m2
+        },
+        "height_m": 2.6,
+        "street_width_m": 15.0,
+        "observed_albedo": 0.18,
+        "override_material": "Corrugated Industrial Metal",
+        "t_amb": 41.5,
+        "rh_amb": 55.0,
+        "i_solar": 920.0,
+        "ach": 3.0,
+    }
+
+    response = client.post("/api/v1/simulate/building", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["building_id"] == "BHU_TIN_01"
+    assert data["material"] == "Corrugated Industrial Metal"
+    assert pytest.approx(data["roof_area_m2"]) == 20.0
+    # Modeled indoor air temperature reaches ~57.8 C
+    assert pytest.approx(data["baseline_indoor_temp_c"], abs=1.5) == 57.8
+    # Cool roof relief drops dry-bulb by ~10.7 C
+    assert pytest.approx(data["indoor_dry_bulb_relief_c"], abs=1.5) == 10.7
+    assert data["effective_cool_area_m2"] > 0.0
+
+
+def test_simulate_batch_and_scenarios_api(client):
+    """
+    Tests POST /api/v1/simulate/batch across a sample portfolio of 5 buildings
+    and asserts proper generation of Scenarios I, II, and III.
+    """
+    buildings = [
+        # Large warehouse (500 m2)
+        {
+            "building_id": "WAREHOUSE_01",
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [25, 0], [25, 20], [0, 20], [0, 0]]]},
+            "height_m": 8.0,
+            "street_width_m": 20.0,
+            "observed_albedo": 0.20,
+            "override_material": "Reinforced Concrete Slab",
+        },
+        # High heat stress small informal tin shack (25 m2)
+        {
+            "building_id": "TIN_SHACK_01",
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [5, 0], [5, 5], [0, 5], [0, 0]]]},
+            "height_m": 2.4,
+            "street_width_m": 10.0,
+            "observed_albedo": 0.15,
+            "override_material": "Corrugated Industrial Metal",
+        },
+        # Moderate residential (100 m2)
+        {
+            "building_id": "HOUSE_01",
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+            "height_m": 4.0,
+            "street_width_m": 12.0,
+            "observed_albedo": 0.22,
+            "override_material": "Reinforced Concrete Slab",
+        },
+        # Living green roof (already cool)
+        {
+            "building_id": "ECO_GARDEN_01",
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+            "height_m": 6.0,
+            "street_width_m": 15.0,
+            "observed_albedo": 0.18,
+            "override_material": "Green / Vegetated Roof",
+        },
+        # Deep canyon building
+        {
+            "building_id": "CANYON_BLD_01",
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]]]},
+            "height_m": 30.0,
+            "street_width_m": 5.0,
+            "observed_albedo": 0.20,
+            "override_material": "Reinforced Concrete Slab",
+        },
+    ]
+
+    payload = {
+        "buildings": buildings,
+        "city_area_m2": 50000.0,
+    }
+
+    response = client.post("/api/v1/simulate/batch", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["total_buildings"] == 5
+    assert len(data["results"]) == 5
+
+    # Check scenarios
+    scenarios = data["scenarios"]
+    assert "Scenario_I" in scenarios
+    assert "Scenario_II" in scenarios
+    assert "Scenario_III" in scenarios
+
+    # Scenario I converts all 5
+    assert scenarios["Scenario_I"]["buildings_retrofitted_count"] == 5
+
+    # Scenario II prioritizes largest roof (WAREHOUSE_01)
+    assert "WAREHOUSE_01" in scenarios["Scenario_II"]["target_buildings_ids"]
+
+    # Scenario III prioritizes highest wet-bulb stress (TIN_SHACK_01)
+    assert "TIN_SHACK_01" in scenarios["Scenario_III"]["target_buildings_ids"]
+
+
+def test_dashboard_and_static_assets(client):
+    """
+    Verifies that the OpenAlbedo 3D WebGL Dashboard HTML and its static
+    assets (CSS, JS, and Bhubaneswar testbed data) are served correctly.
+    """
+    # 1. Dashboard HTML page
+    response = client.get("/dashboard")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "OpenAlbedo" in response.text
+    assert "Global City Explorer" in response.text
+    assert "city-search-input" in response.text
+    assert "slider-rhamb" in response.text
+    assert "bhubaneswar_data.js" in response.text
+    assert "dashboard.js" in response.text
+
+    # 2. CSS Stylesheet
+    res_css = client.get("/static/css/style.css")
+    assert res_css.status_code == 200
+    assert "glass-panel" in res_css.text
+
+    # 3. Testbed GeoJSON JS
+    res_data = client.get("/static/js/bhubaneswar_data.js")
+    assert res_data.status_code == 200
+    assert "BHUBANESWAR_BUILDINGS" in res_data.text
+    assert "BBSR_001" in res_data.text
+
+    # 4. Dashboard Controller JS
+    res_js = client.get("/static/js/dashboard.js")
+    assert res_js.status_code == 200
+    assert "maplibregl.Map" in res_js.text
+    assert "/api/v1/explore/area" in res_js.text
+    assert "bhubaneswar-3d-buildings" in res_js.text
+
+    # 5. Official Logo1 Assets & Citywide Report Page
+    res_logo_icon = client.get("/static/img/logo-icon.png")
+    assert res_logo_icon.status_code == 200
+    res_logo_wm = client.get("/static/img/logo-wordmark-dark.png")
+    assert res_logo_wm.status_code == 200
+    assert "logo-wordmark-dark.png" in response.text
+
+    res_report_html = client.get("/report")
+    assert res_report_html.status_code == 200
+    assert "Bhubaneswar Citywide Heat Relief" in res_report_html.text
+
+    assert "btn-basemap-sat" in response.text
+    assert "btn-calibrate-live" in response.text
+    assert "btn-gee-modal" in response.text
+
+    res_report_json = client.get("/api/v1/reports/bhubaneswar")
+    assert res_report_json.status_code == 200
+    assert res_report_json.json()["total_buildings"] >= 128421
+
+    # Verify free OpenFreeMap global vector style & zero CartoDB API-key watermark URLs
+    assert "cartocdn.com" not in res_js.text
+    assert "tiles.openfreemap.org/styles/liberty" in res_js.text
+
+    # Verify BYO-GEE Exporter Endpoint
+    res_gee = client.get("/api/v1/gee/script?min_lon=2.34&min_lat=48.85&max_lon=2.36&max_lat=48.86&language=javascript")
+    assert res_gee.status_code == 200
+    assert "COPERNICUS/S2_SR_HARMONIZED" in res_gee.json()["script"]
+
+
+def test_vector_batch_explore_endpoint(client):
+    """Verifies instant global vector-tile polygon evaluation (Polygon + MultiPolygon)."""
+    payload = {
+        "features": [
+            {
+                "building_id": "vec_01",
+                "height_m": 6.5,
+                "name": "Village School",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[85.8300, 20.2890], [85.8302, 20.2890], [85.8302, 20.2892], [85.8300, 20.2892], [85.8300, 20.2890]]]
+                }
+            },
+            {
+                "building_id": "vec_02",
+                "height_m": 12.0,
+                "geometry": {
+                    "type": "MultiPolygon",
+                    "coordinates": [
+                        [[[85.8310, 20.2895], [85.8312, 20.2895], [85.8312, 20.2897], [85.8310, 20.2897], [85.8310, 20.2895]]]
+                    ]
+                }
+            }
+        ],
+        "t_amb": 41.5,
+        "rh_amb": 55.0,
+        "i_solar": 920.0,
+        "target_albedo": 0.72,
+        "use_live_sentinel2": False
+    }
+    res = client.post("/api/v1/explore/vector-batch", json=payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["meta"]["buildings_count"] == 2
+    assert data["meta"]["source"] == "openfreemap_vector_3d"
+    props = data["features"][0]["properties"]
+    assert props["area_m2"] > 100.0
+    assert props["t_in_base"] > props["t_in_cool"]
+
+
+def test_global_explorer_endpoints_mocked(client, monkeypatch):
+    """
+    Verifies Global City Geocode and Area Explorer endpoints using mocked OSM client
+    so planetary coverage works deterministically in offline CI.
+    """
+    from shapely.geometry import Polygon
+    from openalbedo.ingestion.osm import CityLocation, OSMBuildingFootprint, GlobalOSMClient
+    from openalbedo.models.cnn import RooftopMaterial
+
+    def fake_geocode(self, query: str):
+        return CityLocation(
+            query=query,
+            display_name="Phoenix, Maricopa County, Arizona, United States",
+            lat=33.4484,
+            lon=-112.0740,
+            bbox=(-112.077, 33.445, -112.071, 33.451),
+        )
+
+    def fake_fetch_buildings(self, min_lon, min_lat, max_lon, max_lat, max_buildings=120):
+        poly = Polygon([
+            (-112.0742, 33.4482),
+            (-112.0738, 33.4482),
+            (-112.0738, 33.4486),
+            (-112.0742, 33.4486),
+            (-112.0742, 33.4482),
+        ])
+        return [
+            OSMBuildingFootprint(
+                building_id="OSM_99001",
+                name="Phoenix Civic Plaza",
+                typology="Commercial/Office",
+                polygon=poly,
+                height_m=18.0,
+                street_width_m=20.0,
+                inferred_material=RooftopMaterial.REINFORCED_CONCRETE,
+                estimated_albedo=0.23,
+                scenario=3,
+                tags={"building": "commercial"},
+            )
+        ]
+
+    monkeypatch.setattr(GlobalOSMClient, "geocode_city", fake_geocode)
+    monkeypatch.setattr(GlobalOSMClient, "fetch_buildings_in_bbox", fake_fetch_buildings)
+
+    geo_resp = client.get("/api/v1/explore/geocode?q=Phoenix")
+    assert geo_resp.status_code == 200
+    geo_data = geo_resp.json()
+    assert abs(geo_data["lat"] - 33.4484) < 1e-4
+
+    area_resp = client.post(
+        "/api/v1/explore/area",
+        json={
+            "min_lon": -112.077,
+            "min_lat": 33.445,
+            "max_lon": -112.071,
+            "max_lat": 33.451,
+            "t_amb": 44.5,
+            "rh_amb": 16.0,
+            "i_solar": 1020.0,
+            "source": "osm",
+            "use_live_sentinel2": False,
+        },
+    )
+    assert area_resp.status_code == 200
+    area_data = area_resp.json()
+    assert area_data["type"] == "FeatureCollection"
+    assert len(area_data["features"]) == 1
+    props = area_data["features"][0]["properties"]
+    assert props["building_id"] == "OSM_99001"
+    assert area_data["features"][0]["properties"]["area_m2"] > 1000.0
+    assert area_data["features"][0]["properties"]["t_in_base"] > 44.5
+
+
+def test_global_autocomplete_and_weather_mocked(client, tmp_path, monkeypatch):
+    """Verifies live autocomplete suggest and local weather endpoints deterministically."""
+    import sys
+    from openalbedo.ingestion.osm import GlobalOSMClient
+    from openalbedo.ingestion.geonames import GeoNamesStore
+    from openalbedo.ingestion.community import CommunityMapStore
+
+    app_mod = sys.modules["openalbedo.api.app"]
+    monkeypatch.setattr(app_mod, "_geonames_store", GeoNamesStore(db_path=tmp_path / "empty_gn.db"))
+    monkeypatch.setattr(app_mod, "_community_store", CommunityMapStore(db_path=tmp_path / "empty_comm.db"))
+
+    monkeypatch.setattr(
+        GlobalOSMClient,
+        "autocomplete_places",
+        lambda self, q, limit=6: [
+            {"display_name": "ITER Boys Hostel 1, Jagamara, Bhubaneswar", "lon": 85.8008, "lat": 20.2499, "country": "India"}
+        ],
+    )
+    monkeypatch.setattr(
+        GlobalOSMClient,
+        "fetch_live_weather",
+        lambda self, lat, lon: {"t_amb": 31.2, "rh_amb": 62.0, "i_solar": 740.0, "time": "2026-11-26T08:00", "source": "open-meteo_live"},
+    )
+
+    monkeypatch.setattr(
+        GlobalOSMClient,
+        "fetch_nearby_street_photo",
+        lambda self, lat, lon: {"available": True, "image_url": "https://example.org/street.jpg", "title": "Main Campus Gate", "source": "Panoramax"},
+    )
+
+    s_resp = client.get("/api/v1/explore/suggest?q=ITER")
+    assert s_resp.status_code == 200
+    assert len(s_resp.json()["suggestions"]) == 1
+
+    w_resp = client.get("/api/v1/explore/weather?lat=20.25&lon=85.80")
+    assert w_resp.status_code == 200
+    assert w_resp.json()["source"] == "open-meteo_live"
+
+    sv_resp = client.get("/api/v1/explore/streetview?lat=20.25&lon=85.80")
+    assert sv_resp.status_code == 200
+    assert sv_resp.json()["source"] == "Panoramax"
+
+
+def test_community_map_pin_and_search(client, tmp_path, monkeypatch):
+    """Verifies Engine A: adding a new store/locality makes it immediately visible and #1 searchable."""
+    import sys
+    from openalbedo.ingestion.community import CommunityMapStore
+
+    store = CommunityMapStore(db_path=tmp_path / "test_comm.db")
+    monkeypatch.setattr(sys.modules["openalbedo.api.app"], "_community_store", store)
+
+    create_res = client.post(
+        "/api/v1/community/places",
+        json={
+            "name": "Sunrise Cool Store",
+            "category": "Store / Shop",
+            "lat": 22.2512,
+            "lon": 84.8670,
+            "notes": "Newly opened near Sector 19",
+        },
+    )
+    assert create_res.status_code == 200
+    assert create_res.json()["properties"]["name"] == "Sunrise Cool Store"
+
+    list_res = client.get("/api/v1/community/places")
+    assert list_res.status_code == 200
+    assert len(list_res.json()["features"]) == 1
+
+    geo_res = client.get("/api/v1/explore/geocode?q=Sunrise%20Cool%20Store")
+    assert geo_res.status_code == 200
+    assert abs(geo_res.json()["lat"] - 22.2512) < 1e-4
+
+
+def test_sovereign_pmtiles_range_server_and_geonames(client, tmp_path, monkeypatch):
+    """Verifies Phase 1 Sovereign Map infrastructure: HTTP 206 PMTiles Range + GeoNames FTS5."""
+    import sys
+    from openalbedo.ingestion.geonames import GeoNamesStore
+
+    app_mod = sys.modules["openalbedo.api.app"]
+    tiles_dir = tmp_path / "sov_tiles"
+    tiles_dir.mkdir()
+    sample_pmtiles = tiles_dir / "test_region.pmtiles"
+    sample_pmtiles.write_bytes(b"PMTilesTestHeader0123456789")
+    monkeypatch.setattr(app_mod, "SOVEREIGN_TILES_DIR", tiles_dir)
+
+    gn = GeoNamesStore(db_path=tmp_path / "test_gn.db")
+    gn.ingest_tsv_lines([
+        "1275817\tBhubaneswar\tBhubaneswar\tBBSR\t20.2961\t85.8245\tP\tPPLA\tIN\t\t21\t\t\t\t885363\n",
+        "1258086\tRourkela\tRourkela\tRaurkela\t22.2604\t84.8536\tP\tPPL\tIN\t\t21\t\t\t\t552970\n",
+    ])
+    monkeypatch.setattr(app_mod, "_geonames_store", gn)
+
+    # 1. Verify HTTP 206 Partial Content byte slicing for PMTiles streaming
+    r_range = client.get("/tiles/test_region.pmtiles", headers={"Range": "bytes=0-6"})
+    assert r_range.status_code == 206
+    assert r_range.content == b"PMTiles"
+    assert r_range.headers["accept-ranges"] == "bytes"
+
+    # 2. Verify GeoNames FTS5 search & sovereign inventory endpoint
+    monkeypatch.setenv("OPENALBEDO_REMOTE_PMTILES_URL", "https://huggingface.co/datasets/openalbedo/map/resolve/main/openalbedo-india.pmtiles")
+    monkeypatch.setenv("OPENALBEDO_CLOUD_ONLY", "true")
+    st = client.get("/api/v1/map/sovereign-status")
+    assert st.status_code == 200
+    assert st.json()["geonames_places"] == 2
+    assert st.json()["cloud_only_mode"] is True
+    assert "huggingface.co" in st.json()["remote_pmtiles_url"]
+    assert st.json()["pmtiles_archives"][0]["name"] == "test_region.pmtiles"
+
+    geo_res = client.get("/api/v1/explore/geocode?q=Rourkela")
+    assert geo_res.status_code == 200
+    assert "OpenAlbedo Atlas" in geo_res.json()["display_name"]
+    assert abs(geo_res.json()["lat"] - 22.2604) < 1e-4
+
+
+def test_live_calibrate_building_endpoint_mocked(client, monkeypatch):
+    """
+    Verifies POST /api/v1/calibrate/building couples live raster calibration with CNN + CRIMS.
+    """
+    import numpy as np
+    from openalbedo.ingestion.fusion import LiveSatelliteFusionEngine, LiveCalibrationResult
+
+    def fake_cal(self, polygon, lookback_days=45, reference_date=None, attempt_sentinel2_cog=True):
+        return LiveCalibrationResult(
+            calibrated_albedo=0.28,
+            uncalibrated_rgb_luminance=0.22,
+            sentinel2_care_albedo=0.29,
+            shadow_fraction=0.05,
+            calibration_mode="sentinel2_shcc_full",
+            sentinel2_available=True,
+            sentinel2_scenes=[{"item_id": "S2_TEST", "datetime": "2026-11-12T05:00:00Z", "cloud_cover_percent": 1.8, "care_weight": 0.47}],
+            diagnostic_note="Calibrated in mock CI test.",
+            patch_rgb_uint8=np.full((256, 256, 3), 150, dtype=np.uint8),
+            patch_png_base64="AAAA",
+        )
+
+    monkeypatch.setattr(LiveSatelliteFusionEngine, "calibrate_building", fake_cal)
+
+    resp = client.post(
+        "/api/v1/calibrate/building",
+        json={
+            "building_id": "BBSR_CAL_TEST",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[85.8389, 20.2979], [85.8391, 20.2979], [85.8391, 20.2981], [85.8389, 20.2981], [85.8389, 20.2979]]],
+            },
+            "height_m": 12.0,
+            "street_width_m": 20.0,
+            "override_material": "Reinforced Concrete Slab",
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["building_id"] == "BBSR_CAL_TEST"
+    assert data["calibration_mode"] == "sentinel2_shcc_full"
+    assert data["calibrated_albedo"] == 0.28
+    assert data["simulation"]["baseline_albedo"] == 0.28
+    assert data["simulation"]["roof_area_m2"] > 300.0
