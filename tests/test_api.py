@@ -495,3 +495,44 @@ def test_live_calibrate_building_endpoint_mocked(client, monkeypatch):
     assert data["calibrated_albedo"] == 0.28
     assert data["simulation"]["baseline_albedo"] == 0.28
     assert data["simulation"]["roof_area_m2"] > 300.0
+
+
+def test_hf_sovereign_pmtiles_status_and_range_proxy(client, monkeypatch):
+    """Verifies sovereign-status exposes HF config and /tiles/hf/*.pmtiles forwards HTTP 206 Range + HF_TOKEN."""
+    import sys
+    app_mod = sys.modules["openalbedo.api.app"]
+
+    monkeypatch.setenv("HF_TOKEN", "hf_test_secret_token")
+    monkeypatch.setenv("OPENALBEDO_ENABLE_HF_PROXY", "true")
+    monkeypatch.setattr(app_mod, "HF_DATASET_REPO", "JIBITESH/openalbedo-world-map")
+
+    st = client.get("/api/v1/map/sovereign-status")
+    assert st.status_code == 200
+    body = st.json()
+    assert body["hf_dataset_repo"] == "JIBITESH/openalbedo-world-map"
+    assert body["hf_pmtiles_proxy_url"].startswith("/tiles/hf/")
+
+    captured = {}
+
+    class FakeResp:
+        status_code = 206
+        content = b"PMTilesRangeBytes"
+        headers = {
+            "Content-Range": "bytes 0-16/1000",
+            "Content-Length": "17",
+        }
+
+    def fake_request(method, url, headers=None, allow_redirects=True, timeout=30):
+        captured["method"] = method
+        captured["url"] = url
+        captured["headers"] = headers or {}
+        return FakeResp()
+
+    monkeypatch.setattr(app_mod.requests, "request", fake_request)
+
+    res = client.get("/tiles/hf/openalbedo-eastern-zone.pmtiles", headers={"Range": "bytes=0-16"})
+    assert res.status_code == 206
+    assert res.content == b"PMTilesRangeBytes"
+    assert captured["url"] == "https://huggingface.co/datasets/JIBITESH/openalbedo-world-map/resolve/main/openalbedo-eastern-zone.pmtiles"
+    assert captured["headers"].get("Range") == "bytes=0-16"
+    assert captured["headers"].get("Authorization") == "Bearer hf_test_secret_token"

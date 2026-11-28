@@ -751,7 +751,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const st = await sr.json();
         const remoteUrl = (st.remote_pmtiles_url || "").trim();
         const localName = (st.pmtiles_archives && st.pmtiles_archives.length > 0) ? st.pmtiles_archives[0].name : "";
-        const targetUrl = remoteUrl || (localName ? `${window.location.origin}/tiles/${localName}` : "");
+        const hfProxyPath = (st.hf_pmtiles_proxy_url || "").trim();
+        const targetUrl = remoteUrl || (localName ? `${window.location.origin}/tiles/${localName}` : (hfProxyPath ? `${window.location.origin}${hfProxyPath}` : ""));
         if (!targetUrl || !window.pmtiles) return;
 
         if (!map.getSource("openalbedo-sovereign")) {
@@ -759,6 +760,19 @@ document.addEventListener("DOMContentLoaded", () => {
             type: "vector",
             url: `pmtiles://${targetUrl}`
           });
+          if (!map.getLayer("sovereign-roads")) {
+            map.addLayer({
+              id: "sovereign-roads",
+              type: "line",
+              source: "openalbedo-sovereign",
+              "source-layer": "transportation",
+              minzoom: 10,
+              paint: {
+                "line-color": "rgba(148, 163, 184, 0.35)",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 16, 2.2]
+              }
+            });
+          }
         }
       } catch (_) {}
     })();

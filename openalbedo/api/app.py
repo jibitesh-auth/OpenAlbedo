@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
+import requests
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
@@ -380,6 +381,11 @@ async def simulate_batch_portfolio(request: BatchSimulationRequest):
 _community_store: Optional[CommunityMapStore] = None
 _geonames_store: Optional[GeoNamesStore] = None
 SOVEREIGN_TILES_DIR = Path("data/sovereign_tiles")
+HF_DATASET_REPO = os.environ.get(
+    "OPENALBEDO_HF_DATASET_REPO",
+    os.environ.get("HF_DATASET_REPO", "JIBITESH/openalbedo-world-map"),
+).strip()
+HF_DEFAULT_PMTILES = os.environ.get("OPENALBEDO_HF_PMTILES", "openalbedo-eastern-zone.pmtiles").strip()
 
 
 def get_community_store() -> CommunityMapStore:
@@ -406,14 +412,61 @@ async def get_sovereign_map_status():
     ]
     world_tiles_dir = Path("data/world_tiles")
     wt_count = len(list(world_tiles_dir.glob("tile_*.parquet"))) if world_tiles_dir.exists() else 0
+    hf_proxy_enabled = bool(HF_DATASET_REPO and (os.environ.get("HF_TOKEN", "").strip() or os.environ.get("OPENALBEDO_ENABLE_HF_PROXY", "").lower() in ("1", "true", "yes")))
+    hf_proxy_url = f"/tiles/hf/{HF_DEFAULT_PMTILES}" if hf_proxy_enabled else ""
     return {
         "cloud_only_mode": os.environ.get("OPENALBEDO_CLOUD_ONLY", "false").lower() in ("1", "true", "yes"),
         "remote_pmtiles_url": os.environ.get("OPENALBEDO_REMOTE_PMTILES_URL", "").strip(),
+        "hf_dataset_repo": HF_DATASET_REPO,
+        "hf_pmtiles_proxy_url": hf_proxy_url,
         "geonames_places": get_geonames_store().count_places(),
         "community_places": len(get_community_store().list_places(limit=1000).get("features", [])),
         "world_tiles_count": wt_count,
         "pmtiles_archives": pmtiles_list,
     }
+
+
+@app.api_route("/tiles/hf/{archive_name}.pmtiles", methods=["GET", "HEAD"], tags=["OpenAlbedo Sovereign Map"])
+async def proxy_hf_sovereign_pmtiles(archive_name: str, request: Request):
+    """HTTP 206 Range proxy streaming .pmtiles directly from the configured Hugging Face dataset (supports private repos via HF_TOKEN)."""
+    if not HF_DATASET_REPO:
+        raise HTTPException(status_code=404, detail="HF_DATASET_REPO is not configured.")
+    safe_name = Path(archive_name).name
+    hf_url = f"https://huggingface.co/datasets/{HF_DATASET_REPO}/resolve/main/{safe_name}.pmtiles"
+
+    fwd_headers = {}
+    if request.headers.get("range"):
+        fwd_headers["Range"] = request.headers["range"]
+    hf_token = os.environ.get("HF_TOKEN", "").strip()
+    if hf_token:
+        fwd_headers["Authorization"] = f"Bearer {hf_token}"
+
+    try:
+        upstream = requests.request(
+            method=request.method,
+            url=hf_url,
+            headers=fwd_headers,
+            allow_redirects=True,
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Hugging Face upstream error: {exc}")
+
+    if upstream.status_code >= 400:
+        raise HTTPException(status_code=upstream.status_code, detail=f"Hugging Face returned HTTP {upstream.status_code} for {safe_name}.pmtiles")
+
+    resp_headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Type": "application/vnd.pmtiles",
+        "Cache-Control": "public, max-age=86400",
+    }
+    for hdr in ("Content-Range", "Content-Length"):
+        if hdr in upstream.headers:
+            resp_headers[hdr] = upstream.headers[hdr]
+
+    if request.method == "HEAD":
+        return Response(status_code=upstream.status_code, headers=resp_headers)
+    return Response(content=upstream.content, status_code=upstream.status_code, headers=resp_headers)
 
 
 @app.api_route("/tiles/{archive_name}.pmtiles", methods=["GET", "HEAD"], tags=["OpenAlbedo Sovereign Map"])
