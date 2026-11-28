@@ -184,6 +184,34 @@ class CommunityMapStore:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM community_places").fetchone()
             return int(row["cnt"]) if row else 0
 
+    def list_all_for_admin(self, status_filter: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(1000, int(limit)))
+        sql = "SELECT * FROM community_places"
+        params: List[Any] = []
+        if status_filter in {"pending", "approved"}:
+            sql += " WHERE COALESCE(status, 'approved') = ?"
+            params.append(status_filter)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        params.append(safe_limit)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def approve_place(self, place_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE community_places SET status = 'approved', verification_source = 'admin_approved' WHERE place_id = ?",
+                (place_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def reject_place(self, place_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM community_places WHERE place_id = ?", (place_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_places(
         self,
         min_lon: Optional[float] = None,

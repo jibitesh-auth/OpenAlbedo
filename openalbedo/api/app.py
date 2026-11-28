@@ -161,6 +161,46 @@ def citywide_report_page():
     return HTMLResponse(content=report_file.read_text(encoding="utf-8"))
 
 
+@app.get("/admin", response_class=HTMLResponse, tags=["OpenAlbedo Admin"])
+def admin_dashboard_page():
+    """Serves the OpenAlbedo Admin Moderation Dashboard for reviewing pending community pins."""
+    admin_file = TEMPLATES_DIR / "admin.html"
+    if not admin_file.exists():
+        raise HTTPException(status_code=404, detail="Admin template not found.")
+    return HTMLResponse(content=admin_file.read_text(encoding="utf-8"))
+
+
+def _require_admin_key(request: Request) -> None:
+    expected = os.environ.get("OPENALBEDO_ADMIN_KEY", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="OPENALBEDO_ADMIN_KEY is not configured on the server.")
+    provided = request.headers.get("x-admin-key", "").strip()
+    if provided != expected:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Admin-Key header.")
+
+
+@app.get("/api/v1/admin/community/places", tags=["OpenAlbedo Admin"])
+def admin_list_community_places(request: Request, status_filter: Optional[str] = None):
+    _require_admin_key(request)
+    return {"places": get_community_store().list_all_for_admin(status_filter=status_filter)}
+
+
+@app.post("/api/v1/admin/community/places/{place_id}/approve", tags=["OpenAlbedo Admin"])
+def admin_approve_community_place(place_id: str, request: Request):
+    _require_admin_key(request)
+    if not get_community_store().approve_place(place_id):
+        raise HTTPException(status_code=404, detail=f"Place '{place_id}' not found.")
+    return {"status": "approved", "place_id": place_id}
+
+
+@app.delete("/api/v1/admin/community/places/{place_id}", tags=["OpenAlbedo Admin"])
+def admin_reject_community_place(place_id: str, request: Request):
+    _require_admin_key(request)
+    if not get_community_store().reject_place(place_id):
+        raise HTTPException(status_code=404, detail=f"Place '{place_id}' not found.")
+    return {"status": "deleted", "place_id": place_id}
+
+
 @app.get("/api/v1/reports/bhubaneswar", tags=["Reports"])
 def get_bhubaneswar_report():
     """Returns structured JSON analytics for the full Bhubaneswar Overture GeoParquet run."""

@@ -593,3 +593,33 @@ def test_pmtiles_range_validation_and_sanitization(client, tmp_path, monkeypatch
 
     bad_name = client.get("/tiles/hf/foo%3Fbar.pmtiles")
     assert bad_name.status_code == 400
+
+
+def test_admin_moderation_dashboard_and_approve_reject(client, tmp_path, monkeypatch):
+    """Verifies /admin UI and X-Admin-Key protected approve/reject moderation endpoints."""
+    import sys
+    from openalbedo.ingestion.community import CommunityMapStore
+
+    store = CommunityMapStore(db_path=tmp_path / "admin_comm.db")
+    monkeypatch.setattr(sys.modules["openalbedo.api.app"], "_community_store", store)
+    monkeypatch.setenv("OPENALBEDO_ADMIN_KEY", "secret-admin-123")
+
+    page = client.get("/admin")
+    assert page.status_code == 200
+    assert "Community Pin Moderation" in page.text
+
+    pin = store.add_place("Fake Shop", "Store / Shop", 20.29, 85.83, submitter_id="ip1")
+    pid = pin["id"]
+
+    assert client.get("/api/v1/admin/community/places").status_code == 401
+    lst = client.get("/api/v1/admin/community/places?status_filter=pending", headers={"X-Admin-Key": "secret-admin-123"})
+    assert lst.status_code == 200
+    assert len(lst.json()["places"]) == 1
+
+    app_res = client.post(f"/api/v1/admin/community/places/{pid}/approve", headers={"X-Admin-Key": "secret-admin-123"})
+    assert app_res.status_code == 200
+    assert len(store.list_places()["features"]) == 1
+
+    del_res = client.delete(f"/api/v1/admin/community/places/{pid}", headers={"X-Admin-Key": "secret-admin-123"})
+    assert del_res.status_code == 200
+    assert len(store.list_places()["features"]) == 0
