@@ -6,6 +6,8 @@ stores, schools, colonies, landmarks, and newly added roofs worldwide.
 Places added here are immediately searchable (#1 priority) and rendered live.
 """
 
+import logging
+import math
 import sqlite3
 import threading
 import time
@@ -13,7 +15,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import requests
 
+logger = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_COMMUNITY_DB = _REPO_ROOT / "data" / "openalbedo_community.db"
 
@@ -46,13 +50,48 @@ class CommunityMapStore:
                     lon REAL NOT NULL,
                     roof_material TEXT DEFAULT '',
                     notes TEXT DEFAULT '',
-                    created_at REAL NOT NULL
+                    created_at REAL NOT NULL,
+                    status TEXT DEFAULT 'approved',
+                    confirmations INTEGER DEFAULT 1,
+                    verification_source TEXT DEFAULT 'auto'
                 )
                 """
             )
+            for col_ddl in (
+                "ALTER TABLE community_places ADD COLUMN status TEXT DEFAULT 'approved'",
+                "ALTER TABLE community_places ADD COLUMN confirmations INTEGER DEFAULT 1",
+                "ALTER TABLE community_places ADD COLUMN verification_source TEXT DEFAULT 'auto'",
+            ):
+                try:
+                    conn.execute(col_ddl)
+                except sqlite3.OperationalError:
+                    pass
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comm_name ON community_places(name)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comm_latlon ON community_places(lat, lon)")
             conn.commit()
+
+    @staticmethod
+    def _verify_via_open_osm(name: str, lat: float, lon: float) -> tuple[bool, str]:
+        """Cross-checks a submitted place against free OSM/Photon within ~500 m (no paid APIs)."""
+        if abs(lat) < 1e-4 and abs(lon) < 1e-4:
+            return False, "invalid_null_island"
+        try:
+            r = requests.get(
+                "https://photon.komoot.io/api/",
+                params={"q": name, "lat": round(lat, 5), "lon": round(lon, 5), "limit": 3},
+                timeout=4,
+            )
+            if r.status_code == 200:
+                for feat in r.json().get("features", []):
+                    coords = feat.get("geometry", {}).get("coordinates") or []
+                    if len(coords) >= 2:
+                        d_lat = (float(coords[1]) - lat) * 111.0
+                        d_lon = (float(coords[0]) - lon) * 111.0 * max(0.2, math.cos(math.radians(lat)))
+                        if math.hypot(d_lat, d_lon) <= 0.8:
+                            return True, "osm_photon_verified"
+        except Exception as exc:
+            logger.debug("OSM Photon verification skipped: %s", exc)
+        return False, "pending_community_confirm"
 
     def add_place(
         self,
@@ -63,15 +102,54 @@ class CommunityMapStore:
         roof_material: str = "",
         notes: str = "",
     ) -> Dict[str, Any]:
-        place_id = f"OA_{uuid.uuid4().hex[:10].upper()}"
+        clean_name = name.strip()
+        clean_cat = category.strip()
         now = time.time()
+
+        # Check for nearby duplicate (~150 m) -> increment confirmations & auto-approve at >=2
+        with self._lock, self._connect() as conn:
+            dup = conn.execute(
+                """
+                SELECT place_id, confirmations, status FROM community_places
+                WHERE LOWER(name) = LOWER(?) AND ABS(lat - ?) < 0.0015 AND ABS(lon - ?) < 0.0015
+                LIMIT 1
+                """,
+                (clean_name, float(lat), float(lon)),
+            ).fetchone()
+            if dup is not None:
+                new_conf = int(dup["confirmations"] or 1) + 1
+                new_status = "approved" if new_conf >= 2 else (dup["status"] or "pending")
+                conn.execute(
+                    "UPDATE community_places SET confirmations = ?, status = ?, verification_source = ? WHERE place_id = ?",
+                    (new_conf, new_status, "community_consensus", dup["place_id"]),
+                )
+                conn.commit()
+                return {
+                    "type": "Feature",
+                    "id": dup["place_id"],
+                    "geometry": {"type": "Point", "coordinates": [float(lon), float(lat)]},
+                    "properties": {
+                        "place_id": dup["place_id"],
+                        "name": clean_name,
+                        "category": clean_cat,
+                        "status": new_status,
+                        "confirmations": new_conf,
+                        "verification_source": "community_consensus",
+                        "source": "openalbedo_community",
+                    },
+                }
+
+        verified, ver_src = self._verify_via_open_osm(clean_name, float(lat), float(lon))
+        status_val = "approved" if verified else "pending"
+        place_id = f"OA_{uuid.uuid4().hex[:10].upper()}"
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO community_places (place_id, name, category, lat, lon, roof_material, notes, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO community_places
+                (place_id, name, category, lat, lon, roof_material, notes, created_at, status, confirmations, verification_source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (place_id, name.strip(), category.strip(), float(lat), float(lon), roof_material.strip(), notes.strip(), now),
+                (place_id, clean_name, clean_cat, float(lat), float(lon), roof_material.strip(), notes.strip(), now, status_val, 1, ver_src),
             )
             conn.commit()
         return {
@@ -80,11 +158,14 @@ class CommunityMapStore:
             "geometry": {"type": "Point", "coordinates": [float(lon), float(lat)]},
             "properties": {
                 "place_id": place_id,
-                "name": name.strip(),
-                "category": category.strip(),
+                "name": clean_name,
+                "category": clean_cat,
                 "roof_material": roof_material.strip(),
                 "notes": notes.strip(),
                 "created_at": now,
+                "status": status_val,
+                "confirmations": 1,
+                "verification_source": ver_src,
                 "source": "openalbedo_community",
             },
         }
@@ -103,10 +184,10 @@ class CommunityMapStore:
         limit: int = 500,
     ) -> Dict[str, Any]:
         safe_limit = max(1, min(2000, int(limit)))
-        sql = "SELECT * FROM community_places"
+        sql = "SELECT * FROM community_places WHERE COALESCE(status, 'approved') = 'approved'"
         params: List[Any] = []
         if None not in (min_lon, min_lat, max_lon, max_lat):
-            sql += " WHERE lon BETWEEN ? AND ? AND lat BETWEEN ? AND ?"
+            sql += " AND lon BETWEEN ? AND ? AND lat BETWEEN ? AND ?"
             params.extend([min_lon, max_lon, min_lat, max_lat])
         sql += " ORDER BY created_at DESC LIMIT ?"
         params.append(safe_limit)
@@ -145,7 +226,7 @@ class CommunityMapStore:
         params.append(safe_limit)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM community_places WHERE {like_clauses} ORDER BY created_at DESC LIMIT ?",
+                f"SELECT * FROM community_places WHERE COALESCE(status, 'approved') = 'approved' AND {like_clauses} ORDER BY created_at DESC LIMIT ?",
                 params,
             ).fetchall()
         return [
