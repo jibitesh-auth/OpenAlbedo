@@ -760,6 +760,26 @@ document.addEventListener("DOMContentLoaded", () => {
             type: "vector",
             url: `pmtiles://${targetUrl}`
           });
+          if (!map.getLayer("sovereign-water")) {
+            map.addLayer({
+              id: "sovereign-water",
+              type: "fill",
+              source: "openalbedo-sovereign",
+              "source-layer": "water",
+              minzoom: 8,
+              paint: { "fill-color": "rgba(14, 165, 233, 0.22)" }
+            });
+          }
+          if (!map.getLayer("sovereign-parks")) {
+            map.addLayer({
+              id: "sovereign-parks",
+              type: "fill",
+              source: "openalbedo-sovereign",
+              "source-layer": "park",
+              minzoom: 11,
+              paint: { "fill-color": "rgba(16, 185, 129, 0.14)" }
+            });
+          }
           if (!map.getLayer("sovereign-roads")) {
             map.addLayer({
               id: "sovereign-roads",
@@ -768,8 +788,27 @@ document.addEventListener("DOMContentLoaded", () => {
               "source-layer": "transportation",
               minzoom: 10,
               paint: {
-                "line-color": "rgba(148, 163, 184, 0.35)",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 16, 2.2]
+                "line-color": "rgba(148, 163, 184, 0.38)",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 16, 2.4]
+              }
+            });
+          }
+          if (!map.getLayer("sovereign-places")) {
+            map.addLayer({
+              id: "sovereign-places",
+              type: "symbol",
+              source: "openalbedo-sovereign",
+              "source-layer": "place",
+              minzoom: 6,
+              layout: {
+                "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
+                "text-size": ["interpolate", ["linear"], ["zoom"], 6, 10, 14, 15],
+                "text-max-width": 8
+              },
+              paint: {
+                "text-color": "#e2e8f0",
+                "text-halo-color": "rgba(15, 23, 42, 0.85)",
+                "text-halo-width": 1.2
               }
             });
           }
