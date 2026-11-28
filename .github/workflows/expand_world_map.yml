@@ -62,7 +62,7 @@ jobs:
             REG="${{ github.event.inputs.region || 'asia/india' }}"
             echo "regions=[\"$REG\"]" >> "$GITHUB_OUTPUT"
           else
-            echo 'regions=["australia-oceania","central-america","south-america","asia/india","asia/japan","asia/indonesia","europe/great-britain","europe/italy","europe/spain","north-america/mexico","north-america/us/california","north-america/us/texas","north-america/us/new-york"]' >> "$GITHUB_OUTPUT"
+            echo 'regions=["australia-oceania","central-america","south-america","africa/south-africa","africa/egypt","africa/nigeria","africa/kenya","africa/morocco","asia/india","asia/japan","asia/indonesia","asia/gcc-states","asia/south-korea","asia/thailand","asia/vietnam","asia/malaysia-singapore-brunei","europe/great-britain","europe/italy","europe/spain","europe/netherlands","europe/switzerland","europe/poland","europe/sweden","europe/norway","north-america/mexico","north-america/us/california","north-america/us/texas","north-america/us/new-york","north-america/us/florida","north-america/us/illinois","north-america/us/washington"]' >> "$GITHUB_OUTPUT"
           fi
 
   build-sovereign-pmtiles:
@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 6
       matrix:
         region: ${{ fromJson(needs.prepare-regions.outputs.regions) }}
     steps:
