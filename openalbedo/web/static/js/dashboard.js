@@ -428,7 +428,7 @@ document.addEventListener("DOMContentLoaded", () => {
           "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
         ],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 17,
         attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics"
       });
     }
