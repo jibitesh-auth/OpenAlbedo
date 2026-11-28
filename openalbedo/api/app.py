@@ -449,7 +449,7 @@ _osm_client: Optional[GlobalOSMClient] = None
 SOVEREIGN_TILES_DIR = PROJECT_ROOT / "data" / "sovereign_tiles"
 HF_DATASET_REPO = os.environ.get(
     "OPENALBEDO_HF_DATASET_REPO",
-    os.environ.get("HF_DATASET_REPO", "JIBITESH/openalbedo-world-map"),
+    os.environ.get("HF_DATASET_REPO", "openalbedo/openalbedo-world-map"),
 ).strip()
 HF_DEFAULT_PMTILES = os.environ.get("OPENALBEDO_HF_PMTILES", "openalbedo-eastern-zone.pmtiles").strip()
 _HF_LIST_LOCK = threading.Lock()
