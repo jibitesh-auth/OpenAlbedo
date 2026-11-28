@@ -733,8 +733,12 @@ def list_community_places(
 
 
 @app.post("/api/v1/community/places", tags=["OpenAlbedo Community Map"])
-def create_community_place(payload: CommunityPlaceCreate):
-    """Adds a new store, school, colony, or cool roof directly to OpenAlbedo's evolving global map."""
+def create_community_place(payload: CommunityPlaceCreate, request: Request):
+    """Adds a new store, school, colony, or cool roof with anti-spam IP deduplication."""
+    import hashlib
+    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    client_ip = fwd or (request.client.host if request.client else "unknown")
+    sub_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()[:16]
     return get_community_store().add_place(
         name=payload.name,
         category=payload.category,
@@ -742,6 +746,7 @@ def create_community_place(payload: CommunityPlaceCreate):
         lon=payload.lon,
         roof_material=payload.roof_material,
         notes=payload.notes,
+        submitter_id=sub_hash,
     )
 
 

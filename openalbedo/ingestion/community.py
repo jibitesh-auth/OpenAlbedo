@@ -61,6 +61,7 @@ class CommunityMapStore:
                 "ALTER TABLE community_places ADD COLUMN status TEXT DEFAULT 'approved'",
                 "ALTER TABLE community_places ADD COLUMN confirmations INTEGER DEFAULT 1",
                 "ALTER TABLE community_places ADD COLUMN verification_source TEXT DEFAULT 'auto'",
+                "ALTER TABLE community_places ADD COLUMN confirmers TEXT DEFAULT ''",
             ):
                 try:
                     conn.execute(col_ddl)
@@ -101,27 +102,35 @@ class CommunityMapStore:
         lon: float,
         roof_material: str = "",
         notes: str = "",
+        submitter_id: str = "anon",
     ) -> Dict[str, Any]:
         clean_name = name.strip()
         clean_cat = category.strip()
+        sub_id = (submitter_id or "anon").strip()[:32]
         now = time.time()
 
-        # Check for nearby duplicate (~150 m) -> increment confirmations & auto-approve at >=2
+        # Check for nearby duplicate (~150 m) -> only unique submitters increment confirmations
         with self._lock, self._connect() as conn:
             dup = conn.execute(
                 """
-                SELECT place_id, confirmations, status FROM community_places
+                SELECT place_id, confirmations, status, COALESCE(confirmers, '') AS confirmers
+                FROM community_places
                 WHERE LOWER(name) = LOWER(?) AND ABS(lat - ?) < 0.0015 AND ABS(lon - ?) < 0.0015
                 LIMIT 1
                 """,
                 (clean_name, float(lat), float(lon)),
             ).fetchone()
             if dup is not None:
-                new_conf = int(dup["confirmations"] or 1) + 1
+                existing_ids = {x for x in str(dup["confirmers"]).split(",") if x}
+                if sub_id not in existing_ids:
+                    existing_ids.add(sub_id)
+                    new_conf = int(dup["confirmations"] or 1) + 1
+                else:
+                    new_conf = int(dup["confirmations"] or 1)
                 new_status = "approved" if new_conf >= 2 else (dup["status"] or "pending")
                 conn.execute(
-                    "UPDATE community_places SET confirmations = ?, status = ?, verification_source = ? WHERE place_id = ?",
-                    (new_conf, new_status, "community_consensus", dup["place_id"]),
+                    "UPDATE community_places SET confirmations = ?, status = ?, verification_source = ?, confirmers = ? WHERE place_id = ?",
+                    (new_conf, new_status, "community_consensus", ",".join(sorted(existing_ids)), dup["place_id"]),
                 )
                 conn.commit()
                 return {
@@ -146,10 +155,10 @@ class CommunityMapStore:
             conn.execute(
                 """
                 INSERT INTO community_places
-                (place_id, name, category, lat, lon, roof_material, notes, created_at, status, confirmations, verification_source)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (place_id, name, category, lat, lon, roof_material, notes, created_at, status, confirmations, verification_source, confirmers)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (place_id, clean_name, clean_cat, float(lat), float(lon), roof_material.strip(), notes.strip(), now, status_val, 1, ver_src),
+                (place_id, clean_name, clean_cat, float(lat), float(lon), roof_material.strip(), notes.strip(), now, status_val, 1, ver_src, sub_id),
             )
             conn.commit()
         return {
