@@ -469,6 +469,97 @@ async def proxy_hf_sovereign_pmtiles(archive_name: str, request: Request):
     return Response(content=upstream.content, status_code=upstream.status_code, headers=resp_headers)
 
 
+@app.get("/api/v1/map/style.json", tags=["OpenAlbedo Sovereign Map"])
+async def get_maplibre_style(request: Request, theme: str = "dark", archive: Optional[str] = None):
+    """
+    Public MapLibre GL Style v8 endpoint for external apps (e.g., SafeMesh, mobile/web clients).
+    Pass this single URL to MapLibre to render OpenAlbedo's sovereign vector map with zero API keys.
+    """
+    base_url = str(request.base_url).rstrip("/")
+    is_light = theme.strip().lower() == "light"
+
+    if archive:
+        slug = Path(archive.strip()).name
+        if not slug.endswith(".pmtiles"):
+            slug = f"{slug}.pmtiles"
+        local_candidate = SOVEREIGN_TILES_DIR / slug
+        tile_url = f"{base_url}/tiles/{slug}" if local_candidate.exists() else f"{base_url}/tiles/hf/{slug}"
+    else:
+        remote_url = os.environ.get("OPENALBEDO_REMOTE_PMTILES_URL", "").strip()
+        local_files = sorted(SOVEREIGN_TILES_DIR.glob("*.pmtiles")) if SOVEREIGN_TILES_DIR.exists() else []
+        if remote_url:
+            tile_url = remote_url
+        elif local_files:
+            tile_url = f"{base_url}/tiles/{local_files[0].name}"
+        else:
+            default_slug = HF_DEFAULT_PMTILES if HF_DEFAULT_PMTILES.endswith(".pmtiles") else f"{HF_DEFAULT_PMTILES}.pmtiles"
+            tile_url = f"{base_url}/tiles/hf/{default_slug}"
+
+    bg_color = "#f8fafc" if is_light else "#0b1120"
+    water_color = "#bae6fd" if is_light else "#0c2d48"
+    park_color = "#bbf7d0" if is_light else "#0f2e24"
+    bldg_color = "#cbd5e1" if is_light else "#1e293b"
+    road_color = "#94a3b8" if is_light else "#334155"
+    text_color = "#0f172a" if is_light else "#e2e8f0"
+    halo_color = "#ffffff" if is_light else "#0b1120"
+
+    return {
+        "version": 8,
+        "name": f"OpenAlbedo Sovereign ({'Light' if is_light else 'Dark'})",
+        "sources": {
+            "openalbedo": {
+                "type": "vector",
+                "url": f"pmtiles://{tile_url}",
+            }
+        },
+        "layers": [
+            {"id": "background", "type": "background", "paint": {"background-color": bg_color}},
+            {"id": "water", "type": "fill", "source": "openalbedo", "source-layer": "water", "paint": {"fill-color": water_color}},
+            {"id": "park", "type": "fill", "source": "openalbedo", "source-layer": "park", "minzoom": 10, "paint": {"fill-color": park_color}},
+            {
+                "id": "buildings",
+                "type": "fill-extrusion",
+                "source": "openalbedo",
+                "source-layer": "building",
+                "minzoom": 13,
+                "paint": {
+                    "fill-extrusion-color": bldg_color,
+                    "fill-extrusion-height": ["coalesce", ["get", "render_height"], 8],
+                    "fill-extrusion-opacity": 0.85,
+                },
+            },
+            {
+                "id": "roads",
+                "type": "line",
+                "source": "openalbedo",
+                "source-layer": "transportation",
+                "minzoom": 8,
+                "paint": {
+                    "line-color": road_color,
+                    "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.5, 16, 2.5],
+                },
+            },
+            {
+                "id": "places",
+                "type": "symbol",
+                "source": "openalbedo",
+                "source-layer": "place",
+                "minzoom": 4,
+                "layout": {
+                    "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
+                    "text-size": ["interpolate", ["linear"], ["zoom"], 4, 10, 14, 15],
+                    "text-max-width": 8,
+                },
+                "paint": {
+                    "text-color": text_color,
+                    "text-halo-color": halo_color,
+                    "text-halo-width": 1.2,
+                },
+            },
+        ],
+    }
+
+
 @app.api_route("/tiles/{archive_name}.pmtiles", methods=["GET", "HEAD"], tags=["OpenAlbedo Sovereign Map"])
 async def serve_sovereign_pmtiles(archive_name: str, request: Request):
     """Native HTTP 206 Partial Content Range Server for self-hosted OpenAlbedo .pmtiles vector maps."""

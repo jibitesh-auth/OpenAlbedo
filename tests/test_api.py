@@ -536,3 +536,19 @@ def test_hf_sovereign_pmtiles_status_and_range_proxy(client, monkeypatch):
     assert captured["url"] == "https://huggingface.co/datasets/JIBITESH/openalbedo-world-map/resolve/main/openalbedo-eastern-zone.pmtiles"
     assert captured["headers"].get("Range") == "bytes=0-16"
     assert captured["headers"].get("Authorization") == "Bearer hf_test_secret_token"
+
+
+def test_public_maplibre_style_json_endpoint(client):
+    """Verifies GET /api/v1/map/style.json returns a valid MapLibre v8 style for external apps."""
+    res_dark = client.get("/api/v1/map/style.json?theme=dark&archive=openalbedo-eastern-zone")
+    assert res_dark.status_code == 200
+    style = res_dark.json()
+    assert style["version"] == 8
+    assert "openalbedo" in style["sources"]
+    assert style["sources"]["openalbedo"]["url"].startswith("pmtiles://")
+    layer_ids = [lyr["id"] for lyr in style["layers"]]
+    assert {"background", "water", "park", "buildings", "roads", "places"}.issubset(set(layer_ids))
+
+    res_light = client.get("/api/v1/map/style.json?theme=light")
+    assert res_light.status_code == 200
+    assert "Light" in res_light.json()["name"]
