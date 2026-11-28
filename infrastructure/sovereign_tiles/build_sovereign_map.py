@@ -11,11 +11,17 @@ Example (Eastern India ~140 MB PBF -> sovereign vector basemap):
 import argparse
 import os
 import shutil
+import socket
 import subprocess
+import time
 from pathlib import Path
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+import urllib3.util.connection as urllib3_cn
+
+# Force IPv4 on cloud runners where IPv6 routes to download.geofabrik.de can fail with ENETUNREACH
+urllib3_cn.allowed_gai_family = lambda: socket.AF_INET
 
 PLANETILER_URL = "https://github.com/onthegomap/planetiler/releases/download/v0.8.4/planetiler.jar"
 GEOFABRIK_BASE = "https://download.geofabrik.de"
@@ -33,19 +39,32 @@ def region_to_slug(region_path: str) -> str:
 def _download_atomic(url: str, dest: Path) -> None:
     tmp = dest.parent / f".tmp_{dest.name}"
     sess = requests.Session()
-    retry = Retry(total=4, backoff_factor=1.0, status_forcelist=[429, 500, 502, 503, 504])
+    retry = Retry(total=5, connect=5, read=5, backoff_factor=1.5, status_forcelist=[429, 500, 502, 503, 504])
     sess.mount("https://", HTTPAdapter(max_retries=retry))
+    last_exc = None
     try:
-        with sess.get(url, stream=True, timeout=(15, 180), allow_redirects=True) as r:
-            r.raise_for_status()
-            expected = int(r.headers.get("Content-Length") or 0)
-            with open(tmp, "wb") as f:
-                for chunk in r.iter_content(chunk_size=131072):
-                    if chunk:
-                        f.write(chunk)
-            if expected > 0 and tmp.stat().st_size != expected:
-                raise IOError(f"Download incomplete for {url}: got {tmp.stat().st_size} vs {expected} bytes")
-        os.replace(tmp, dest)
+        for attempt in range(1, 5):
+            try:
+                with sess.get(url, stream=True, timeout=(20, 180), allow_redirects=True) as r:
+                    r.raise_for_status()
+                    expected = int(r.headers.get("Content-Length") or 0)
+                    with open(tmp, "wb") as f:
+                        for chunk in r.iter_content(chunk_size=131072):
+                            if chunk:
+                                f.write(chunk)
+                    if expected > 0 and tmp.stat().st_size != expected:
+                        raise IOError(f"Download incomplete for {url}: got {tmp.stat().st_size} vs {expected} bytes")
+                os.replace(tmp, dest)
+                return
+            except Exception as exc:
+                last_exc = exc
+                tmp.unlink(missing_ok=True)
+                if attempt == 4:
+                    break
+                wait_s = 5 * (2 ** (attempt - 1))
+                print(f"[WARN] Download attempt {attempt} failed for {url} ({exc}); retrying in {wait_s}s...")
+                time.sleep(wait_s)
+        raise RuntimeError(f"Failed downloading {url}: {last_exc}")
     finally:
         sess.close()
         tmp.unlink(missing_ok=True)
