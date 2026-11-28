@@ -412,6 +412,36 @@ HF_DATASET_REPO = os.environ.get(
     os.environ.get("HF_DATASET_REPO", "JIBITESH/openalbedo-world-map"),
 ).strip()
 HF_DEFAULT_PMTILES = os.environ.get("OPENALBEDO_HF_PMTILES", "openalbedo-eastern-zone.pmtiles").strip()
+_HF_LIST_LOCK = threading.Lock()
+_HF_LIST_CACHE: Dict[str, Any] = {"archives": [], "fetched_at": 0.0}
+
+
+def _list_hf_pmtiles_cached() -> List[str]:
+    if not HF_DATASET_REPO:
+        return []
+    import time
+    now = time.time()
+    with _HF_LIST_LOCK:
+        if _HF_LIST_CACHE["archives"] and (now - float(_HF_LIST_CACHE["fetched_at"])) < 300.0:
+            return list(_HF_LIST_CACHE["archives"])
+    headers = {}
+    tok = os.environ.get("HF_TOKEN", "").strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    try:
+        r = requests.get(f"https://huggingface.co/api/datasets/{HF_DATASET_REPO}/tree/main", headers=headers, timeout=8)
+        if r.status_code == 200:
+            archives = sorted(
+                item["path"] for item in r.json()
+                if isinstance(item, dict) and str(item.get("path", "")).endswith(".pmtiles")
+            )
+            with _HF_LIST_LOCK:
+                _HF_LIST_CACHE["archives"] = archives
+                _HF_LIST_CACHE["fetched_at"] = time.time()
+            return archives
+    except Exception as exc:
+        logger.debug("HF dataset listing skipped: %s", exc)
+    return []
 
 
 def get_community_store() -> CommunityMapStore:
@@ -457,11 +487,13 @@ def get_sovereign_map_status():
     hf_proxy_enabled = bool(HF_DATASET_REPO and (os.environ.get("HF_TOKEN", "").strip() or os.environ.get("OPENALBEDO_ENABLE_HF_PROXY", "").lower() in ("1", "true", "yes")))
     default_slug = HF_DEFAULT_PMTILES if HF_DEFAULT_PMTILES.endswith(".pmtiles") else f"{HF_DEFAULT_PMTILES}.pmtiles"
     hf_proxy_url = f"/tiles/hf/{default_slug}" if hf_proxy_enabled else ""
+    hf_archives = _list_hf_pmtiles_cached() if hf_proxy_enabled else []
     return {
         "cloud_only_mode": os.environ.get("OPENALBEDO_CLOUD_ONLY", "false").lower() in ("1", "true", "yes"),
         "remote_pmtiles_url": os.environ.get("OPENALBEDO_REMOTE_PMTILES_URL", "").strip(),
         "hf_dataset_repo": HF_DATASET_REPO,
         "hf_pmtiles_proxy_url": hf_proxy_url,
+        "hf_pmtiles_archives": hf_archives,
         "geonames_places": get_geonames_store().count_places(),
         "community_places": get_community_store().count_places(),
         "world_tiles_count": wt_count,

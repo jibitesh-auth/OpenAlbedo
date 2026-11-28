@@ -752,39 +752,29 @@ document.addEventListener("DOMContentLoaded", () => {
         const remoteUrl = (st.remote_pmtiles_url || "").trim();
         const localName = (st.pmtiles_archives && st.pmtiles_archives.length > 0) ? st.pmtiles_archives[0].name : "";
         const hfProxyPath = (st.hf_pmtiles_proxy_url || "").trim();
-        const targetUrl = remoteUrl || (localName ? `${window.location.origin}/tiles/${localName}` : (hfProxyPath ? `${window.location.origin}${hfProxyPath}` : ""));
-        if (!targetUrl || !window.pmtiles) return;
-
-        if (!map.getSource("openalbedo-sovereign")) {
-          map.addSource("openalbedo-sovereign", {
-            type: "vector",
-            url: `pmtiles://${targetUrl}`
+        const hfList = Array.isArray(st.hf_pmtiles_archives) ? st.hf_pmtiles_archives : [];
+        const urlsToMount = [];
+        if (remoteUrl) {
+          urlsToMount.push({ id: "openalbedo-sovereign", url: remoteUrl });
+        } else if (localName) {
+          urlsToMount.push({ id: "openalbedo-sovereign", url: `${window.location.origin}/tiles/${localName}` });
+        } else if (hfList.length > 0) {
+          hfList.forEach((fname, idx) => {
+            urlsToMount.push({ id: idx === 0 ? "openalbedo-sovereign" : `openalbedo-sovereign-${idx}`, url: `${window.location.origin}/tiles/hf/${fname}` });
           });
-          if (!map.getLayer("sovereign-water")) {
+        } else if (hfProxyPath) {
+          urlsToMount.push({ id: "openalbedo-sovereign", url: `${window.location.origin}${hfProxyPath}` });
+        }
+        if (urlsToMount.length === 0 || !window.pmtiles) return;
+
+        urlsToMount.forEach(({ id: srcId, url: targetUrl }) => {
+          if (map.getSource(srcId)) return;
+          map.addSource(srcId, { type: "vector", url: `pmtiles://${targetUrl}` });
+          if (!map.getLayer(`${srcId}-roads`)) {
             map.addLayer({
-              id: "sovereign-water",
-              type: "fill",
-              source: "openalbedo-sovereign",
-              "source-layer": "water",
-              minzoom: 8,
-              paint: { "fill-color": "rgba(14, 165, 233, 0.22)" }
-            });
-          }
-          if (!map.getLayer("sovereign-parks")) {
-            map.addLayer({
-              id: "sovereign-parks",
-              type: "fill",
-              source: "openalbedo-sovereign",
-              "source-layer": "park",
-              minzoom: 11,
-              paint: { "fill-color": "rgba(16, 185, 129, 0.14)" }
-            });
-          }
-          if (!map.getLayer("sovereign-roads")) {
-            map.addLayer({
-              id: "sovereign-roads",
+              id: `${srcId}-roads`,
               type: "line",
-              source: "openalbedo-sovereign",
+              source: srcId,
               "source-layer": "transportation",
               minzoom: 10,
               paint: {
@@ -793,11 +783,11 @@ document.addEventListener("DOMContentLoaded", () => {
               }
             });
           }
-          if (!map.getLayer("sovereign-places")) {
+          if (!map.getLayer(`${srcId}-places`)) {
             map.addLayer({
-              id: "sovereign-places",
+              id: `${srcId}-places`,
               type: "symbol",
-              source: "openalbedo-sovereign",
+              source: srcId,
               "source-layer": "place",
               minzoom: 6,
               layout: {
@@ -812,7 +802,7 @@ document.addEventListener("DOMContentLoaded", () => {
               }
             });
           }
-        }
+        });
       } catch (_) {}
     })();
 
