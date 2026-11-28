@@ -113,7 +113,23 @@ def main():
 
     if not pbf_path.exists() or pbf_path.stat().st_size == 0:
         print(f"Downloading Geofabrik PBF -> {pbf_path} ...")
-        _download_atomic(pbf_url, pbf_path)
+        rel_path = pbf_url.replace(GEOFABRIK_BASE, "").lstrip("/")
+        mirrors = [
+            pbf_url,
+            f"https://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{rel_path}",
+            f"https://ftp.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{rel_path}",
+        ]
+        last_err = None
+        for m_url in mirrors:
+            try:
+                _download_atomic(m_url, pbf_path)
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = exc
+                print(f"[WARN] Mirror {m_url} failed ({exc}); trying next mirror...")
+        if last_err is not None:
+            raise last_err
 
     subprocess.run(cmd, check=True)
     if not pmtiles_path.exists() or pmtiles_path.stat().st_size < 1024:
