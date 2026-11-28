@@ -401,22 +401,10 @@ def test_community_map_pin_and_search(client, tmp_path, monkeypatch):
     )
     assert create_res.status_code == 200
     assert create_res.json()["properties"]["name"] == "Sunrise Cool Store"
+    assert create_res.json()["properties"]["status"] == "pending"
 
-    # Second independent confirmation (different client IP) promotes pending -> approved
-    confirm_res = client.post(
-        "/api/v1/community/places",
-        headers={"X-Forwarded-For": "203.0.113.55"},
-        json={
-            "name": "Sunrise Cool Store",
-            "category": "Store / Shop",
-            "lat": 22.2512,
-            "lon": 84.8670,
-            "notes": "Confirmed on ground",
-        },
-    )
-    assert confirm_res.status_code == 200
-    assert confirm_res.json()["properties"]["status"] == "approved"
-    assert confirm_res.json()["properties"]["confirmations"] == 2
+    # Admin approves the pending pin
+    store.approve_place(create_res.json()["id"])
 
     list_res = client.get("/api/v1/community/places")
     assert list_res.status_code == 200

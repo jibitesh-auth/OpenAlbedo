@@ -122,15 +122,13 @@ class CommunityMapStore:
             ).fetchone()
             if dup is not None:
                 existing_ids = {x for x in str(dup["confirmers"]).split(",") if x}
+                new_conf = int(dup["confirmations"] or 1) + 1 if sub_id not in existing_ids else int(dup["confirmations"] or 1)
                 if sub_id not in existing_ids:
                     existing_ids.add(sub_id)
-                    new_conf = int(dup["confirmations"] or 1) + 1
-                else:
-                    new_conf = int(dup["confirmations"] or 1)
-                new_status = "approved" if new_conf >= 2 else (dup["status"] or "pending")
+                cur_status = dup["status"] or "pending"
                 conn.execute(
-                    "UPDATE community_places SET confirmations = ?, status = ?, verification_source = ?, confirmers = ? WHERE place_id = ?",
-                    (new_conf, new_status, "community_consensus", ",".join(sorted(existing_ids)), dup["place_id"]),
+                    "UPDATE community_places SET confirmations = ?, confirmers = ? WHERE place_id = ?",
+                    (new_conf, ",".join(sorted(existing_ids)), dup["place_id"]),
                 )
                 conn.commit()
                 return {
@@ -141,15 +139,15 @@ class CommunityMapStore:
                         "place_id": dup["place_id"],
                         "name": clean_name,
                         "category": clean_cat,
-                        "status": new_status,
+                        "status": cur_status,
                         "confirmations": new_conf,
-                        "verification_source": "community_consensus",
+                        "verification_source": "manual_admin_review",
                         "source": "openalbedo_community",
                     },
                 }
 
-        verified, ver_src = self._verify_via_open_osm(clean_name, float(lat), float(lon))
-        status_val = "approved" if verified else "pending"
+        status_val = "pending"
+        ver_src = "manual_admin_review"
         place_id = f"OA_{uuid.uuid4().hex[:10].upper()}"
         with self._lock, self._connect() as conn:
             conn.execute(
