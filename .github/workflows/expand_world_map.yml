@@ -123,7 +123,7 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         region: ${{ fromJson(needs.prepare-regions.outputs.regions) }}
     steps:

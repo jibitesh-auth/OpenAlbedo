@@ -10,6 +10,7 @@ Example (Eastern India ~140 MB PBF -> sovereign vector basemap):
 
 import argparse
 import os
+import random
 import shutil
 import socket
 import subprocess
@@ -43,7 +44,7 @@ def _download_atomic(url: str, dest: Path) -> None:
     sess.mount("https://", HTTPAdapter(max_retries=retry))
     last_exc = None
     try:
-        for attempt in range(1, 5):
+        for attempt in range(1, 6):
             try:
                 with sess.get(url, stream=True, timeout=(20, 180), allow_redirects=True) as r:
                     r.raise_for_status()
@@ -59,9 +60,9 @@ def _download_atomic(url: str, dest: Path) -> None:
             except Exception as exc:
                 last_exc = exc
                 tmp.unlink(missing_ok=True)
-                if attempt == 4:
+                if attempt == 5:
                     break
-                wait_s = 5 * (2 ** (attempt - 1))
+                wait_s = 15 * (2 ** (attempt - 1)) + random.randint(1, 8)
                 print(f"[WARN] Download attempt {attempt} failed for {url} ({exc}); retrying in {wait_s}s...")
                 time.sleep(wait_s)
         raise RuntimeError(f"Failed downloading {url}: {last_exc}")
