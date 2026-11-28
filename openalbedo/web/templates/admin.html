@@ -7,6 +7,11 @@
   <style>
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; padding: 24px; }
     .wrap { max-width: 1080px; margin: 0 auto; }
+    .login-card { max-width: 420px; margin: 80px auto; background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 24px; }
+    .login-card h1 { font-size: 18px; margin: 0 0 8px 0; color: #38bdf8; }
+    .login-card p { font-size: 13px; color: #94a3b8; margin: 0 0 16px 0; }
+    .pw-row { display: flex; gap: 6px; margin-bottom: 12px; }
+    .pw-row input { flex: 1; }
     .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
     h1 { font-size: 20px; margin: 0; color: #38bdf8; }
     .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -21,24 +26,36 @@
     .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
     .pending { background: rgba(234, 179, 8, 0.2); color: #facc15; }
     .approved { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
-    #msg { margin-bottom: 12px; font-size: 13px; color: #94a3b8; }
+    #msg, #login-err { font-size: 13px; color: #94a3b8; margin-bottom: 12px; }
+    #login-err { color: #f87171; }
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <div id="login-view" class="login-card">
+    <h1>OpenAlbedo Admin</h1>
+    <p>Enter your <code>OPENALBEDO_ADMIN_KEY</code> to unlock community pin moderation.</p>
+    <div class="pw-row">
+      <input id="admin-key" type="password" placeholder="Admin secret key" onkeydown="if(event.key==='Enter')unlockAdmin()" />
+      <button type="button" onclick="togglePw()" title="Show/Hide password">Show</button>
+    </div>
+    <div id="login-err"></div>
+    <button class="primary" style="width:100%" onclick="unlockAdmin()">Unlock</button>
+  </div>
+
+  <div id="admin-view" class="wrap" style="display:none">
     <div class="top">
       <h1>OpenAlbedo Admin · Community Pin Moderation</h1>
       <div class="controls">
-        <input id="admin-key" type="password" placeholder="Enter OPENALBEDO_ADMIN_KEY" />
-        <select id="filter-status">
+        <select id="filter-status" onchange="loadPins()">
           <option value="pending">Pending Only</option>
           <option value="">All Pins</option>
           <option value="approved">Approved Only</option>
         </select>
-        <button class="primary" onclick="loadPins()">Load</button>
+        <button class="primary" onclick="loadPins()">Refresh</button>
+        <button onclick="lockAdmin()">Lock</button>
       </div>
     </div>
-    <div id="msg">Enter your server OPENALBEDO_ADMIN_KEY and click Load.</div>
+    <div id="msg"></div>
     <table>
       <thead>
         <tr>
@@ -54,22 +71,56 @@
       <tbody id="rows"></tbody>
     </table>
   </div>
+
   <script>
-    async function loadPins() {
+    let activeKey = "";
+
+    function togglePw() {
+      const inp = document.getElementById("admin-key");
+      const btn = event.target;
+      if (inp.type === "password") {
+        inp.type = "text";
+        btn.textContent = "Hide";
+      } else {
+        inp.type = "password";
+        btn.textContent = "Show";
+      }
+    }
+
+    async function unlockAdmin() {
       const key = document.getElementById("admin-key").value.trim();
-      const st = document.getElementById("filter-status").value;
-      const url = st ? `/api/v1/admin/community/places?status_filter=${encodeURIComponent(st)}` : "/api/v1/admin/community/places";
-      const res = await fetch(url, { headers: { "X-Admin-Key": key } });
-      const msg = document.getElementById("msg");
+      const errEl = document.getElementById("login-err");
+      if (!key) { errEl.textContent = "Please enter your admin key."; return; }
+      const res = await fetch("/api/v1/admin/community/places?status_filter=pending", { headers: { "X-Admin-Key": key } });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        msg.textContent = `Error ${res.status}: ${err.detail || "Unauthorized"}`;
-        document.getElementById("rows").innerHTML = "";
+        errEl.textContent = `Error ${res.status}: ${err.detail || "Invalid admin key"}`;
         return;
       }
-      const data = await res.json();
-      const places = data.places || [];
-      msg.textContent = `Loaded ${places.length} pin(s).`;
+      activeKey = key;
+      errEl.textContent = "";
+      document.getElementById("login-view").style.display = "none";
+      document.getElementById("admin-view").style.display = "block";
+      renderPlaces((await res.json()).places || []);
+    }
+
+    function lockAdmin() {
+      activeKey = "";
+      document.getElementById("admin-key").value = "";
+      document.getElementById("admin-view").style.display = "none";
+      document.getElementById("login-view").style.display = "block";
+    }
+
+    async function loadPins() {
+      const st = document.getElementById("filter-status").value;
+      const url = st ? `/api/v1/admin/community/places?status_filter=${encodeURIComponent(st)}` : "/api/v1/admin/community/places";
+      const res = await fetch(url, { headers: { "X-Admin-Key": activeKey } });
+      if (!res.ok) { lockAdmin(); return; }
+      renderPlaces((await res.json()).places || []);
+    }
+
+    function renderPlaces(places) {
+      document.getElementById("msg").textContent = `Loaded ${places.length} pin(s).`;
       document.getElementById("rows").innerHTML = places.map(p => `
         <tr>
           <td><strong>${p.name}</strong><br><small style="color:#64748b">${p.notes || ""}</small></td>
@@ -90,10 +141,9 @@
     }
 
     async function act(id, type) {
-      const key = document.getElementById("admin-key").value.trim();
       const method = type === "approve" ? "POST" : "DELETE";
       const url = type === "approve" ? `/api/v1/admin/community/places/${id}/approve` : `/api/v1/admin/community/places/${id}`;
-      const res = await fetch(url, { method, headers: { "X-Admin-Key": key } });
+      const res = await fetch(url, { method, headers: { "X-Admin-Key": activeKey } });
       if (res.ok) loadPins();
     }
   </script>
