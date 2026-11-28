@@ -11,7 +11,7 @@ astronomy derived by Jibitesh Kumar Mishra and Ankita Singh in Research Update #
 
 import math
 import numpy as np
-from typing import Tuple, NamedTuple
+from typing import Optional, Tuple, NamedTuple
 
 
 class GlintCorrectionResult(NamedTuple):
@@ -35,6 +35,14 @@ def calculate_half_vector(solar_vector: np.ndarray, view_vector: np.ndarray) -> 
     return total / norm
 
 
+def _safe_unit(vec: np.ndarray) -> Optional[np.ndarray]:
+    arr = np.asarray(vec, dtype=np.float64)
+    norm = float(np.linalg.norm(arr))
+    if not math.isfinite(norm) or norm <= 1e-12:
+        return None
+    return arr / norm
+
+
 def cook_torrance_specular_brdf(
     normal: np.ndarray,
     solar_vector: np.ndarray,
@@ -45,20 +53,16 @@ def cook_torrance_specular_brdf(
     """
     Computes the Cook-Torrance microfacet specular BRDF:
     f_spec = (D * F * G) / [4 * (N . L) * (N . V)]
-
-    Where:
-    - D: Beckmann Microfacet Normal Distribution Function
-    - F: Schlick's Approximation of Fresnel Reflectance
-    - G: Geometric Shadowing and Masking Function
     """
-    n = normal / np.linalg.norm(normal)
-    l = solar_vector / np.linalg.norm(solar_vector)
-    v = view_vector / np.linalg.norm(view_vector)
+    n = _safe_unit(normal)
+    l = _safe_unit(solar_vector)
+    v = _safe_unit(view_vector)
+    if n is None or l is None or v is None:
+        return 0.0
 
     n_dot_l = float(np.dot(n, l))
     n_dot_v = float(np.dot(n, v))
 
-    # Surface points away from light or sensor
     if n_dot_l <= 1e-6 or n_dot_v <= 1e-6:
         return 0.0
 
@@ -66,24 +70,22 @@ def cook_torrance_specular_brdf(
     n_dot_h = max(1e-6, min(1.0, float(np.dot(n, h))))
     v_dot_h = max(1e-6, min(1.0, float(np.dot(v, h))))
 
-    # 1. Beckmann Normal Distribution (D)
+    safe_roughness = max(1e-3, float(roughness_m))
     cos_alpha = n_dot_h
     sin_alpha = math.sqrt(max(0.0, 1.0 - cos_alpha * cos_alpha))
     tan_alpha = sin_alpha / cos_alpha
-    m_sq = roughness_m * roughness_m
+    m_sq = safe_roughness * safe_roughness
     d_exponent = -(tan_alpha * tan_alpha) / m_sq
     d_distribution = (1.0 / (math.pi * m_sq * (cos_alpha ** 4))) * math.exp(d_exponent)
 
-    # 2. Schlick Fresnel Reflectance (F)
-    f0 = ((refractive_index_n - 1.0) / (refractive_index_n + 1.0)) ** 2
+    safe_n = max(1.0, float(refractive_index_n))
+    f0 = ((safe_n - 1.0) / (safe_n + 1.0)) ** 2
     f_fresnel = f0 + (1.0 - f0) * ((1.0 - v_dot_h) ** 5)
 
-    # 3. Geometric Shadowing & Masking (G)
     g1 = (2.0 * n_dot_h * n_dot_v) / v_dot_h
     g2 = (2.0 * n_dot_h * n_dot_l) / v_dot_h
     g_geometry = min(1.0, max(0.0, g1), max(0.0, g2))
 
-    # Cook-Torrance Specular Quotient
     denominator = 4.0 * n_dot_l * n_dot_v
     return (d_distribution * f_fresnel * g_geometry) / denominator
 
@@ -104,12 +106,23 @@ def invert_specular_glint(
     Evaluates specular reflection and subtracts modeled solar flash:
     I_spec = ks * f_spec * (N . L)
     I_diffuse = max(0, I_obs - I_spec)
-    alpha_surface = max(0.10, alpha_base - I_spec)
+    alpha_surface = max(min_physical_albedo, alpha_base - I_spec)
     """
-    n = normal / np.linalg.norm(normal)
-    l = solar_vector / np.linalg.norm(solar_vector)
-    n_dot_l = max(0.0, float(np.dot(n, l)))
+    obs = max(0.0, float(observed_intensity))
+    base = max(0.0, min(1.0, float(alpha_base)))
+    n = _safe_unit(normal)
+    l = _safe_unit(solar_vector)
+    if n is None or l is None:
+        return GlintCorrectionResult(
+            i_obs=obs,
+            i_spec=0.0,
+            i_diffuse=obs,
+            scale_factor=1.0,
+            alpha_surface=base,
+            is_glint_flagged=False,
+        )
 
+    n_dot_l = max(0.0, float(np.dot(n, l)))
     f_spec = cook_torrance_specular_brdf(
         normal=n,
         solar_vector=l,
@@ -122,16 +135,17 @@ def invert_specular_glint(
     is_flagged = i_spec > significance_threshold
 
     if is_flagged:
-        i_diffuse = max(0.0, observed_intensity - i_spec)
-        scale_factor = i_diffuse / (observed_intensity + 1e-6)
-        alpha_surface = max(min_physical_albedo, alpha_base - i_spec)
+        i_diffuse = max(0.0, obs - i_spec)
+        scale_factor = i_diffuse / max(obs, 1e-6)
+        effective_floor = min(base, min_physical_albedo)
+        alpha_surface = max(effective_floor, base - i_spec)
     else:
-        i_diffuse = observed_intensity
+        i_diffuse = obs
         scale_factor = 1.0
-        alpha_surface = alpha_base
+        alpha_surface = base
 
     return GlintCorrectionResult(
-        i_obs=observed_intensity,
+        i_obs=obs,
         i_spec=i_spec,
         i_diffuse=i_diffuse,
         scale_factor=scale_factor,

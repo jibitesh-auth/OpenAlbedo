@@ -12,7 +12,7 @@ and Ankita Singh in Research Update #12:
 
 import math
 import numpy as np
-from typing import Optional, Tuple, NamedTuple
+from typing import Any, Optional, Tuple, NamedTuple
 from shapely.geometry import Polygon, Point, MultiPolygon
 from shapely.ops import polylabel
 
@@ -22,6 +22,33 @@ class CanyonGatingResult(NamedTuple):
     is_open_sky: bool
     recommended_intervention: str
     rationale: str
+
+
+def _extract_largest_polygon(geom: Any) -> Optional[Polygon]:
+    if geom is None or geom.is_empty:
+        return None
+    if isinstance(geom, Polygon):
+        return geom
+    if isinstance(geom, MultiPolygon):
+        return max(geom.geoms, key=lambda p: p.area) if geom.geoms else None
+    if hasattr(geom, "geoms"):
+        polys = [g for g in geom.geoms if isinstance(g, Polygon) and not g.is_empty]
+        return max(polys, key=lambda p: p.area) if polys else None
+    return None
+
+
+def _wgs84_meters_per_degree(lat_deg: float) -> Tuple[float, float]:
+    lat_rad = math.radians(lat_deg)
+    m_per_deg_lat = (
+        111132.92
+        - 559.82 * math.cos(2.0 * lat_rad)
+        + 1.175 * math.cos(4.0 * lat_rad)
+    )
+    m_per_deg_lon = max(
+        1.0,
+        abs(111412.84 * math.cos(lat_rad) - 93.5 * math.cos(3.0 * lat_rad)),
+    )
+    return abs(m_per_deg_lon), abs(m_per_deg_lat)
 
 
 def erode_building_core(
@@ -37,28 +64,31 @@ def erode_building_core(
     Returns None if polygon is too small to withstand erosion.
     """
     if polygon.is_empty or not polygon.is_valid:
-        polygon = polygon.buffer(0)  # Clean invalid geometries
-        if polygon.is_empty:
+        polygon = polygon.buffer(0)
+    poly = _extract_largest_polygon(polygon)
+    if poly is None or poly.is_empty:
+        return None
+
+    if is_wgs84_polygon(poly):
+        from shapely.affinity import scale
+
+        centroid = poly.centroid
+        m_lon, m_lat = _wgs84_meters_per_degree(centroid.y)
+        local_metric = scale(poly, xfact=m_lon, yfact=m_lat, origin=(centroid.x, centroid.y))
+        eroded_m = local_metric.buffer(-erosion_distance_meters)
+        if eroded_m.is_empty:
+            eroded_m = local_metric.buffer(-erosion_distance_meters * 0.5)
+        eroded_poly = _extract_largest_polygon(eroded_m)
+        if eroded_poly is None:
             return None
+        return _extract_largest_polygon(
+            scale(eroded_poly, xfact=1.0 / m_lon, yfact=1.0 / m_lat, origin=(centroid.x, centroid.y))
+        )
 
-    erosion_dist = erosion_distance_meters
-    if is_wgs84_polygon(polygon):
-        # Convert metric buffer to approximate local geographic degrees
-        lat_rad = math.radians(polygon.centroid.y)
-        meters_per_deg = 111320.0 * max(0.2, math.cos(lat_rad))
-        erosion_dist = erosion_distance_meters / meters_per_deg
-
-    eroded = polygon.buffer(-erosion_dist)
+    eroded = poly.buffer(-erosion_distance_meters)
     if eroded.is_empty:
-        # If 1.0 m is too aggressive for a tiny building, try smaller erosion
-        eroded = polygon.buffer(-erosion_dist * 0.5)
-        if eroded.is_empty:
-            return None
-
-    if isinstance(eroded, MultiPolygon):
-        # Keep the largest interior polygon
-        return max(eroded.geoms, key=lambda p: p.area)
-    return eroded
+        eroded = poly.buffer(-erosion_distance_meters * 0.5)
+    return _extract_largest_polygon(eroded)
 
 
 def get_pole_of_inaccessibility(
@@ -68,14 +98,15 @@ def get_pole_of_inaccessibility(
     """
     Computes the Pole of Inaccessibility (PIA) — the interior coordinate
     that is furthest from any polygon boundary.
-
-    Guarantees valid interior patch extraction even on non-convex layouts
-    (L-shaped, U-shaped, or courtyard buildings) where geometric centroids fall outside.
     """
-    if polygon.is_empty:
+    poly = _extract_largest_polygon(polygon)
+    if poly is None or poly.is_empty:
         raise ValueError("Cannot calculate Pole of Inaccessibility on empty polygon.")
 
-    label_point = polylabel(polygon, tolerance=precision)
+    tol = max(1e-7, float(precision))
+    if is_wgs84_polygon(poly):
+        tol = max(1e-7, tol / 111320.0)
+    label_point = polylabel(poly, tolerance=tol)
     return float(label_point.x), float(label_point.y)
 
 
@@ -156,8 +187,13 @@ def lambertian_tilt_correction(
     - diffuse_fraction (I): Skylight diffuse irradiance ratio (~0.15)
     - k: Vertical zenith unit vector [0, 0, 1]
     """
-    n = normal_vector / np.linalg.norm(normal_vector)
-    s = solar_vector / np.linalg.norm(solar_vector)
+    n_norm = float(np.linalg.norm(normal_vector))
+    s_norm = float(np.linalg.norm(solar_vector))
+    if n_norm <= 1e-12 or s_norm <= 1e-12:
+        return float(max(0.0, min(1.0, alpha_image)))
+
+    n = np.asarray(normal_vector, dtype=np.float64) / n_norm
+    s = np.asarray(solar_vector, dtype=np.float64) / s_norm
     k = np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
     # Surface tilt (zenith angle gamma)
@@ -174,9 +210,10 @@ def lambertian_tilt_correction(
     sloped_flux = direct_fraction * n_dot_s + diffuse_fraction * sky_fraction
 
     if sloped_flux <= 1e-4:
-        return alpha_image
+        return float(max(0.0, min(1.0, alpha_image)))
 
-    return alpha_image * (horizontal_flux / sloped_flux)
+    corrected = alpha_image * (horizontal_flux / sloped_flux)
+    return float(max(0.0, min(1.0, corrected)))
 
 
 def is_wgs84_polygon(polygon: Polygon) -> bool:
@@ -203,14 +240,5 @@ def compute_polygon_area_m2(polygon: Polygon) -> float:
     if not is_wgs84_polygon(polygon):
         return float(polygon.area)
 
-    lat_rad = math.radians(polygon.centroid.y)
-    m_per_deg_lat = (
-        111132.92
-        - 559.82 * math.cos(2.0 * lat_rad)
-        + 1.175 * math.cos(4.0 * lat_rad)
-    )
-    m_per_deg_lon = (
-        111412.84 * math.cos(lat_rad)
-        - 93.5 * math.cos(3.0 * lat_rad)
-    )
-    return float(polygon.area * abs(m_per_deg_lat * m_per_deg_lon))
+    m_per_deg_lon, m_per_deg_lat = _wgs84_meters_per_degree(polygon.centroid.y)
+    return float(polygon.area * m_per_deg_lat * m_per_deg_lon)

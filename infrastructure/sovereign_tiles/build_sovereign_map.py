@@ -4,18 +4,51 @@ Zero-Cost Sovereign OpenAlbedo PMTiles Builder (Geofabrik OSM + Planetiler).
 Compiles any free Geofabrik state/country OpenStreetMap PBF (roads, lanes, colonies,
 town labels, amenities) into a single standalone `.pmtiles` file owned 100% locally.
 
-Example (Odisha state ~25 MB PBF -> ~45 MB sovereign vector basemap):
-    python infrastructure/sovereign_tiles/build_sovereign_map.py --region asia/india/eastern-zone
+Example (Eastern India ~140 MB PBF -> sovereign vector basemap):
+    python infrastructure/sovereign_tiles/build_sovereign_map.py --region asia/india/eastern-zone --execute
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 from pathlib import Path
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
-PLANETILER_URL = "https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar"
+PLANETILER_URL = "https://github.com/onthegomap/planetiler/releases/download/v0.8.4/planetiler.jar"
 GEOFABRIK_BASE = "https://download.geofabrik.de"
+
+
+def region_to_slug(region_path: str) -> str:
+    parts = [p for p in region_path.strip("/").split("/") if p]
+    dedup = []
+    for p in parts:
+        if not dedup or dedup[-1] != p:
+            dedup.append(p)
+    return "-".join(dedup)
+
+
+def _download_atomic(url: str, dest: Path) -> None:
+    tmp = dest.parent / f".tmp_{dest.name}"
+    sess = requests.Session()
+    retry = Retry(total=4, backoff_factor=1.0, status_forcelist=[429, 500, 502, 503, 504])
+    sess.mount("https://", HTTPAdapter(max_retries=retry))
+    try:
+        with sess.get(url, stream=True, timeout=(15, 180), allow_redirects=True) as r:
+            r.raise_for_status()
+            expected = int(r.headers.get("Content-Length") or 0)
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(chunk_size=131072):
+                    if chunk:
+                        f.write(chunk)
+            if expected > 0 and tmp.stat().st_size != expected:
+                raise IOError(f"Download incomplete for {url}: got {tmp.stat().st_size} vs {expected} bytes")
+        os.replace(tmp, dest)
+    finally:
+        sess.close()
+        tmp.unlink(missing_ok=True)
 
 
 def main():
@@ -27,7 +60,7 @@ def main():
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    slug = args.region.strip("/").split("/")[-1]
+    slug = region_to_slug(args.region)
     pbf_path = out_dir / f"{slug}-latest.osm.pbf"
     pmtiles_path = out_dir / f"openalbedo-{slug}.pmtiles"
     jar_path = out_dir / "planetiler.jar"
@@ -53,23 +86,20 @@ def main():
     if shutil.which("java") is None:
         raise RuntimeError("Java 21+ is required on PATH to run Planetiler.")
 
-    if not jar_path.exists():
+    if not jar_path.exists() or jar_path.stat().st_size < 1_000_000:
         print(f"Downloading Planetiler -> {jar_path} ...")
-        with requests.get(PLANETILER_URL, stream=True, timeout=60) as r:
-            r.raise_for_status()
-            with open(jar_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=65536):
-                    f.write(chunk)
+        _download_atomic(PLANETILER_URL, jar_path)
 
-    if not pbf_path.exists():
+    if not pbf_path.exists() or pbf_path.stat().st_size == 0:
         print(f"Downloading Geofabrik PBF -> {pbf_path} ...")
-        with requests.get(pbf_url, stream=True, timeout=60) as r:
-            r.raise_for_status()
-            with open(pbf_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=65536):
-                    f.write(chunk)
+        _download_atomic(pbf_url, pbf_path)
 
     subprocess.run(cmd, check=True)
+    if not pmtiles_path.exists() or pmtiles_path.stat().st_size < 1024:
+        raise RuntimeError(f"Planetiler produced missing or invalid archive: {pmtiles_path}")
+    with open(pmtiles_path, "rb") as f:
+        if not f.read(7).startswith(b"PMTiles"):
+            raise RuntimeError(f"Output file does not have a valid PMTiles header: {pmtiles_path}")
     print(f"\n[DONE] Built sovereign OpenAlbedo vector basemap at {pmtiles_path}")
 
 

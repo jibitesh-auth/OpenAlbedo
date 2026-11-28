@@ -351,3 +351,26 @@ def test_lambertian_tilt_correction_on_slope():
     )
     # Corrected surface albedo must be higher than the shaded image albedo
     assert alpha_surface > alpha_image
+
+
+def test_shcc_full_shadow_stability_and_policy_bounds():
+    """Verifies SH-CC does not explode by 1/eps under full shadow and Clay Tile never lowers albedo."""
+    from openalbedo.core.radiometry import circular_averaging_kernel, shadow_harmonized_calibration
+    from openalbedo.engine.policy import screen_municipal_intervention
+    from openalbedo.models.cnn import RooftopMaterial
+
+    k = circular_averaging_kernel(2)
+    hi = np.full((16, 16), 0.12)
+    lo = np.full((16, 16), 0.25)
+    blue = np.full((16, 16), 0.40)
+    red = np.full((16, 16), 0.05)  # Entire footprint deep Rayleigh shadow
+    cal = shadow_harmonized_calibration(hi, lo, blue, red, k)
+    assert np.all(np.isfinite(cal))
+    assert np.all((cal >= 0.0) & (cal <= 1.0))
+
+    clay = screen_municipal_intervention("C1", RooftopMaterial.CLAY_TILE, 5.0, 20.0, current_albedo=0.62)
+    assert clay.target_albedo >= 0.62
+
+    weathered_cool = screen_municipal_intervention("M1", RooftopMaterial.COOL_MEMBRANE, 5.0, 20.0, current_albedo=0.25)
+    assert weathered_cool.is_paint_blocked is False
+    assert weathered_cool.target_albedo >= 0.80

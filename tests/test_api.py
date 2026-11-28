@@ -522,7 +522,13 @@ def test_hf_sovereign_pmtiles_status_and_range_proxy(client, monkeypatch):
             "Content-Length": "17",
         }
 
-    def fake_request(method, url, headers=None, allow_redirects=True, timeout=30):
+        def iter_content(self, chunk_size=65536):
+            yield self.content
+
+        def close(self):
+            pass
+
+    def fake_request(method, url, headers=None, allow_redirects=True, stream=False, timeout=30):
         captured["method"] = method
         captured["url"] = url
         captured["headers"] = headers or {}
@@ -552,3 +558,22 @@ def test_public_maplibre_style_json_endpoint(client):
     res_light = client.get("/api/v1/map/style.json?theme=light")
     assert res_light.status_code == 200
     assert "Light" in res_light.json()["name"]
+
+
+def test_pmtiles_range_validation_and_sanitization(client, tmp_path, monkeypatch):
+    """Verifies RFC 416 handling and path-traversal / URL-injection blocking on PMTiles routes."""
+    import sys
+    app_mod = sys.modules["openalbedo.api.app"]
+
+    monkeypatch.setattr(app_mod, "SOVEREIGN_TILES_DIR", tmp_path)
+    (tmp_path / "sample.pmtiles").write_bytes(b"PMTiles0123456789")
+
+    ok = client.get("/tiles/sample.pmtiles", headers={"Range": "bytes=-4"})
+    assert ok.status_code == 206
+    assert ok.content == b"6789"
+
+    bad_range = client.get("/tiles/sample.pmtiles", headers={"Range": "bytes=9999-10000"})
+    assert bad_range.status_code == 416
+
+    bad_name = client.get("/tiles/hf/foo%3Fbar.pmtiles")
+    assert bad_name.status_code == 400

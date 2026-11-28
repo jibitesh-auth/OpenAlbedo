@@ -9,15 +9,18 @@ Exposes RESTful endpoints for:
 """
 
 import json
+import logging
 import math
 import os
+import re
+import threading
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
 import requests
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from shapely.geometry import Polygon, mapping, shape
 
@@ -35,7 +38,7 @@ from openalbedo.api.schemas import (
     LiveCalibrationResponse,
     CommunityPlaceCreate,
 )
-from openalbedo.core.geometry import compute_polygon_area_m2, calculate_sky_view_factor
+from openalbedo.core.geometry import compute_polygon_area_m2
 from openalbedo.core.glint import compute_solar_position
 from openalbedo.engine.pipeline import OpenAlbedoPipeline, BuildingAssessment
 from openalbedo.engine.policy import screen_municipal_intervention
@@ -66,11 +69,17 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# Enable CORS for browser visualization dashboards
+logger = logging.getLogger(__name__)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_ARCHIVE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+# Enable CORS for browser dashboards and external SafeMesh/mobile clients
+_cors_raw = os.environ.get("OPENALBEDO_CORS_ORIGINS", "*").strip()
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=("*" not in _cors_origins),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -84,19 +93,43 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-# Global pipeline instance (lazy evaluation on startup)
+# Thread-safe lazy singletons
+_SINGLETON_LOCK = threading.Lock()
 _pipeline: Optional[OpenAlbedoPipeline] = None
 
 
 def get_pipeline() -> OpenAlbedoPipeline:
     global _pipeline
     if _pipeline is None:
-        _pipeline = OpenAlbedoPipeline(backbone="mobilenet_v3_small", pretrained=False)
+        with _SINGLETON_LOCK:
+            if _pipeline is None:
+                _pipeline = OpenAlbedoPipeline(backbone="mobilenet_v3_small", pretrained=False)
     return _pipeline
 
 
+def _resolve_override_material(name: Optional[str]) -> Optional[RooftopMaterial]:
+    if not name:
+        return None
+    for m in RooftopMaterial:
+        if m.value.lower() == name.strip().lower():
+            return m
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"Unknown override_material '{name}'. Valid options: {[m.value for m in RooftopMaterial]}",
+    )
+
+
+def _sanitize_archive_name(archive_name: str) -> str:
+    clean = archive_name.strip()
+    if clean.endswith(".pmtiles"):
+        clean = clean[:-len(".pmtiles")]
+    if not clean or ".." in clean or not _ARCHIVE_NAME_RE.match(clean):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid PMTiles archive name.")
+    return clean
+
+
 @app.get("/", tags=["General"])
-async def root():
+def root():
     return {
         "platform": "OpenAlbedo",
         "tagline": "Building Intelligence for Cooler Cities",
@@ -108,7 +141,7 @@ async def root():
 
 
 @app.get("/dashboard", response_class=HTMLResponse, tags=["Visualization"])
-async def dashboard():
+def dashboard():
     """Serves the OpenAlbedo 3D GPU Microclimate Simulator & Reflection Explorer."""
     index_file = TEMPLATES_DIR / "index.html"
     if not index_file.exists():
@@ -120,7 +153,7 @@ async def dashboard():
 
 
 @app.get("/report", response_class=HTMLResponse, tags=["Visualization"])
-async def citywide_report_page():
+def citywide_report_page():
     """Serves the Bhubaneswar Full-City Heat Relief & Overture Microclimate Report."""
     report_file = TEMPLATES_DIR / "report.html"
     if not report_file.exists():
@@ -129,9 +162,9 @@ async def citywide_report_page():
 
 
 @app.get("/api/v1/reports/bhubaneswar", tags=["Reports"])
-async def get_bhubaneswar_report():
+def get_bhubaneswar_report():
     """Returns structured JSON analytics for the full Bhubaneswar Overture GeoParquet run."""
-    report_path = Path(__file__).resolve().parent.parent.parent / "data" / "bhubaneswar_citywide_report.json"
+    report_path = PROJECT_ROOT / "data" / "bhubaneswar_citywide_report.json"
     if not report_path.exists():
         raise HTTPException(
             status_code=404,
@@ -141,7 +174,7 @@ async def get_bhubaneswar_report():
 
 
 @app.get("/health", tags=["General"])
-async def health():
+def health():
     return {
         "status": "healthy",
         "engine": "OpenAlbedo Core & CRIMS",
@@ -219,7 +252,7 @@ def map_assessment_to_response(
     response_model=BuildingSimulationResponse,
     tags=["Simulation"],
 )
-async def simulate_single_building(request: BuildingSimulationRequest):
+def simulate_single_building(request: BuildingSimulationRequest):
     """
     Evaluates a single building footprint through Tiers 1-4:
     Rooftop material CNN, canyon gating, glint removal, and CRIMS thermodynamics.
@@ -232,11 +265,7 @@ async def simulate_single_building(request: BuildingSimulationRequest):
             detail=f"Invalid GeoJSON polygon coordinates: {str(e)}",
         )
 
-    override_mat = None
-    if request.override_material:
-        matched = [m for m in RooftopMaterial if m.value.lower() == request.override_material.lower()]
-        if matched:
-            override_mat = matched[0]
+    override_mat = _resolve_override_material(request.override_material)
 
     pipeline = get_pipeline()
     assessment = pipeline.evaluate_building(
@@ -260,7 +289,7 @@ async def simulate_single_building(request: BuildingSimulationRequest):
     response_model=BatchSimulationResponse,
     tags=["Simulation"],
 )
-async def simulate_batch_portfolio(request: BatchSimulationRequest):
+def simulate_batch_portfolio(request: BatchSimulationRequest):
     """
     Evaluates a collection of building footprints and generates the 3 global cool roof scenarios:
     - Scenario I: All eligible buildings converted
@@ -275,20 +304,17 @@ async def simulate_batch_portfolio(request: BatchSimulationRequest):
 
     pipeline = get_pipeline()
     results: List[BuildingSimulationResponse] = []
-    total_effective_area = 0.0
 
     for req in request.buildings:
         try:
             poly = parse_geojson_polygon(req.geometry.coordinates)
-        except Exception:
-            # Fallback square proxy if malformed
-            poly = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid GeoJSON polygon in building '{req.building_id}': {exc}",
+            )
 
-        override_mat = None
-        if req.override_material:
-            matched = [m for m in RooftopMaterial if m.value.lower() == req.override_material.lower()]
-            if matched:
-                override_mat = matched[0]
+        override_mat = _resolve_override_material(req.override_material)
 
         assessment = pipeline.evaluate_building(
             building_id=req.building_id,
@@ -304,7 +330,6 @@ async def simulate_batch_portfolio(request: BatchSimulationRequest):
         )
         res = map_assessment_to_response(assessment, compute_polygon_area_m2(poly))
         results.append(res)
-        total_effective_area += res.effective_cool_area_m2
 
     total_buildings = len(results)
     city_area = request.city_area_m2 or sum(b.roof_area_m2 for b in results) * 5.0  # Default ~20% roof fraction
@@ -380,7 +405,8 @@ async def simulate_batch_portfolio(request: BatchSimulationRequest):
 
 _community_store: Optional[CommunityMapStore] = None
 _geonames_store: Optional[GeoNamesStore] = None
-SOVEREIGN_TILES_DIR = Path("data/sovereign_tiles")
+_osm_client: Optional[GlobalOSMClient] = None
+SOVEREIGN_TILES_DIR = PROJECT_ROOT / "data" / "sovereign_tiles"
 HF_DATASET_REPO = os.environ.get(
     "OPENALBEDO_HF_DATASET_REPO",
     os.environ.get("HF_DATASET_REPO", "JIBITESH/openalbedo-world-map"),
@@ -391,47 +417,64 @@ HF_DEFAULT_PMTILES = os.environ.get("OPENALBEDO_HF_PMTILES", "openalbedo-eastern
 def get_community_store() -> CommunityMapStore:
     global _community_store
     if _community_store is None:
-        _community_store = CommunityMapStore()
+        with _SINGLETON_LOCK:
+            if _community_store is None:
+                _community_store = CommunityMapStore()
     return _community_store
 
 
 def get_geonames_store() -> GeoNamesStore:
     global _geonames_store
     if _geonames_store is None:
-        _geonames_store = GeoNamesStore()
+        with _SINGLETON_LOCK:
+            if _geonames_store is None:
+                store = GeoNamesStore()
+                if store.count_places() == 0 and os.environ.get("OPENALBEDO_AUTO_HYDRATE_HF", "false").lower() in ("1", "true", "yes"):
+                    store.hydrate_from_huggingface(HF_DATASET_REPO, token=os.environ.get("HF_TOKEN", "").strip())
+                _geonames_store = store
     return _geonames_store
 
 
+def get_osm_client() -> GlobalOSMClient:
+    global _osm_client
+    if _osm_client is None:
+        with _SINGLETON_LOCK:
+            if _osm_client is None:
+                _osm_client = GlobalOSMClient()
+    return _osm_client
+
+
 @app.get("/api/v1/map/sovereign-status", tags=["OpenAlbedo Sovereign Map"])
-async def get_sovereign_map_status():
+def get_sovereign_map_status():
     """Reports self-hosted OpenAlbedo map data inventory (GeoNames, Community Atlas, World Tiles, PMTiles)."""
     SOVEREIGN_TILES_DIR.mkdir(parents=True, exist_ok=True)
     pmtiles_list = [
         {"name": p.name, "size_mb": round(p.stat().st_size / (1024 * 1024), 2)}
         for p in sorted(SOVEREIGN_TILES_DIR.glob("*.pmtiles"))
     ]
-    world_tiles_dir = Path("data/world_tiles")
+    world_tiles_dir = PROJECT_ROOT / "data" / "world_tiles"
     wt_count = len(list(world_tiles_dir.glob("tile_*.parquet"))) if world_tiles_dir.exists() else 0
     hf_proxy_enabled = bool(HF_DATASET_REPO and (os.environ.get("HF_TOKEN", "").strip() or os.environ.get("OPENALBEDO_ENABLE_HF_PROXY", "").lower() in ("1", "true", "yes")))
-    hf_proxy_url = f"/tiles/hf/{HF_DEFAULT_PMTILES}" if hf_proxy_enabled else ""
+    default_slug = HF_DEFAULT_PMTILES if HF_DEFAULT_PMTILES.endswith(".pmtiles") else f"{HF_DEFAULT_PMTILES}.pmtiles"
+    hf_proxy_url = f"/tiles/hf/{default_slug}" if hf_proxy_enabled else ""
     return {
         "cloud_only_mode": os.environ.get("OPENALBEDO_CLOUD_ONLY", "false").lower() in ("1", "true", "yes"),
         "remote_pmtiles_url": os.environ.get("OPENALBEDO_REMOTE_PMTILES_URL", "").strip(),
         "hf_dataset_repo": HF_DATASET_REPO,
         "hf_pmtiles_proxy_url": hf_proxy_url,
         "geonames_places": get_geonames_store().count_places(),
-        "community_places": len(get_community_store().list_places(limit=1000).get("features", [])),
+        "community_places": get_community_store().count_places(),
         "world_tiles_count": wt_count,
         "pmtiles_archives": pmtiles_list,
     }
 
 
 @app.api_route("/tiles/hf/{archive_name}.pmtiles", methods=["GET", "HEAD"], tags=["OpenAlbedo Sovereign Map"])
-async def proxy_hf_sovereign_pmtiles(archive_name: str, request: Request):
-    """HTTP 206 Range proxy streaming .pmtiles directly from the configured Hugging Face dataset (supports private repos via HF_TOKEN)."""
+def proxy_hf_sovereign_pmtiles(archive_name: str, request: Request):
+    """Streaming HTTP 206 Range proxy backed by Hugging Face Datasets (supports private repos via HF_TOKEN)."""
     if not HF_DATASET_REPO:
         raise HTTPException(status_code=404, detail="HF_DATASET_REPO is not configured.")
-    safe_name = Path(archive_name).name
+    safe_name = _sanitize_archive_name(archive_name)
     hf_url = f"https://huggingface.co/datasets/{HF_DATASET_REPO}/resolve/main/{safe_name}.pmtiles"
 
     fwd_headers = {}
@@ -447,12 +490,15 @@ async def proxy_hf_sovereign_pmtiles(archive_name: str, request: Request):
             url=hf_url,
             headers=fwd_headers,
             allow_redirects=True,
-            timeout=30,
+            stream=(request.method != "HEAD"),
+            timeout=(10, 60),
         )
     except requests.RequestException as exc:
+        logger.warning("HF upstream proxy error for %s: %s", safe_name, exc)
         raise HTTPException(status_code=502, detail=f"Hugging Face upstream error: {exc}")
 
     if upstream.status_code >= 400:
+        upstream.close()
         raise HTTPException(status_code=upstream.status_code, detail=f"Hugging Face returned HTTP {upstream.status_code} for {safe_name}.pmtiles")
 
     resp_headers = {
@@ -465,8 +511,18 @@ async def proxy_hf_sovereign_pmtiles(archive_name: str, request: Request):
             resp_headers[hdr] = upstream.headers[hdr]
 
     if request.method == "HEAD":
+        upstream.close()
         return Response(status_code=upstream.status_code, headers=resp_headers)
-    return Response(content=upstream.content, status_code=upstream.status_code, headers=resp_headers)
+
+    def _stream_upstream():
+        try:
+            for chunk in upstream.iter_content(chunk_size=65536):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return StreamingResponse(_stream_upstream(), status_code=upstream.status_code, headers=resp_headers)
 
 
 @app.get("/api/v1/map/style.json", tags=["OpenAlbedo Sovereign Map"])
@@ -561,9 +617,9 @@ async def get_maplibre_style(request: Request, theme: str = "dark", archive: Opt
 
 
 @app.api_route("/tiles/{archive_name}.pmtiles", methods=["GET", "HEAD"], tags=["OpenAlbedo Sovereign Map"])
-async def serve_sovereign_pmtiles(archive_name: str, request: Request):
-    """Native HTTP 206 Partial Content Range Server for self-hosted OpenAlbedo .pmtiles vector maps."""
-    safe_name = Path(archive_name).name
+def serve_sovereign_pmtiles(archive_name: str, request: Request):
+    """Streaming HTTP 206 Partial Content Range Server for self-hosted OpenAlbedo .pmtiles vector maps."""
+    safe_name = _sanitize_archive_name(archive_name)
     tile_file = SOVEREIGN_TILES_DIR / f"{safe_name}.pmtiles"
     if not tile_file.exists() or not tile_file.is_file():
         raise HTTPException(status_code=404, detail=f"Sovereign archive '{safe_name}.pmtiles' not found.")
@@ -580,42 +636,72 @@ async def serve_sovereign_pmtiles(archive_name: str, request: Request):
         return Response(status_code=200, headers=base_headers)
 
     range_header = request.headers.get("range")
-    if range_header and range_header.startswith("bytes="):
+    if range_header and range_header.lower().startswith("bytes="):
+        if file_size == 0:
+            raise HTTPException(status_code=416, detail="Cannot serve byte range on empty archive.")
         try:
-            spec = range_header.replace("bytes=", "").split(",")[0].strip()
-            start_s, end_s = spec.split("-")
-            start = int(start_s) if start_s else 0
-            end = int(end_s) if end_s else file_size - 1
-            start = max(0, min(start, file_size - 1))
-            end = max(start, min(end, file_size - 1))
+            spec = range_header[6:].split(",")[0].strip()
+            start_s, end_s = spec.split("-", 1)
+            if not start_s and not end_s:
+                raise ValueError("Empty range bounds")
+            if not start_s:
+                suffix_len = int(end_s)
+                if suffix_len <= 0:
+                    raise ValueError("Non-positive suffix range")
+                start = max(0, file_size - suffix_len)
+                end = file_size - 1
+            else:
+                start = int(start_s)
+                end = int(end_s) if end_s else file_size - 1
+                if start < 0 or start >= file_size or end < start:
+                    raise ValueError("Out-of-range byte offsets")
+                end = min(end, file_size - 1)
         except ValueError:
             raise HTTPException(status_code=416, detail="Invalid Range header.")
 
         length = end - start + 1
-        with open(tile_file, "rb") as f:
-            f.seek(start)
-            data = f.read(length)
         base_headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
-        base_headers["Content-Length"] = str(len(data))
-        return Response(content=data, status_code=206, headers=base_headers)
+        base_headers["Content-Length"] = str(length)
+
+        def _stream_slice():
+            with open(tile_file, "rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        return StreamingResponse(_stream_slice(), status_code=206, headers=base_headers)
 
     base_headers["Content-Length"] = str(file_size)
-    return Response(content=tile_file.read_bytes(), status_code=200, headers=base_headers)
+
+    def _stream_full():
+        with open(tile_file, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+
+    return StreamingResponse(_stream_full(), status_code=200, headers=base_headers)
 
 
 @app.get("/api/v1/community/places", tags=["OpenAlbedo Community Map"])
-async def list_community_places(
-    min_lon: Optional[float] = None,
-    min_lat: Optional[float] = None,
-    max_lon: Optional[float] = None,
-    max_lat: Optional[float] = None,
+def list_community_places(
+    min_lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    min_lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    max_lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    max_lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
 ):
     """Returns GeoJSON FeatureCollection of dynamic community-mapped stores, colonies, and roofs."""
     return get_community_store().list_places(min_lon=min_lon, min_lat=min_lat, max_lon=max_lon, max_lat=max_lat)
 
 
 @app.post("/api/v1/community/places", tags=["OpenAlbedo Community Map"])
-async def create_community_place(payload: CommunityPlaceCreate):
+def create_community_place(payload: CommunityPlaceCreate):
     """Adds a new store, school, colony, or cool roof directly to OpenAlbedo's evolving global map."""
     return get_community_store().add_place(
         name=payload.name,
@@ -628,20 +714,21 @@ async def create_community_place(payload: CommunityPlaceCreate):
 
 
 @app.get("/api/v1/explore/suggest", tags=["Global Explorer"])
-async def suggest_global_places(
+def suggest_global_places(
     q: str,
-    limit: int = 6,
-    lat: Optional[float] = None,
-    lon: Optional[float] = None,
+    limit: int = Query(default=6, ge=1, le=50),
+    lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
 ):
     """Live Google-Maps-style fuzzy autocomplete suggestions (OpenAlbedo Community #1 + Global Sources)."""
     if not q or len(q.strip()) < 2:
         return {"suggestions": []}
     clean_q = q.strip()
-    local_hits = get_community_store().search_places(clean_q, limit=min(4, limit))
-    geo_hits = get_geonames_store().search_localities(clean_q, limit=min(4, limit))
-    client = GlobalOSMClient()
-    kwargs = {"limit": min(10, max(1, limit))}
+    sub_limit = min(4, limit)
+    local_hits = get_community_store().search_places(clean_q, limit=sub_limit)
+    geo_hits = get_geonames_store().search_localities(clean_q, limit=sub_limit)
+    client = get_osm_client()
+    kwargs: Dict[str, Any] = {"limit": min(10, limit)}
     if lat is not None and lon is not None:
         kwargs["lat"] = lat
         kwargs["lon"] = lon
@@ -650,20 +737,24 @@ async def suggest_global_places(
 
 
 @app.get("/api/v1/explore/weather", tags=["Global Explorer"])
-async def get_live_location_weather(lat: float, lon: float):
+def get_live_location_weather(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+):
     """Fetches real-time air temperature, humidity, and solar irradiance for any point on Earth."""
-    client = GlobalOSMClient()
-    w = client.fetch_live_weather(lat=lat, lon=lon)
+    w = get_osm_client().fetch_live_weather(lat=lat, lon=lon)
     if w is None:
         return {"t_amb": 32.0, "rh_amb": 55.0, "i_solar": 550.0, "source": "fallback"}
     return w
 
 
 @app.get("/api/v1/explore/streetview", tags=["Global Explorer"])
-async def get_nearby_street_photo(lat: float, lon: float):
+def get_nearby_street_photo(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+):
     """Fetches open zero-key ground/street context imagery (Panoramax / Wikimedia Commons)."""
-    client = GlobalOSMClient()
-    return client.fetch_nearby_street_photo(lat=lat, lon=lon)
+    return get_osm_client().fetch_nearby_street_photo(lat=lat, lon=lon)
 
 
 @app.get(
@@ -671,7 +762,11 @@ async def get_nearby_street_photo(lat: float, lon: float):
     response_model=GlobalGeocodeResponse,
     tags=["Global Explorer"],
 )
-async def geocode_global_city(q: str, lat: Optional[float] = None, lon: Optional[float] = None):
+def geocode_global_city(
+    q: str,
+    lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+):
     """
     Geocodes any city, neighborhood, or landmark worldwide via OpenStreetMap Nominatim + Photon
     and returns coordinates plus an exploration bounding box.
@@ -749,13 +844,19 @@ async def geocode_global_city(q: str, lat: Optional[float] = None, lon: Optional
 
 
 @app.post("/api/v1/explore/area", tags=["Global Explorer"])
-async def explore_global_area(request: GlobalExploreRequest):
+def explore_global_area(request: GlobalExploreRequest):
     """
     Live Global Mode: Zero-credential building footprint streaming for ANY bounding box
     on Earth (using local Bhubaneswar 232k Overture Parquet when in BMC, or global
     Overture Maps Azure Blob GeoParquet + OpenStreetMap Overpass fallback).
     Runs Tier 1-4 OpenAlbedo physics + CRIMS indoor wet-bulb simulation and returns GeoJSON.
     """
+    if request.min_lon >= request.max_lon or request.min_lat >= request.max_lat:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid bounding box: require min_lon < max_lon and min_lat < max_lat.",
+        )
+
     footprints = []
     source_used = request.source
 
@@ -970,7 +1071,7 @@ def _evaluate_footprints_to_geojson(
 
 
 @app.post("/api/v1/explore/vector-batch", tags=["Global Explorer"])
-async def explore_vector_batch(request: VectorBatchExploreRequest):
+def explore_vector_batch(request: VectorBatchExploreRequest):
     """
     Instant zero-wait global simulation endpoint: evaluates building footprints rendered
     directly from OpenFreeMap global vector tiles anywhere on Earth (any town or village).
@@ -1052,11 +1153,11 @@ async def explore_vector_batch(request: VectorBatchExploreRequest):
 
 
 @app.get("/api/v1/gee/script", tags=["Google Earth Engine"])
-async def export_gee_viewport_script(
-    min_lon: float = 85.826,
-    min_lat: float = 20.285,
-    max_lon: float = 85.837,
-    max_lat: float = 20.294,
+def export_gee_viewport_script(
+    min_lon: float = Query(default=85.826, ge=-180.0, le=180.0),
+    min_lat: float = Query(default=20.285, ge=-90.0, le=90.0),
+    max_lon: float = Query(default=85.837, ge=-180.0, le=180.0),
+    max_lat: float = Query(default=20.294, ge=-90.0, le=90.0),
     language: str = "javascript",
 ):
     """
@@ -1064,15 +1165,18 @@ async def export_gee_viewport_script(
     to the current map viewport so researchers with their own Google Earth Engine
     account can run cloud Sentinel-2 + Cloud Score Plus composites without server quotas.
     """
+    if min_lon >= max_lon or min_lat >= max_lat:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid GEE bounding box.")
+    norm_lang = "python" if language.strip().lower() == "python" else "javascript"
     script = generate_sentinel2_gee_script(
         min_lon=min_lon,
         min_lat=min_lat,
         max_lon=max_lon,
         max_lat=max_lat,
-        language=language,
+        language=norm_lang,
     )
     return {
-        "language": language,
+        "language": norm_lang,
         "bbox": [min_lon, min_lat, max_lon, max_lat],
         "code_editor_url": "https://code.earthengine.google.com/",
         "script": script,
@@ -1084,7 +1188,7 @@ async def export_gee_viewport_script(
     response_model=LiveCalibrationResponse,
     tags=["Satellite Fusion"],
 )
-async def calibrate_building_from_space(request: LiveCalibrationRequest):
+def calibrate_building_from_space(request: LiveCalibrationRequest):
     """
     Live Multi-Sensor Calibration:
     1. Fetches 76.8m x 76.8m (256x256 px @ 30 cm GSD) ESRI World Imagery around PIA.
@@ -1114,11 +1218,7 @@ async def calibrate_building_from_space(request: LiveCalibrationRequest):
             detail=f"Live imagery calibration failed: {exc}",
         )
 
-    override_mat = None
-    if request.override_material:
-        matched = [m for m in RooftopMaterial if m.value.lower() == request.override_material.lower()]
-        if matched:
-            override_mat = matched[0]
+    override_mat = _resolve_override_material(request.override_material)
 
     pipeline = get_pipeline()
     assessment = pipeline.evaluate_building(

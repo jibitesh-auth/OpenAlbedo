@@ -11,20 +11,19 @@ Integrates Tiers 1-4 into a unified, high-performance building simulation pipeli
 """
 
 import math
-from typing import Dict, Any, Optional, NamedTuple
+from typing import Optional, NamedTuple
 import numpy as np
 from shapely.geometry import Polygon
 
-from openalbedo.models.cnn import RooftopMaterial, MaterialPrior, MATERIAL_PRIORS
-from openalbedo.models.inference import RooftopMaterialPredictor, RooftopInferenceResult
-from openalbedo.core.crims import simulate_building_thermodynamics, CRIMSResult
+from openalbedo.models.cnn import RooftopMaterial, MATERIAL_PRIORS
+from openalbedo.models.inference import RooftopMaterialPredictor
+from openalbedo.core.crims import simulate_building_thermodynamics
 from openalbedo.core.glint import invert_specular_glint, compute_solar_position
 from openalbedo.core.geometry import (
-    calculate_sky_view_factor,
     compute_polygon_area_m2,
     is_wgs84_polygon,
 )
-from openalbedo.engine.policy import screen_municipal_intervention, InterventionRecommendation
+from openalbedo.engine.policy import screen_municipal_intervention
 
 
 class BuildingAssessment(NamedTuple):
@@ -113,19 +112,21 @@ class OpenAlbedoPipeline:
                 else max(0.15, math.cos(math.radians(zenith_deg)))
             )
         else:
-            solar_vec = np.array([0.0, 0.3, 0.95])
+            default_vec = np.array([0.0, 0.3, 0.95], dtype=np.float64)
+            solar_vec = default_vec / np.linalg.norm(default_vec)
             effective_cos_theta_z = cos_theta_z if cos_theta_z is not None else 0.95
 
         # 2. Specular Glint Inversion for Metallic Substrates BEFORE Policy Screening
         # Prevents shiny galvanized tin roofs with midday solar flash from falsely triggering "Already Cool"
+        safe_observed_albedo = max(0.0, min(1.0, float(observed_albedo)))
         is_glint_removed = False
         if prior.is_specular:
             view_vec = np.array([0.0, 0.0, 1.0])
             normal_vec = np.array([0.0, 0.0, 1.0])
 
             glint_res = invert_specular_glint(
-                observed_intensity=observed_albedo,
-                alpha_base=observed_albedo,
+                observed_intensity=safe_observed_albedo,
+                alpha_base=safe_observed_albedo,
                 normal=normal_vec,
                 solar_vector=solar_vec,
                 view_vector=view_vec,
@@ -136,7 +137,7 @@ class OpenAlbedoPipeline:
             surface_albedo = glint_res.alpha_surface
             is_glint_removed = glint_res.is_glint_flagged
         else:
-            surface_albedo = observed_albedo
+            surface_albedo = safe_observed_albedo
 
         # 3. Geometric Canyon Screening (evaluated on glint-corrected true surface albedo)
         intervention = screen_municipal_intervention(
@@ -148,44 +149,44 @@ class OpenAlbedoPipeline:
         )
         svf = intervention.svf
 
-        # 4. Baseline CRIMS Simulation (geodesic area globally aware of latitude)
+        # 4. Baseline & Post-Retrofit CRIMS Simulations (geodesic area & scaled envelope)
         if roof_area_m2 is not None and roof_area_m2 > 0:
-            roof_area = roof_area_m2
+            roof_area = float(roof_area_m2)
         else:
             roof_area = compute_polygon_area_m2(footprint_polygon)
-        story_height = height_m if height_m <= 3.5 else min(4.0, max(2.4, height_m / max(1.0, round(height_m / 3.0))))
+        if roof_area <= 0:
+            raise ValueError(f"Building '{building_id}' has zero or empty footprint area.")
 
-        baseline_crims = simulate_building_thermodynamics(
-            albedo=surface_albedo,
-            u_mat=prior.u_mat,
-            t_amb=t_amb,
-            rh_amb=rh_amb,
-            i_solar=i_solar,
-            cos_theta_z=effective_cos_theta_z,
-            a_roof=roof_area,
-            height=story_height,
-            ach=ach,
-            svf=svf,
-        )
+        safe_height = max(2.4, float(height_m))
+        story_height = safe_height if safe_height <= 3.5 else min(4.0, max(2.4, safe_height / max(1.0, round(safe_height / 3.0))))
+        scaled_a_floor = roof_area
+        scaled_a_wall = 4.0 * math.sqrt(roof_area) * story_height
+
+        def _run_crims(albedo_val: float):
+            return simulate_building_thermodynamics(
+                albedo=albedo_val,
+                u_mat=prior.u_mat,
+                t_amb=t_amb,
+                rh_amb=rh_amb,
+                i_solar=i_solar,
+                cos_theta_z=effective_cos_theta_z,
+                a_roof=roof_area,
+                height=story_height,
+                a_wall=scaled_a_wall,
+                a_floor=scaled_a_floor,
+                ach=ach,
+                svf=svf,
+            )
+
+        baseline_crims = _run_crims(surface_albedo)
 
         # 5. Post-Intervention CRIMS Simulation
         if target_albedo_override is not None and not intervention.is_paint_blocked:
-            target_albedo = target_albedo_override
+            target_albedo = max(0.0, min(1.0, float(target_albedo_override)))
         else:
             target_albedo = intervention.target_albedo
 
-        post_crims = simulate_building_thermodynamics(
-            albedo=target_albedo,
-            u_mat=prior.u_mat,
-            t_amb=t_amb,
-            rh_amb=rh_amb,
-            i_solar=i_solar,
-            cos_theta_z=effective_cos_theta_z,
-            a_roof=roof_area,
-            height=story_height,
-            ach=ach,
-            svf=svf,
-        )
+        post_crims = _run_crims(target_albedo)
 
         # 6. Benefits and Policy Prioritization
         dry_bulb_relief = baseline_crims.t_in - post_crims.t_in
@@ -200,7 +201,7 @@ class OpenAlbedoPipeline:
             material=material,
             material_confidence=confidence,
             svf=svf,
-            baseline_albedo=observed_albedo,
+            baseline_albedo=safe_observed_albedo,
             surface_albedo=surface_albedo,
             is_specular_glint_removed=is_glint_removed,
             baseline_indoor_temp_c=baseline_crims.t_in,

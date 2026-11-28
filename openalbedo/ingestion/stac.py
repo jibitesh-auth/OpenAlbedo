@@ -70,21 +70,20 @@ class OpenSTACClient:
         self.timeout_seconds = timeout_seconds
 
     def _get_pc_sas_token(self) -> Optional[str]:
-        now = time.time()
         with _PC_TOKEN_LOCK:
+            now = time.time()
             if _PC_TOKEN_CACHE["token"] and (now - float(_PC_TOKEN_CACHE["fetched_at"])) < 1800.0:
                 return str(_PC_TOKEN_CACHE["token"])
-        try:
-            resp = requests.get(PLANETARY_COMPUTER_TOKEN_URL, timeout=min(self.timeout_seconds, 8))
-            if resp.status_code == 200:
-                tok = resp.json().get("token")
-                if tok:
-                    with _PC_TOKEN_LOCK:
+            try:
+                resp = requests.get(PLANETARY_COMPUTER_TOKEN_URL, timeout=min(self.timeout_seconds, 8))
+                if resp.status_code == 200:
+                    tok = resp.json().get("token")
+                    if tok:
                         _PC_TOKEN_CACHE["token"] = tok
-                        _PC_TOKEN_CACHE["fetched_at"] = now
-                    return str(tok)
-        except Exception:
-            pass
+                        _PC_TOKEN_CACHE["fetched_at"] = time.time()
+                        return str(tok)
+            except Exception:
+                pass
         return None
 
     def _query_endpoint(self, base_url: str, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -136,7 +135,7 @@ class OpenSTACClient:
         # Parse features into items
         parsed_items = []
         delta_days_list = []
-        now_dt = datetime.fromisoformat(query.end_date.replace("Z", ""))
+        now_dt = datetime.fromisoformat(query.end_date.replace("Z", "+00:00")).replace(tzinfo=None)
 
         for feat in features:
             item_id = feat.get("id", "unknown")

@@ -19,7 +19,7 @@ import io
 import math
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional, Tuple, NamedTuple
 
 import numpy as np
@@ -214,7 +214,9 @@ class LiveSatelliteFusionEngine:
             round(query.min_lat, 2),
             round(query.max_lon, 2),
             round(query.max_lat, 2),
+            query.start_date,
             query.end_date,
+            query.max_cloud_cover,
         )
         now = time.time()
         with _CACHE_LOCK:
@@ -222,10 +224,11 @@ class LiveSatelliteFusionEngine:
             if cached is not None and (now - cached[0]) < 900.0:
                 return cached[1]
         items = self.stac.search_sentinel2_passes(query, lambda_decay=0.05)
-        with _CACHE_LOCK:
-            if len(_STAC_SEARCH_CACHE) > 64:
-                _STAC_SEARCH_CACHE.clear()
-            _STAC_SEARCH_CACHE[key] = (now, items)
+        if items:
+            with _CACHE_LOCK:
+                if len(_STAC_SEARCH_CACHE) >= 64:
+                    _STAC_SEARCH_CACHE.pop(next(iter(_STAC_SEARCH_CACHE)), None)
+                _STAC_SEARCH_CACHE[key] = (now, items)
         return items
 
     def sample_viewport_sentinel2_albedo(
@@ -252,7 +255,7 @@ class LiveSatelliteFusionEngine:
             mid_y = 0.5 * (min_lat + max_lat)
             min_lat, max_lat = mid_y - 0.001, mid_y + 0.001
 
-        end_dt = datetime.fromisoformat(reference_date) if reference_date else datetime.utcnow()
+        end_dt = datetime.fromisoformat(reference_date) if reference_date else datetime.now(timezone.utc)
         start_dt = end_dt - timedelta(days=lookback_days)
         query = STACSearchQuery(
             min_lon=min_lon,
@@ -360,7 +363,7 @@ class LiveSatelliteFusionEngine:
         diag_note = ""
 
         if attempt_sentinel2_cog:
-            end_dt = datetime.fromisoformat(reference_date) if reference_date else datetime.utcnow()
+            end_dt = datetime.fromisoformat(reference_date) if reference_date else datetime.now(timezone.utc)
             start_dt = end_dt - timedelta(days=lookback_days)
 
             lat_rad = math.radians(center_lat)

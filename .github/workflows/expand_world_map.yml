@@ -12,14 +12,14 @@ on:
           - auto-expand
           - single-region
       batch_size:
-        description: "Number of unbuilt global regions to compile per run (auto-expand mode)"
+        description: "Number of global regions to compile per run (1-40, auto-expand mode)"
         required: false
         default: "20"
         type: string
       region:
         description: "Geofabrik OSM region (used only when build_mode is single-region)"
         required: false
-        default: "asia/india"
+        default: "asia/india/eastern-zone"
         type: string
       geonames_scope:
         description: "GeoNames dump to index ('IN' or 'allCountries' for 12M+ global places)"
@@ -36,18 +36,32 @@ on:
 jobs:
   build-global-geonames:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
+      - name: Preflight secret check
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_DATASET_REPO" ]; then
+            echo "::error::Missing HF_TOKEN or HF_DATASET_REPO repository secrets."
+            exit 1
+          fi
       - uses: actions/checkout@v4
+      - name: Free unused runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Install minimal uploader & requests
-        run: pip install requests huggingface_hub
+        run: pip install "requests>=2.31,<3.0" "huggingface_hub>=0.23,<1.0"
       - name: Build Global GeoNames SQLite FTS5 Index in Cloud
         run: |
           SCOPE="${{ github.event.inputs.geonames_scope || 'allCountries' }}"
           python scripts/ingest_geonames.py --country "$SCOPE"
-          gzip -k -9 data/openalbedo_geonames.db
+          gzip -f -9 data/openalbedo_geonames.db
       - name: Publish GeoNames DB to Hugging Face Dataset
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -57,36 +71,59 @@ jobs:
 
   prepare-regions:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       regions: ${{ steps.set-matrix.outputs.regions }}
     steps:
+      - name: Preflight secret check
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_DATASET_REPO" ]; then
+            echo "::error::Missing HF_TOKEN or HF_DATASET_REPO repository secrets."
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Install discoverer dependencies
-        run: pip install requests huggingface_hub
+        run: pip install "requests>=2.31,<3.0" "huggingface_hub>=0.23,<1.0"
       - id: set-matrix
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
+          BUILD_MODE: ${{ github.event.inputs.build_mode || 'auto-expand' }}
+          SINGLE_REGION: ${{ github.event.inputs.region || 'asia/india/eastern-zone' }}
+          BATCH_SIZE: ${{ github.event.inputs.batch_size || '20' }}
         run: |
-          MODE="${{ github.event.inputs.build_mode || 'auto-expand' }}"
-          if [ "$MODE" = "single-region" ]; then
-            REG="${{ github.event.inputs.region || 'asia/india' }}"
-            echo "regions=[\"$REG\"]" >> "$GITHUB_OUTPUT"
-          else
-            BATCH="${{ github.event.inputs.batch_size || '20' }}"
-            REGIONS=$(python scripts/discover_geofabrik_regions.py --batch-size "$BATCH")
-            echo "regions=$REGIONS" >> "$GITHUB_OUTPUT"
-          fi
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, subprocess, sys
+          mode = os.environ.get("BUILD_MODE", "auto-expand").strip()
+          if mode == "single-region":
+              reg = os.environ.get("SINGLE_REGION", "asia/india/eastern-zone").strip("/")
+              print("regions=" + json.dumps([reg]))
+          else:
+              try:
+                  bs = max(1, min(40, int(os.environ.get("BATCH_SIZE", "20"))))
+              except ValueError:
+                  bs = 20
+              out = subprocess.check_output(
+                  [sys.executable, "scripts/discover_geofabrik_regions.py", "--batch-size", str(bs)],
+                  text=True,
+              ).strip()
+              print("regions=" + out)
+          PY
 
   build-sovereign-pmtiles:
     needs: prepare-regions
+    if: ${{ needs.prepare-regions.outputs.regions != '[]' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 4
       matrix:
         region: ${{ fromJson(needs.prepare-regions.outputs.regions) }}
     steps:
@@ -103,7 +140,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install minimal dependencies
-        run: pip install requests huggingface_hub
+        run: pip install "requests>=2.31,<3.0" "huggingface_hub>=0.23,<1.0"
       - name: Compile OpenAlbedo Sovereign Vector Map (.pmtiles) in Cloud
         run: |
           python infrastructure/sovereign_tiles/build_sovereign_map.py --region "${{ matrix.region }}" --execute
@@ -111,7 +148,8 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
+          MATRIX_REGION: ${{ matrix.region }}
         run: |
-          SLUG=$(echo "${{ matrix.region }}" | awk -F/ '{print $NF}')
+          SLUG=$(python -c "import os; parts=[p for p in os.environ['MATRIX_REGION'].strip('/').split('/') if p]; d=[]; [d.append(p) for p in parts if not d or d[-1]!=p]; print('-'.join(d))")
           python scripts/cloud_publish_hf.py --file "data/sovereign_tiles/openalbedo-${SLUG}.pmtiles" --path-in-repo "openalbedo-${SLUG}.pmtiles"
           rm -rf data/sovereign_tiles/

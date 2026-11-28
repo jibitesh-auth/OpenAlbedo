@@ -474,11 +474,14 @@ class GlobalOSMClient:
             )
             if resp.status_code != 200:
                 return None
-            cur = resp.json().get("current", {})
+            cur = resp.json().get("current") or {}
+            raw_t = cur.get("temperature_2m")
+            raw_rh = cur.get("relative_humidity_2m")
+            raw_rad = cur.get("shortwave_radiation")
             return {
-                "t_amb": round(float(cur.get("temperature_2m", 32.0)), 1),
-                "rh_amb": round(float(cur.get("relative_humidity_2m", 55.0)), 0),
-                "i_solar": round(max(120.0, float(cur.get("shortwave_radiation", 550.0))), 0),
+                "t_amb": round(float(32.0 if raw_t is None else raw_t), 1),
+                "rh_amb": round(float(55.0 if raw_rh is None else raw_rh), 0),
+                "i_solar": round(max(120.0, float(550.0 if raw_rad is None else raw_rad)), 0),
                 "time": cur.get("time", ""),
                 "source": "open-meteo_live",
             }

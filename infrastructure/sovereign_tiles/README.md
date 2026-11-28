@@ -17,4 +17,4 @@ OpenAlbedo fuses scattered open-source global datasets cleanly on consumer hardw
      - Switzerland: swisstopo `SWISSIMAGE` (`10 cm`)
 
 3. **Optional 100% Offline / Self-Hosted Vector `.pmtiles` Builder (`Planetiler + Geofabrik`)**
-   - Run `python infrastructure/sovereign_tiles/build_sovereign_map.py --region india/odisha` (requires Java 21+ and free Geofabrik `.osm.pbf`) to compile every road, colony, lane, and town label in your state (`~45 MB`) or all of India (`~2.5 GB`) into a single sovereign `.pmtiles` archive you own completely.
+   - Run `python infrastructure/sovereign_tiles/build_sovereign_map.py --region asia/india/eastern-zone` (requires Java 21+ and free Geofabrik `.osm.pbf`) to compile every road, colony, lane, and town label in your region into a single sovereign `.pmtiles` archive you own completely.

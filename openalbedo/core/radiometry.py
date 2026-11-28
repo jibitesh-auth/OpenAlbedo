@@ -81,16 +81,18 @@ def circular_averaging_kernel(radius_pixels: int) -> np.ndarray:
     Generates a 2D discrete circular averaging disk kernel kc(x,y)
     with total volume normalized to exactly 1.0.
     """
-    if radius_pixels <= 0:
+    radius = int(round(radius_pixels))
+    if radius <= 0:
         return np.ones((1, 1), dtype=np.float64)
 
-    size = 2 * radius_pixels + 1
-    y, x = np.ogrid[-radius_pixels : radius_pixels + 1, -radius_pixels : radius_pixels + 1]
-    mask = (x * x + y * y) <= (radius_pixels * radius_pixels)
+    size = 2 * radius + 1
+    y, x = np.ogrid[-radius : radius + 1, -radius : radius + 1]
+    mask = (x * x + y * y) <= (radius * radius)
 
     kernel = np.zeros((size, size), dtype=np.float64)
     kernel[mask] = 1.0
-    return kernel / np.sum(kernel)
+    total = float(np.sum(kernel))
+    return kernel / total if total > 0.0 else np.ones((1, 1), dtype=np.float64)
 
 
 def detect_rayleigh_shadows(
@@ -106,8 +108,13 @@ def detect_rayleigh_shadows(
 
     M_shadow(x,y) = 1 if (Blue - Red) / (Blue + Red + eps) > tau_shadow
     """
-    diff = blue_band - red_band
-    summ = blue_band + red_band + eps
+    blue = np.asarray(blue_band, dtype=np.float64)
+    red = np.asarray(red_band, dtype=np.float64)
+    if blue.shape != red.shape:
+        raise ValueError(f"Band shape mismatch: blue {blue.shape} vs red {red.shape}.")
+
+    diff = blue - red
+    summ = np.maximum(blue + red, 0.0) + max(float(eps), 1e-8)
     ratio = diff / summ
     return (ratio > tau_shadow).astype(np.float64)
 
@@ -125,10 +132,16 @@ def convolutional_calibration(
     Guarantees local energy conservation across the kernel footprint:
     kc * c == kc * low_res
     """
-    conv_low = fftconvolve(low_res, kernel, mode="same")
-    conv_high = fftconvolve(high_res, kernel, mode="same")
-    ratio = conv_low / (conv_high + eps)
-    return ratio * high_res
+    hi = np.asarray(high_res, dtype=np.float64)
+    lo = np.asarray(low_res, dtype=np.float64)
+    if hi.shape != lo.shape:
+        raise ValueError(f"Shape mismatch: high_res {hi.shape} vs low_res {lo.shape}.")
+
+    conv_low = np.maximum(fftconvolve(lo, kernel, mode="same"), 0.0)
+    conv_high = np.maximum(fftconvolve(hi, kernel, mode="same"), 0.0)
+    safe_eps = max(float(eps), 1e-8)
+    ratio = conv_low / (conv_high + safe_eps)
+    return np.clip(ratio * hi, 0.0, 1.0)
 
 
 def shadow_harmonized_calibration(
@@ -145,19 +158,28 @@ def shadow_harmonized_calibration(
     Resolves denominator collapse when high-res imagery contains cast shadows
     not present in contemporaneous Sentinel-2 passes.
 
-    h_lit = [kc * (high_res * W)] / [kc * W + eps]
-    c_lit(x,y) = [(kc * low_res) / h_lit] * high_res(x,y)
+    Falls back smoothly to unmasked local ratio where the entire kernel footprint
+    is shadowed (preventing 1/eps blowups).
     """
-    m_shadow = detect_rayleigh_shadows(blue_band, red_band, tau_shadow, eps)
+    hi = np.asarray(high_res, dtype=np.float64)
+    lo = np.asarray(low_res, dtype=np.float64)
+    if hi.shape != lo.shape:
+        raise ValueError(f"Shape mismatch: high_res {hi.shape} vs low_res {lo.shape}.")
+
+    m_shadow = detect_rayleigh_shadows(blue_band, red_band, tau_shadow, max(eps, 1e-4))
     w_lit = 1.0 - m_shadow
+    safe_eps = max(float(eps), 1e-8)
 
-    conv_low = fftconvolve(low_res, kernel, mode="same")
-    conv_high_lit = fftconvolve(high_res * w_lit, kernel, mode="same")
-    conv_w = fftconvolve(w_lit, kernel, mode="same")
+    conv_low = np.maximum(fftconvolve(lo, kernel, mode="same"), 0.0)
+    conv_high = np.maximum(fftconvolve(hi, kernel, mode="same"), 0.0)
+    conv_high_lit = np.maximum(fftconvolve(hi * w_lit, kernel, mode="same"), 0.0)
+    conv_w = np.maximum(fftconvolve(w_lit, kernel, mode="same"), 0.0)
 
-    h_lit = conv_high_lit / (conv_w + eps)
-    scaling = conv_low / (h_lit + eps)
-    return scaling * high_res
+    lit_sufficient = conv_w > 1e-3
+    h_lit = np.where(lit_sufficient, conv_high_lit / np.maximum(conv_w, safe_eps), conv_high)
+    scaling = np.where(h_lit > safe_eps, conv_low / np.maximum(h_lit, safe_eps), 1.0)
+    scaling = np.clip(scaling, 0.0, 5.0)
+    return np.clip(scaling * hi, 0.0, 1.0)
 
 
 def care_exponential_weights(

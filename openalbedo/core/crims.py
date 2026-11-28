@@ -13,7 +13,7 @@ It translates optical satellite rooftop albedo directly into:
 """
 
 import math
-from typing import Dict, Any, NamedTuple
+from typing import NamedTuple
 
 
 class CRIMSResult(NamedTuple):
@@ -59,7 +59,7 @@ def calc_assembly_conductance(
     1 / U_assembly = 1 / h_eff,ext + 1 / U_mat + 1 / h_in
     Units: W/m2K
     """
-    if u_mat <= 0:
+    if u_mat <= 0 or h_eff_ext <= 0 or h_in <= 0:
         return 0.0
     r_total = (1.0 / h_eff_ext) + (1.0 / u_mat) + (1.0 / h_in)
     return 1.0 / r_total
@@ -79,7 +79,7 @@ def calc_envelope_loss(
     """
     if a_roof <= 0:
         raise ValueError("Roof area must be greater than zero.")
-    return ((a_wall * u_wall) + (a_floor * u_floor)) / a_roof
+    return max(0.0, ((max(0.0, a_wall) * max(0.0, u_wall)) + (max(0.0, a_floor) * max(0.0, u_floor))) / a_roof)
 
 
 def calc_ventilation_conductance(
@@ -92,7 +92,7 @@ def calc_ventilation_conductance(
     G_vent = Height * (ACH / 3600) * rho_Cp
     Units: W/m2K
     """
-    return height * (ach / 3600.0) * rho_cp
+    return max(0.0, height) * (max(0.0, ach) / 3600.0) * max(0.0, rho_cp)
 
 
 def calc_mishra_singh_number(
@@ -107,7 +107,7 @@ def calc_mishra_singh_number(
     denominator = g_loss + u_assembly
     if denominator <= 0:
         return 0.0
-    return u_assembly / denominator
+    return max(0.0, min(1.0, u_assembly / denominator))
 
 
 def calc_indoor_temperature(
@@ -128,9 +128,14 @@ def calc_indoor_temperature(
     Returns:
     (q_abs, delta_t_solar, t_in)
     """
-    q_abs = (1.0 - albedo) * i_solar * cos_theta_z
-    delta_t_solar = q_abs / h_eff_ext
-    delta_t_in = pi_ms * delta_t_solar
+    safe_albedo = max(0.0, min(1.0, float(albedo)))
+    safe_cos = max(0.0, min(1.0, float(cos_theta_z)))
+    safe_solar = max(0.0, float(i_solar))
+    safe_h_ext = max(1e-3, float(h_eff_ext))
+
+    q_abs = (1.0 - safe_albedo) * safe_solar * safe_cos
+    delta_t_solar = q_abs / safe_h_ext
+    delta_t_in = max(0.0, min(1.0, float(pi_ms))) * delta_t_solar
     t_in = t_amb + delta_t_in
     return q_abs, delta_t_solar, t_in
 
@@ -179,8 +184,8 @@ def calc_stull_wet_bulb(temp_celsius: float, rh_percent: float) -> float:
     Valid for RH between 1% and 99% and temperatures across -20 C to 50+ C.
     All trigonometric angles are in radians.
     """
-    t = temp_celsius
-    rh = rh_percent
+    t = float(temp_celsius)
+    rh = max(0.0, min(100.0, float(rh_percent)))
 
     term1 = t * math.atan(0.151977 * math.sqrt(rh + 8.313659))
     term2 = math.atan(t + rh)

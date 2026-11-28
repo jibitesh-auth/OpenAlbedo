@@ -9,13 +9,16 @@ derived in Research Update #14:
 4. Optical Z-Score Normalization with ImageNet Population Constants
 """
 
-import math
 import numpy as np
 from typing import Tuple, Optional, NamedTuple
 from shapely.geometry import Polygon
 from PIL import Image
 
-from openalbedo.core.geometry import erode_building_core, get_pole_of_inaccessibility
+from openalbedo.core.geometry import (
+    erode_building_core,
+    get_pole_of_inaccessibility,
+    is_wgs84_polygon,
+)
 
 
 # Canonical optical standardization constants
@@ -92,14 +95,38 @@ def extract_standardized_patch(
     pia_x, pia_y = get_pole_of_inaccessibility(target_poly)
 
     # 3. Metric bounding box
-    bbox = compute_standardized_bounding_box(pia_x, pia_y, STANDARD_PATCH_METERS)
+    if is_wgs84_polygon(target_poly):
+        bbox = compute_standardized_bounding_box(0.0, 0.0, STANDARD_PATCH_METERS)
+    else:
+        bbox = compute_standardized_bounding_box(pia_x, pia_y, STANDARD_PATCH_METERS)
 
     # 4. Extract or sample imagery
     if image_source is not None:
         if isinstance(image_source, Image.Image):
-            img_arr = np.array(image_source.convert("RGB"))
+            img_arr = np.asarray(image_source.convert("RGB"), dtype=np.uint8)
         else:
-            img_arr = np.array(image_source, dtype=np.uint8)
+            arr = np.asarray(image_source)
+            if np.issubdtype(arr.dtype, np.floating):
+                max_val = float(np.nanmax(arr)) if arr.size else 0.0
+                scale = 255.0 if max_val <= 1.0 else 1.0
+                arr = np.clip(np.nan_to_num(arr, nan=0.0) * scale, 0.0, 255.0).astype(np.uint8)
+            elif np.issubdtype(arr.dtype, np.integer) and arr.dtype != np.uint8:
+                max_val = int(np.max(arr)) if arr.size else 0
+                if max_val > 255:
+                    arr = np.clip((arr.astype(np.float32) / max(1, max_val)) * 255.0, 0, 255).astype(np.uint8)
+                else:
+                    arr = np.clip(arr, 0, 255).astype(np.uint8)
+            else:
+                arr = arr.astype(np.uint8)
+
+            if arr.ndim == 2:
+                img_arr = np.repeat(arr[:, :, None], 3, axis=2)
+            elif arr.ndim == 3 and arr.shape[2] == 4:
+                img_arr = arr[:, :, :3]
+            elif arr.ndim == 3 and arr.shape[2] == 1:
+                img_arr = np.repeat(arr, 3, axis=2)
+            else:
+                img_arr = arr
 
         # Resize to fixed receptive field of 256 x 256
         if img_arr.shape[:2] != (TARGET_PIXELS, TARGET_PIXELS):

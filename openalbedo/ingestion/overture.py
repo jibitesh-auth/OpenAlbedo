@@ -8,6 +8,7 @@ global releases or external binary C++ extensions.
 """
 
 import io
+import logging
 import math
 import os
 import threading
@@ -19,6 +20,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from openalbedo.core.crims import (
     calc_effective_exterior_dissipation,
@@ -33,14 +36,25 @@ from openalbedo.core.geometry import calculate_sky_view_factor
 from openalbedo.models.cnn import RooftopMaterial, MATERIAL_PRIORS
 
 
+logger = logging.getLogger(__name__)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 OVERTURE_STAC_CATALOG = "https://stac.overturemaps.org/catalog.json"
 DEFAULT_OVERTURE_RELEASE = "2026-11-18.0"
 AZURE_OVERTURE_BASE = "https://overturemapswestus2.blob.core.windows.net/"
+_RELEASE_CACHE_LOCK = threading.Lock()
+_RELEASE_CACHE: Dict[str, Any] = {"tag": None, "fetched_at": 0.0}
 
 # Bhubaneswar Municipal Corporation (BMC) + Greater Urban Bounding Box
 BHUBANESWAR_BBOX = (85.755, 20.205, 85.895, 20.365)
 WORLD_TILE_STEP_DEG = 0.04  # ~4.4 km x 4.4 km persistent city/colony grid cell
-WORLD_TILES_DIR = Path("data/world_tiles")
+WORLD_TILES_DIR = _REPO_ROOT / "data" / "world_tiles"
+
+
+def _make_retry_session() -> requests.Session:
+    sess = requests.Session()
+    retry = Retry(total=3, backoff_factor=0.5, status_forcelist=[429, 500, 502, 503, 504])
+    sess.mount("https://", HTTPAdapter(max_retries=retry))
+    return sess
 
 
 class _HTTPSeekableFile(io.RawIOBase):
@@ -51,13 +65,23 @@ class _HTTPSeekableFile(io.RawIOBase):
     def __init__(self, url: str, timeout: int = 30):
         self.url = url
         self.timeout = timeout
-        self.session = requests.Session()
-        head = self.session.head(url, timeout=timeout)
+        self.session = _make_retry_session()
+        head = self.session.head(url, timeout=timeout, allow_redirects=True)
         head.raise_for_status()
-        self.length = int(head.headers["Content-Length"])
+        raw_len = head.headers.get("Content-Length")
+        if not raw_len:
+            self.session.close()
+            raise IOError(f"Missing Content-Length header from {url}")
+        self.length = int(raw_len)
         self.pos = 0
         self._tail_start = max(0, self.length - 524288)
         self._tail_bytes: Optional[bytes] = None
+
+    def close(self) -> None:
+        try:
+            self.session.close()
+        finally:
+            super().close()
 
     def readable(self) -> bool:
         return True
@@ -78,6 +102,21 @@ class _HTTPSeekableFile(io.RawIOBase):
         self.pos = max(0, min(self.length, self.pos))
         return self.pos
 
+    def _fetch_range(self, start: int, end: int) -> bytes:
+        resp = self.session.get(
+            self.url,
+            headers={"Range": f"bytes={start}-{end}"},
+            timeout=self.timeout,
+            stream=True,
+        )
+        try:
+            resp.raise_for_status()
+            if resp.status_code != 206:
+                raise IOError(f"Expected HTTP 206 Partial Content from {self.url}, got {resp.status_code}")
+            return resp.content
+        finally:
+            resp.close()
+
     def read(self, size: int = -1) -> bytes:
         if self.pos >= self.length or size == 0:
             return b""
@@ -86,26 +125,16 @@ class _HTTPSeekableFile(io.RawIOBase):
         else:
             end = min(self.length - 1, self.pos + size - 1)
 
-        # Serve tail footer reads from a single pre-fetched 512 KB buffer (cuts ~20 HTTP calls -> 1)
         if self.pos >= self._tail_start:
             if self._tail_bytes is None:
-                resp = self.session.get(
-                    self.url,
-                    headers={"Range": f"bytes={self._tail_start}-{self.length - 1}"},
-                    timeout=self.timeout,
-                )
-                resp.raise_for_status()
-                self._tail_bytes = resp.content
+                self._tail_bytes = self._fetch_range(self._tail_start, self.length - 1)
             rel0 = self.pos - self._tail_start
             rel1 = end - self._tail_start + 1
             data = self._tail_bytes[rel0:rel1]
             self.pos += len(data)
             return data
 
-        headers = {"Range": f"bytes={self.pos}-{end}"}
-        resp = self.session.get(self.url, headers=headers, timeout=self.timeout)
-        resp.raise_for_status()
-        data = resp.content
+        data = self._fetch_range(self.pos, end)
         self.pos += len(data)
         return data
 
@@ -117,15 +146,22 @@ class _HTTPSeekableFile(io.RawIOBase):
 
 
 def get_latest_overture_release(timeout_seconds: int = 10) -> str:
-    """Fetches the latest Overture Maps release tag from the official STAC catalog."""
+    """Fetches and caches the latest Overture Maps release tag from the official STAC catalog."""
+    now = time.time()
+    with _RELEASE_CACHE_LOCK:
+        if _RELEASE_CACHE["tag"] and (now - float(_RELEASE_CACHE["fetched_at"])) < 3600.0:
+            return str(_RELEASE_CACHE["tag"])
     try:
         resp = requests.get(OVERTURE_STAC_CATALOG, timeout=timeout_seconds)
         resp.raise_for_status()
         latest = resp.json().get("latest")
         if latest:
+            with _RELEASE_CACHE_LOCK:
+                _RELEASE_CACHE["tag"] = str(latest)
+                _RELEASE_CACHE["fetched_at"] = time.time()
             return str(latest)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to fetch Overture STAC catalog release: %s", exc)
     return DEFAULT_OVERTURE_RELEASE
 
 
@@ -692,12 +728,12 @@ def query_local_bhubaneswar_footprints(
     max_lon: float,
     max_lat: float,
     max_buildings: int = 800,
-    parquet_path: str = "data/bhubaneswar_overture_buildings.parquet",
+    parquet_path: Optional[str] = None,
 ) -> List[Any]:
     """
-    Fast (<150 ms) spatial query over our cached 232,140-building Bhubaneswar Overture GeoParquet.
+    Fast (<150 ms) spatial query over cached GeoParquet using row-group pushdown filters.
     """
-    p = Path(parquet_path)
+    p = Path(parquet_path) if parquet_path else (_REPO_ROOT / "data" / "bhubaneswar_overture_buildings.parquet")
     if not p.exists():
         return []
 
@@ -708,14 +744,16 @@ def query_local_bhubaneswar_footprints(
             "roof_material", "roof_color", "centroid_lon", "centroid_lat",
             "area_m2", "geometry_wkb",
         ],
+        filters=[
+            ("centroid_lon", ">=", float(min_lon)),
+            ("centroid_lon", "<=", float(max_lon)),
+            ("centroid_lat", ">=", float(min_lat)),
+            ("centroid_lat", "<=", float(max_lat)),
+        ],
     )
-    mask = pc.and_(
-        pc.and_(pc.greater_equal(tbl["centroid_lon"], min_lon), pc.less_equal(tbl["centroid_lon"], max_lon)),
-        pc.and_(pc.greater_equal(tbl["centroid_lat"], min_lat), pc.less_equal(tbl["centroid_lat"], max_lat)),
-    )
-    sub = tbl.filter(mask)
-    if sub.num_rows == 0:
+    if tbl.num_rows == 0:
         return []
+    sub = tbl
     if sub.num_rows > max_buildings:
         # Prioritize buildings closest to viewport center rather than Parquet row order
         c_lon = (min_lon + max_lon) * 0.5
@@ -743,7 +781,7 @@ def query_local_bhubaneswar_footprints(
 
 _OVT_CACHE_LOCK = threading.Lock()
 _WORLD_TILE_LOCK = threading.Lock()
-_REMOTE_OVERTURE_CACHE: Dict[Tuple[float, float, float, float, int], List[Any]] = {}
+_REMOTE_OVERTURE_CACHE: Dict[Tuple[Any, ...], Tuple[float, List[Any]]] = {}
 
 
 def enforce_world_tile_cache_limit(tiles_root: Path, max_cache_mb: float = 250.0) -> None:
@@ -762,9 +800,12 @@ def enforce_world_tile_cache_limit(tiles_root: Path, max_cache_mb: float = 250.0
     for p in files:
         if total_bytes <= limit_bytes:
             break
-        sz = p.stat().st_size
-        p.unlink(missing_ok=True)
-        total_bytes -= sz
+        try:
+            sz = p.stat().st_size
+            p.unlink(missing_ok=True)
+            total_bytes -= sz
+        except OSError as exc:
+            logger.debug("Could not evict tile %s: %s", p.name, exc)
 
 
 def get_or_build_world_tile_footprints(
@@ -776,13 +817,12 @@ def get_or_build_world_tile_footprints(
     world_tiles_dir: Optional[str] = None,
 ) -> List[Any]:
     """
-    Self-growing Global Unified Map Engine:
-    Maintains persistent 0.04-deg x 0.04-deg (~4.4 km x 4.4 km) GeoParquet tiles merging
-    Overture (Google Open Buildings + Microsoft Buildings + OpenStreetMap) locally in
-    data/world_tiles/. First visit hydrates the entire town/colony tile (~1-3 MB) once;
-    all subsequent pans, zooms, and return visits stream in <80 ms just like Bhubaneswar.
-    When OPENALBEDO_CLOUD_ONLY=true, skips writing local SSD tiles completely.
+    Self-growing Global Unified Map Engine across 0.04-deg x 0.04-deg GeoParquet tiles.
+    Iterates all intersecting tiles (up to 4) so viewports crossing tile borders stay complete.
     """
+    if min_lon >= max_lon or min_lat >= max_lat:
+        raise ValueError(f"Invalid bounding box: ({min_lon}, {min_lat}, {max_lon}, {max_lat})")
+
     if os.environ.get("OPENALBEDO_CLOUD_ONLY", "false").lower() in ("1", "true", "yes"):
         return fetch_remote_overture_footprints(
             min_lon=min_lon,
@@ -792,49 +832,68 @@ def get_or_build_world_tile_footprints(
             max_buildings=min(400, max_buildings),
         )
 
-    mid_lon = 0.5 * (min_lon + max_lon)
-    mid_lat = 0.5 * (min_lat + max_lat)
+    lon0_idx = math.floor(min_lon / WORLD_TILE_STEP_DEG)
+    lon1_idx = math.floor(max_lon / WORLD_TILE_STEP_DEG)
+    lat0_idx = math.floor(min_lat / WORLD_TILE_STEP_DEG)
+    lat1_idx = math.floor(max_lat / WORLD_TILE_STEP_DEG)
 
-    t_lon0 = round(math.floor(mid_lon / WORLD_TILE_STEP_DEG) * WORLD_TILE_STEP_DEG, 4)
-    t_lat0 = round(math.floor(mid_lat / WORLD_TILE_STEP_DEG) * WORLD_TILE_STEP_DEG, 4)
-    tile_bbox = (t_lon0, t_lat0, round(t_lon0 + WORLD_TILE_STEP_DEG, 4), round(t_lat0 + WORLD_TILE_STEP_DEG, 4))
+    tile_coords: List[Tuple[float, float]] = []
+    for gx in range(lon0_idx, lon1_idx + 1):
+        for gy in range(lat0_idx, lat1_idx + 1):
+            tile_coords.append((round(gx * WORLD_TILE_STEP_DEG, 4), round(gy * WORLD_TILE_STEP_DEG, 4)))
 
-    tiles_root = Path(world_tiles_dir) if world_tiles_dir else WORLD_TILES_DIR
-    tiles_root.mkdir(parents=True, exist_ok=True)
-    tile_path = tiles_root / f"tile_{t_lat0:.2f}_{t_lon0:.2f}.parquet"
-
-    if not tile_path.exists():
-        with _WORLD_TILE_LOCK:
-            if not tile_path.exists():
-                tmp_path = tiles_root / f".tmp_tile_{t_lat0:.2f}_{t_lon0:.2f}.parquet"
-                try:
-                    download_overture_buildings_geoparquet(
-                        bbox=tile_bbox,
-                        output_parquet_path=str(tmp_path),
-                        limit=30000,
-                    )
-                    if tmp_path.exists():
-                        tmp_path.replace(tile_path)
-                        enforce_world_tile_cache_limit(tiles_root, max_cache_mb=250.0)
-                except Exception:
-                    if tmp_path.exists():
-                        tmp_path.unlink(missing_ok=True)
-
-    if tile_path.exists():
-        try:
-            os.utime(tile_path, None)
-        except OSError:
-            pass
-        fps = query_local_bhubaneswar_footprints(
+    if len(tile_coords) > 4:
+        return fetch_remote_overture_footprints(
             min_lon=min_lon,
             min_lat=min_lat,
             max_lon=max_lon,
             max_lat=max_lat,
-            max_buildings=max_buildings,
-            parquet_path=str(tile_path),
+            max_buildings=min(400, max_buildings),
         )
-        if fps:
-            return fps
+
+    tiles_root = Path(world_tiles_dir) if world_tiles_dir else WORLD_TILES_DIR
+    tiles_root.mkdir(parents=True, exist_ok=True)
+    combined_fps: List[Any] = []
+
+    for t_lon0, t_lat0 in tile_coords:
+        tile_bbox = (t_lon0, t_lat0, round(t_lon0 + WORLD_TILE_STEP_DEG, 4), round(t_lat0 + WORLD_TILE_STEP_DEG, 4))
+        tile_path = tiles_root / f"tile_{t_lat0:.2f}_{t_lon0:.2f}.parquet"
+
+        if not tile_path.exists():
+            with _WORLD_TILE_LOCK:
+                if not tile_path.exists():
+                    tmp_path = tiles_root / f".tmp_tile_{t_lat0:.2f}_{t_lon0:.2f}_{os.getpid()}.parquet"
+                    try:
+                        download_overture_buildings_geoparquet(
+                            bbox=tile_bbox,
+                            output_parquet_path=str(tmp_path),
+                            limit=30000,
+                        )
+                        if tmp_path.exists():
+                            tmp_path.replace(tile_path)
+                            enforce_world_tile_cache_limit(tiles_root, max_cache_mb=250.0)
+                    except Exception as exc:
+                        logger.warning("World tile hydration skipped for %s: %s", tile_path.name, exc)
+                        if tmp_path.exists():
+                            tmp_path.unlink(missing_ok=True)
+
+        if tile_path.exists():
+            try:
+                os.utime(tile_path, None)
+                fps = query_local_bhubaneswar_footprints(
+                    min_lon=min_lon,
+                    min_lat=min_lat,
+                    max_lon=max_lon,
+                    max_lat=max_lat,
+                    max_buildings=max_buildings,
+                    parquet_path=str(tile_path),
+                )
+                combined_fps.extend(fps)
+            except Exception as exc:
+                logger.warning("Failed reading cached world tile %s: %s", tile_path.name, exc)
+
+    if combined_fps:
+        return combined_fps[:max_buildings]
 
     return fetch_remote_overture_footprints(
         min_lon=min_lon,
@@ -859,19 +918,21 @@ def fetch_remote_overture_footprints(
     """
     import overturemaps.core as om
 
+    rel = release or get_latest_overture_release()
     cache_key = (
         round(min_lon, 3),
         round(min_lat, 3),
         round(max_lon, 3),
         round(max_lat, 3),
         max_buildings,
+        rel,
     )
+    now = time.time()
     with _OVT_CACHE_LOCK:
         cached = _REMOTE_OVERTURE_CACHE.get(cache_key)
-        if cached is not None:
-            return cached
+        if cached is not None and (now - cached[0]) < 1800.0:
+            return cached[1]
 
-    rel = release or DEFAULT_OVERTURE_RELEASE
     files = om._get_files_from_stac(
         "buildings",
         "building",
@@ -888,45 +949,49 @@ def fetch_remote_overture_footprints(
     for s3_path in files:
         rel_key = s3_path.split("overturemaps-us-west-2/", 1)[1]
         url = AZURE_OVERTURE_BASE + rel_key
-        pf = pq.ParquetFile(_HTTPSeekableFile(url, timeout=20))
+        seekable = _HTTPSeekableFile(url, timeout=20)
+        try:
+            pf = pq.ParquetFile(seekable)
 
-        for rg_i in range(pf.num_row_groups):
-            rg = pf.metadata.row_group(rg_i)
-            keep = True
-            for ci in range(rg.num_columns):
-                cm = rg.column(ci)
-                st = cm.statistics
-                if not st or not st.has_min_max:
+            for rg_i in range(pf.num_row_groups):
+                rg = pf.metadata.row_group(rg_i)
+                keep = True
+                for ci in range(rg.num_columns):
+                    cm = rg.column(ci)
+                    st = cm.statistics
+                    if not st or not st.has_min_max:
+                        continue
+                    if cm.path_in_schema == "bbox.xmin" and st.min > max_lon:
+                        keep = False; break
+                    if cm.path_in_schema == "bbox.xmax" and st.max < min_lon:
+                        keep = False; break
+                    if cm.path_in_schema == "bbox.ymin" and st.min > max_lat:
+                        keep = False; break
+                    if cm.path_in_schema == "bbox.ymax" and st.max < min_lat:
+                        keep = False; break
+                if not keep:
                     continue
-                if cm.path_in_schema == "bbox.xmin" and st.min > max_lon:
-                    keep = False; break
-                if cm.path_in_schema == "bbox.xmax" and st.max < min_lon:
-                    keep = False; break
-                if cm.path_in_schema == "bbox.ymin" and st.min > max_lat:
-                    keep = False; break
-                if cm.path_in_schema == "bbox.ymax" and st.max < min_lat:
-                    keep = False; break
-            if not keep:
-                continue
 
-            tbl = pf.read_row_group(rg_i, columns=cols)
-            bb = tbl["bbox"]
-            mask = pc.and_(
-                pc.and_(
-                    pc.greater_equal(pc.struct_field(bb, "xmin"), min_lon),
-                    pc.less_equal(pc.struct_field(bb, "xmax"), max_lon),
-                ),
-                pc.and_(
-                    pc.greater_equal(pc.struct_field(bb, "ymin"), min_lat),
-                    pc.less_equal(pc.struct_field(bb, "ymax"), max_lat),
-                ),
-            )
-            sub = tbl.filter(mask)
-            if sub.num_rows > 0:
-                tables.append(sub)
-                total += sub.num_rows
-                if total >= max_buildings:
-                    break
+                tbl = pf.read_row_group(rg_i, columns=cols)
+                bb = tbl["bbox"]
+                mask = pc.and_(
+                    pc.and_(
+                        pc.greater_equal(pc.struct_field(bb, "xmin"), min_lon),
+                        pc.less_equal(pc.struct_field(bb, "xmax"), max_lon),
+                    ),
+                    pc.and_(
+                        pc.greater_equal(pc.struct_field(bb, "ymin"), min_lat),
+                        pc.less_equal(pc.struct_field(bb, "ymax"), max_lat),
+                    ),
+                )
+                sub = tbl.filter(mask)
+                if sub.num_rows > 0:
+                    tables.append(sub)
+                    total += sub.num_rows
+                    if total >= max_buildings:
+                        break
+        finally:
+            seekable.close()
         if total >= max_buildings:
             break
 
@@ -974,7 +1039,8 @@ def fetch_remote_overture_footprints(
         max_buildings=max_buildings,
     )
     with _OVT_CACHE_LOCK:
-        if len(_REMOTE_OVERTURE_CACHE) > 48:
-            _REMOTE_OVERTURE_CACHE.clear()
-        _REMOTE_OVERTURE_CACHE[cache_key] = result
+        if len(_REMOTE_OVERTURE_CACHE) >= 48:
+            oldest_key = next(iter(_REMOTE_OVERTURE_CACHE))
+            _REMOTE_OVERTURE_CACHE.pop(oldest_key, None)
+        _REMOTE_OVERTURE_CACHE[cache_key] = (time.time(), result)
     return result

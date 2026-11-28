@@ -3,6 +3,8 @@ Core mathematical, physical, and thermodynamic engines for OpenAlbedo.
 """
 
 from .crims import (
+    CRIMSResult,
+    calc_effective_exterior_dissipation,
     calc_assembly_conductance,
     calc_envelope_loss,
     calc_ventilation_conductance,
@@ -24,13 +26,16 @@ from .radiometry import (
     shadow_harmonized_calibration,
 )
 from .glint import (
+    GlintCorrectionResult,
     cook_torrance_specular_brdf,
     invert_specular_glint,
     calculate_half_vector,
     compute_solar_position,
+    calc_peak_solar_irradiance,
     calc_albedo_cooling_effectiveness,
 )
 from .geometry import (
+    CanyonGatingResult,
     erode_building_core,
     get_pole_of_inaccessibility,
     calculate_sky_view_factor,
@@ -41,6 +46,10 @@ from .geometry import (
 )
 
 __all__ = [
+    "CRIMSResult",
+    "GlintCorrectionResult",
+    "CanyonGatingResult",
+    "calc_effective_exterior_dissipation",
     "calc_assembly_conductance",
     "calc_envelope_loss",
     "calc_ventilation_conductance",
@@ -62,6 +71,7 @@ __all__ = [
     "invert_specular_glint",
     "calculate_half_vector",
     "compute_solar_position",
+    "calc_peak_solar_irradiance",
     "calc_albedo_cooling_effectiveness",
     "erode_building_core",
     "get_pole_of_inaccessibility",

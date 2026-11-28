@@ -7,7 +7,11 @@ into a single indexed SQLite FTS5 store (`data/openalbedo_geonames.db`) for <10 
 self-hosted search with zero external API dependencies.
 """
 
-import io
+import gzip
+import logging
+import os
+import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -16,9 +20,20 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
-DEFAULT_GEONAMES_DB = Path("data/openalbedo_geonames.db")
+logger = logging.getLogger(__name__)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_GEONAMES_DB = _REPO_ROOT / "data" / "openalbedo_geonames.db"
 GEONAMES_BASE_URL = "https://download.geonames.org/export/dump"
+
+
+def _http_session() -> requests.Session:
+    sess = requests.Session()
+    retry = Retry(total=4, backoff_factor=1.0, status_forcelist=[429, 500, 502, 503, 504])
+    sess.mount("https://", HTTPAdapter(max_retries=retry))
+    return sess
 
 
 class GeoNamesStore:
@@ -28,15 +43,18 @@ class GeoNamesStore:
         self.db_path = Path(db_path) if db_path else DEFAULT_GEONAMES_DB
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._init_schema()
+        self._init_schema(self.db_path)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+    def _connect(self, target_path: Optional[Path] = None) -> sqlite3.Connection:
+        p = target_path or self.db_path
+        conn = sqlite3.connect(str(p), timeout=15.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=10000")
         return conn
 
-    def _init_schema(self) -> None:
-        with self._lock, self._connect() as conn:
+    def _init_schema(self, target_path: Optional[Path] = None) -> None:
+        with self._lock, self._connect(target_path) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS geonames_places (
@@ -69,15 +87,20 @@ class GeoNamesStore:
             conn.commit()
 
     def count_places(self) -> int:
-        with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT COUNT(*) AS cnt FROM geonames_places").fetchone()
-            return int(row["cnt"]) if row else 0
+        try:
+            with self._connect() as conn:
+                row = conn.execute("SELECT COUNT(*) AS cnt FROM geonames_places").fetchone()
+                return int(row["cnt"]) if row else 0
+        except sqlite3.Error as exc:
+            logger.warning("GeoNames count failed: %s", exc)
+            return 0
 
-    def ingest_tsv_lines(self, lines_iter, batch_size: int = 10000) -> int:
-        """Streams GeoNames tab-separated lines directly into SQLite + FTS5."""
+    def ingest_tsv_lines(self, lines_iter, batch_size: int = 10000, target_path: Optional[Path] = None) -> int:
+        """Streams GeoNames tab-separated lines into SQLite + FTS5 using bulk staging without blocking live searches."""
         inserted = 0
         batch = []
-        with self._lock, self._connect() as conn:
+        dest = target_path or self.db_path
+        with self._connect(dest) as conn:
             for raw_line in lines_iter:
                 if isinstance(raw_line, bytes):
                     line = raw_line.decode("utf-8", errors="replace")
@@ -92,7 +115,7 @@ class GeoNamesStore:
                     gid = int(parts[0])
                     name = parts[1].strip()
                     asciiname = parts[2].strip() or name
-                    altnames = parts[3][:240]  # Keep index compact & fast
+                    altnames = parts[3][:240]
                     lat = float(parts[4])
                     lon = float(parts[5])
                     fclass = parts[6]
@@ -103,7 +126,6 @@ class GeoNamesStore:
                 except (ValueError, IndexError):
                     continue
 
-                # Focus on populated settlements, localities, landmarks, and institutions (P, S, A, L)
                 if fclass not in {"P", "S", "A", "L", "T"}:
                     continue
 
@@ -136,29 +158,42 @@ class GeoNamesStore:
         return inserted
 
     def ingest_country_dump(self, country_code: str = "IN") -> Dict[str, Any]:
-        """Downloads and ingests a GeoNames country dump (e.g. 'IN' or 'allCountries') into SQLite FTS5."""
+        """Downloads and ingests a GeoNames country dump atomically via a temporary DB."""
         t0 = time.time()
         cc = country_code.strip()
         filename = "allCountries" if cc.lower() == "allcountries" else cc.upper()
         url = f"{GEONAMES_BASE_URL}/{filename}.zip"
 
         tmp_zip = self.db_path.parent / f".tmp_{filename}.zip"
+        tmp_db = self.db_path.parent / f".tmp_{self.db_path.name}"
         try:
-            with requests.get(url, stream=True, timeout=60) as r:
+            sess = _http_session()
+            with sess.get(url, stream=True, timeout=(15, 120)) as r:
                 r.raise_for_status()
+                expected_len = int(r.headers.get("Content-Length") or 0)
                 with open(tmp_zip, "wb") as f:
                     for chunk in r.iter_content(chunk_size=131072):
-                        f.write(chunk)
+                        if chunk:
+                            f.write(chunk)
+                if expected_len > 0 and tmp_zip.stat().st_size != expected_len:
+                    raise IOError(f"Incomplete GeoNames download: got {tmp_zip.stat().st_size} vs {expected_len} bytes.")
 
+            if tmp_db.exists():
+                tmp_db.unlink()
+            self._init_schema(tmp_db)
             with zipfile.ZipFile(tmp_zip, "r") as zf:
                 txt_name = f"{filename}.txt"
                 if txt_name not in zf.namelist():
                     txt_name = zf.namelist()[0]
                 with zf.open(txt_name, "r") as member:
-                    count = self.ingest_tsv_lines(member)
+                    count = self.ingest_tsv_lines(member, target_path=tmp_db)
+            if count <= 0:
+                raise ValueError(f"GeoNames ingestion yielded 0 records from {url}")
+            with self._lock:
+                os.replace(tmp_db, self.db_path)
         finally:
-            if tmp_zip.exists():
-                tmp_zip.unlink(missing_ok=True)
+            tmp_zip.unlink(missing_ok=True)
+            tmp_db.unlink(missing_ok=True)
 
         return {
             "source": url,
@@ -167,16 +202,46 @@ class GeoNamesStore:
             "elapsed_seconds": round(time.time() - t0, 2),
         }
 
+    def hydrate_from_huggingface(self, repo_id: str, token: str = "") -> bool:
+        """Downloads compressed openalbedo_geonames.db.gz from HF Dataset atomically if local DB is empty."""
+        if not repo_id or self.count_places() > 0:
+            return self.count_places() > 0
+        url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/openalbedo_geonames.db.gz"
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        tmp_gz = self.db_path.parent / f".tmp_{self.db_path.name}.gz"
+        tmp_db = self.db_path.parent / f".tmp_{self.db_path.name}"
+        try:
+            sess = _http_session()
+            with sess.get(url, headers=headers, stream=True, timeout=(15, 120)) as r:
+                if r.status_code != 200:
+                    return False
+                with open(tmp_gz, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=131072):
+                        if chunk:
+                            f.write(chunk)
+            with gzip.open(tmp_gz, "rb") as gz_in, open(tmp_db, "wb") as out_f:
+                shutil.copyfileobj(gz_in, out_f)
+            with self._lock:
+                os.replace(tmp_db, self.db_path)
+            logger.info("Hydrated GeoNames DB from Hugging Face (%s): %d places", repo_id, self.count_places())
+            return True
+        except Exception as exc:
+            logger.warning("GeoNames HF hydration skipped/failed: %s", exc)
+            return False
+        finally:
+            tmp_gz.unlink(missing_ok=True)
+            tmp_db.unlink(missing_ok=True)
+
     def search_localities(self, query: str, limit: int = 6) -> List[Dict[str, Any]]:
-        """Sub-10 ms FTS5 prefix & multi-token locality search from OpenAlbedo's own database."""
-        import re
-        tokens = [t for t in re.findall(r"[a-zA-Z0-9]+", (query or "").strip()) if len(t) >= 2]
+        """Sub-10 ms Unicode-safe FTS5 prefix & multi-token locality search."""
+        safe_limit = max(1, min(50, int(limit)))
+        tokens = [t for t in re.findall(r"[^\W_]+", (query or "").strip(), flags=re.UNICODE) if len(t) >= 2]
         if not tokens:
             return []
 
-        fts_expr = " AND ".join(f"{t}*" for t in tokens[:5])
-        with self._lock, self._connect() as conn:
-            try:
+        fts_expr = " AND ".join(f'"{t}"*' for t in tokens[:5])
+        try:
+            with self._connect() as conn:
                 rows = conn.execute(
                     """
                     SELECT p.geonameid, p.name, p.asciiname, p.lat, p.lon, p.country_code, p.feature_code, p.population
@@ -186,10 +251,11 @@ class GeoNamesStore:
                     ORDER BY p.population DESC, bm25(geonames_fts)
                     LIMIT ?
                     """,
-                    (fts_expr, limit),
+                    (fts_expr, safe_limit),
                 ).fetchall()
-            except sqlite3.OperationalError:
-                return []
+        except sqlite3.OperationalError as exc:
+            logger.debug("GeoNames FTS query error for %r: %s", query, exc)
+            return []
 
         return [
             {

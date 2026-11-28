@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
-DEFAULT_COMMUNITY_DB = Path("data/openalbedo_community.db")
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_COMMUNITY_DB = _REPO_ROOT / "data" / "openalbedo_community.db"
 
 
 class CommunityMapStore:
@@ -27,8 +28,10 @@ class CommunityMapStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=10000")
         return conn
 
     def _init_schema(self) -> None:
@@ -86,6 +89,11 @@ class CommunityMapStore:
             },
         }
 
+    def count_places(self) -> int:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM community_places").fetchone()
+            return int(row["cnt"]) if row else 0
+
     def list_places(
         self,
         min_lon: Optional[float] = None,
@@ -94,13 +102,14 @@ class CommunityMapStore:
         max_lat: Optional[float] = None,
         limit: int = 500,
     ) -> Dict[str, Any]:
+        safe_limit = max(1, min(2000, int(limit)))
         sql = "SELECT * FROM community_places"
         params: List[Any] = []
         if None not in (min_lon, min_lat, max_lon, max_lat):
             sql += " WHERE lon BETWEEN ? AND ? AND lat BETWEEN ? AND ?"
             params.extend([min_lon, max_lon, min_lat, max_lat])
         sql += " ORDER BY created_at DESC LIMIT ?"
-        params.append(limit)
+        params.append(safe_limit)
 
         with self._lock, self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
@@ -128,10 +137,12 @@ class CommunityMapStore:
         q = (query or "").strip()
         if not q:
             return []
+        safe_limit = max(1, min(50, int(limit)))
         tokens = [t for t in q.split() if len(t) >= 2] or [q]
-        like_clauses = " AND ".join("LOWER(name || ' ' || category || ' ' || notes) LIKE ?" for _ in tokens)
-        params: List[Any] = [f"%{t.lower()}%" for t in tokens]
-        params.append(limit)
+        escaped = [t.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for t in tokens[:6]]
+        like_clauses = " AND ".join("LOWER(name || ' ' || category || ' ' || notes) LIKE ? ESCAPE '\\'" for _ in escaped)
+        params: List[Any] = [f"%{t}%" for t in escaped]
+        params.append(safe_limit)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 f"SELECT * FROM community_places WHERE {like_clauses} ORDER BY created_at DESC LIMIT ?",

@@ -29,7 +29,7 @@ class BuildingSimulationRequest(BaseModel):
         default=None,
         description="Optional manual substrate override: 'Reinforced Concrete Slab', 'Corrugated Industrial Metal', etc.",
     )
-    t_amb: float = Field(default=41.5, description="Ambient outdoor air dry-bulb temperature (C)")
+    t_amb: float = Field(default=41.5, ge=-40.0, le=65.0, description="Ambient outdoor air dry-bulb temperature (C)")
     rh_amb: float = Field(default=55.0, ge=1.0, le=100.0, description="Ambient outdoor relative humidity (%)")
     i_solar: float = Field(default=920.0, ge=100.0, le=1400.0, description="Peak incident solar irradiance (W/m2)")
     ach: float = Field(default=3.0, ge=0.1, le=30.0, description="Passive natural ventilation air changes per hour")
@@ -58,7 +58,12 @@ class BuildingSimulationResponse(BaseModel):
 
 
 class BatchSimulationRequest(BaseModel):
-    buildings: List[BuildingSimulationRequest] = Field(..., description="List of building parcels to evaluate")
+    buildings: List[BuildingSimulationRequest] = Field(
+        ...,
+        min_length=1,
+        max_length=1000,
+        description="List of building parcels to evaluate (max 1000 per batch)",
+    )
     city_area_m2: Optional[float] = Field(
         default=None,
         description="Total urban boundary area in m2 for calculating citywide ambient air cooling (ACE)",
@@ -143,7 +148,7 @@ class LiveCalibrationRequest(BaseModel):
     height_m: float = Field(default=6.0, ge=1.0, le=300.0)
     street_width_m: float = Field(default=14.0, ge=1.0, le=100.0)
     override_material: Optional[str] = Field(default=None)
-    t_amb: float = Field(default=41.5)
+    t_amb: float = Field(default=41.5, ge=-40.0, le=65.0)
     rh_amb: float = Field(default=55.0, ge=1.0, le=100.0)
     i_solar: float = Field(default=920.0, ge=100.0, le=1400.0)
     lookback_days: int = Field(default=45, ge=5, le=180)

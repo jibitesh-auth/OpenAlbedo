@@ -146,14 +146,20 @@ class ResNet18Classifier(nn.Module):
         return self.backbone(x)
 
 
+def _normalize_backbone_name(backbone: str) -> str:
+    b = backbone.lower().strip()
+    if b in {"mobilenet", "mobilenet_v3", "mobilenet_v3_small"}:
+        return "mobilenet_v3_small"
+    if b in {"resnet", "resnet18", "resnet_18"}:
+        return "resnet18"
+    raise ValueError(f"Unknown backbone: '{backbone}'. Choose 'mobilenet_v3_small' or 'resnet18'.")
+
+
 def get_default_weights_path(backbone: str) -> Path:
     """Returns canonical checkpoint path for trained OpenAlbedo rooftop weights."""
-    backbone_lower = backbone.lower().strip()
-    if backbone_lower in ["mobilenet", "mobilenet_v3", "mobilenet_v3_small"]:
-        return DEFAULT_WEIGHTS_DIR / "mobilenet_v3_small_rooftop.pth"
-    if backbone_lower in ["resnet", "resnet18", "resnet_18"]:
-        return DEFAULT_WEIGHTS_DIR / "resnet18_rooftop.pth"
-    raise ValueError(f"Unknown backbone: '{backbone}'.")
+    canon = _normalize_backbone_name(backbone)
+    filename = "mobilenet_v3_small_rooftop.pth" if canon == "mobilenet_v3_small" else "resnet18_rooftop.pth"
+    return DEFAULT_WEIGHTS_DIR / filename
 
 
 def create_material_classifier(
@@ -167,24 +173,30 @@ def create_material_classifier(
     Factory method initializing the requested neural backbone in evaluation mode.
     Automatically loads fine-tuned OpenAlbedo weights when present on disk.
     """
-    backbone_lower = backbone.lower().strip()
-    if backbone_lower in ["mobilenet", "mobilenet_v3", "mobilenet_v3_small"]:
-        model = MobileNetV3Classifier(num_classes=num_classes, pretrained=pretrained)
-    elif backbone_lower in ["resnet", "resnet18", "resnet_18"]:
-        model = ResNet18Classifier(num_classes=num_classes, pretrained=pretrained)
-    else:
-        raise ValueError(f"Unknown backbone: '{backbone}'. Choose 'mobilenet_v3_small' or 'resnet18'.")
+    canon = _normalize_backbone_name(backbone)
 
     ckpt_to_load: Optional[Path] = None
     if weights_path:
         ckpt_to_load = Path(weights_path)
+        if not ckpt_to_load.exists():
+            raise FileNotFoundError(f"Requested model weights not found: {ckpt_to_load}")
     elif load_default_weights:
-        default_ckpt = get_default_weights_path(backbone)
+        default_ckpt = get_default_weights_path(canon)
         if default_ckpt.exists():
             ckpt_to_load = default_ckpt
 
+    # Skip downloading ImageNet weights when a local checkpoint is immediately loaded
+    use_pretrained = bool(pretrained and ckpt_to_load is None)
+    if canon == "mobilenet_v3_small":
+        model = MobileNetV3Classifier(num_classes=num_classes, pretrained=use_pretrained)
+    else:
+        model = ResNet18Classifier(num_classes=num_classes, pretrained=use_pretrained)
+
     if ckpt_to_load is not None and ckpt_to_load.exists():
-        ckpt = torch.load(str(ckpt_to_load), map_location="cpu", weights_only=False)
+        try:
+            ckpt = torch.load(str(ckpt_to_load), map_location="cpu", weights_only=True)
+        except Exception:
+            ckpt = torch.load(str(ckpt_to_load), map_location="cpu", weights_only=False)
         state_dict = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
         model.load_state_dict(state_dict)
         model.has_trained_weights = True
