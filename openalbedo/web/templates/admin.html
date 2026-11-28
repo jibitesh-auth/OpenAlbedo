@@ -74,7 +74,10 @@
         <tr>
           <td><strong>${p.name}</strong><br><small style="color:#64748b">${p.notes || ""}</small></td>
           <td>${p.category}</td>
-          <td>${Number(p.lat).toFixed(5)}, ${Number(p.lon).toFixed(5)}</td>
+          <td>
+            ${Number(p.lat).toFixed(5)}, ${Number(p.lon).toFixed(5)}<br>
+            <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((p.name || '') + ' ' + p.lat + ',' + p.lon)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;font-size:11px;text-decoration:none;">Verify on Google Maps ↗</a>
+          </td>
           <td><span class="badge ${p.status}">${p.status}</span></td>
           <td>${p.confirmations || 1}</td>
           <td>${p.verification_source || "auto"}</td>
