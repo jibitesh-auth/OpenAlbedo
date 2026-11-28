@@ -327,25 +327,37 @@ class GlobalOSMClient:
         4) Landmark-preserving progressive trimming + Wikipedia + Open-Meteo Gazetteer
         """
         clean_q = query.strip()
-        try:
-            loc = self._search_nominatim(clean_q)
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _try_nom():
+            try:
+                return self._search_nominatim(clean_q)
+            except Exception:
+                return None
+
+        def _try_photon():
+            return self._search_photon(clean_q, limit=5, lat=lat, lon=lon)
+
+        def _try_arcgis():
+            return self._search_arcgis_candidates(clean_q, max_locations=3, lat=lat, lon=lon)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_nom = pool.submit(_try_nom)
+            f_pho = pool.submit(_try_photon)
+            f_arc = pool.submit(_try_arcgis)
+            loc = f_nom.result()
             if loc is not None:
                 return loc
-        except Exception:
-            loc = None
-
-        photon_hits = self._search_photon(clean_q, limit=5, lat=lat, lon=lon)
-        for h in photon_hits:
-            label = self._format_photon_label(h.get("properties", {}))
-            if self._is_relevant_hit(clean_q, label):
-                coords = h["geometry"]["coordinates"]
-                return self._build_location(clean_q, label, float(coords[1]), float(coords[0]))
-
-        # 3) ArcGIS World Geocoder BEFORE stripping landmark name down to broad city fallback
-        arc_hits = self._search_arcgis_candidates(clean_q, max_locations=3, lat=lat, lon=lon)
-        for ah in arc_hits:
-            if ah["score"] >= 84.0 and self._is_relevant_hit(clean_q, ah["display_name"]):
-                return self._build_location(clean_q, ah["display_name"], ah["lat"], ah["lon"])
+            photon_hits = f_pho.result()
+            for h in photon_hits:
+                label = self._format_photon_label(h.get("properties", {}))
+                if self._is_relevant_hit(clean_q, label):
+                    coords = h["geometry"]["coordinates"]
+                    return self._build_location(clean_q, label, float(coords[1]), float(coords[0]))
+            arc_hits = f_arc.result()
+            for ah in arc_hits:
+                if ah["score"] >= 84.0 and self._is_relevant_hit(clean_q, ah["display_name"]):
+                    return self._build_location(clean_q, ah["display_name"], ah["lat"], ah["lon"])
 
         # Build candidates keeping landmark keywords ahead of broad locality-only fallbacks
         comma_parts = [p.strip() for p in clean_q.split(",") if p.strip()]
@@ -380,12 +392,6 @@ class GlobalOSMClient:
                         continue
                 if self._is_relevant_hit(sub_q, label):
                     return self._build_location(clean_q, label, float(coords[1]), float(coords[0]))
-            try:
-                loc = self._search_nominatim(sub_q)
-                if loc is not None:
-                    return self._build_location(clean_q, loc.display_name, loc.lat, loc.lon)
-            except Exception:
-                continue
 
         if photon_hits:
             coords = photon_hits[0]["geometry"]["coordinates"]
