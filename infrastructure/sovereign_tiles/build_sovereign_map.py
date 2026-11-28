@@ -48,6 +48,8 @@ def _download_atomic(url: str, dest: Path) -> None:
         for attempt in range(1, 6):
             try:
                 with sess.get(url, stream=True, timeout=(20, 180), allow_redirects=True) as r:
+                    if r.status_code == 404:
+                        raise FileNotFoundError(f"HTTP 404 Not Found: {url}")
                     r.raise_for_status()
                     expected = int(r.headers.get("Content-Length") or 0)
                     with open(tmp, "wb") as f:
@@ -58,6 +60,8 @@ def _download_atomic(url: str, dest: Path) -> None:
                         raise IOError(f"Download incomplete for {url}: got {tmp.stat().st_size} vs {expected} bytes")
                 os.replace(tmp, dest)
                 return
+            except FileNotFoundError:
+                raise
             except Exception as exc:
                 last_exc = exc
                 tmp.unlink(missing_ok=True)
@@ -114,10 +118,18 @@ def main():
     if not pbf_path.exists() or pbf_path.stat().st_size == 0:
         print(f"Downloading Geofabrik PBF -> {pbf_path} ...")
         rel_path = pbf_url.replace(GEOFABRIK_BASE, "").lstrip("/")
+        dedup_rel = f"{slug.replace('-', '/')}-latest.osm.pbf"
+        parts = [p for p in args.region.strip("/").split("/") if p]
+        dedup_parts = []
+        for p in parts:
+            if not dedup_parts or dedup_parts[-1] != p:
+                dedup_parts.append(p)
+        canon_rel = f"{'/'.join(dedup_parts)}-latest.osm.pbf"
         mirrors = [
             pbf_url,
+            f"https://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{canon_rel}",
+            f"https://ftp.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{canon_rel}",
             f"https://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{rel_path}",
-            f"https://ftp.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{rel_path}",
         ]
         last_err = None
         for m_url in mirrors:
@@ -125,6 +137,8 @@ def main():
                 _download_atomic(m_url, pbf_path)
                 last_err = None
                 break
+            except FileNotFoundError:
+                raise
             except Exception as exc:
                 last_err = exc
                 print(f"[WARN] Mirror {m_url} failed ({exc}); trying next mirror...")
