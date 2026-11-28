@@ -40,6 +40,7 @@ def region_to_slug(region_path: str) -> str:
 def _download_atomic(url: str, dest: Path) -> None:
     tmp = dest.parent / f".tmp_{dest.name}"
     sess = requests.Session()
+    sess.headers.update({"User-Agent": "OpenAlbedo-MapBuilder/1.0 (+https://github.com/jibitesh-auth/OpenAlbedo)"})
     retry = Retry(total=5, connect=5, read=5, backoff_factor=1.5, status_forcelist=[429, 500, 502, 503, 504])
     sess.mount("https://", HTTPAdapter(max_retries=retry))
     last_exc = None
