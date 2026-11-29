@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
@@ -40,7 +40,7 @@ from openalbedo.api.schemas import (
     LiveCalibrationResponse,
     CommunityPlaceCreate,
 )
-from openalbedo.core.geometry import compute_polygon_area_m2
+from openalbedo.core.geometry import compute_polygon_area_m2, _extract_largest_polygon
 from openalbedo.core.glint import compute_solar_position
 from openalbedo.engine.pipeline import OpenAlbedoPipeline, BuildingAssessment
 from openalbedo.engine.policy import screen_municipal_intervention
@@ -78,10 +78,11 @@ _ARCHIVE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 # Enable CORS for browser dashboards and external SafeMesh/mobile clients
 _cors_raw = os.environ.get("OPENALBEDO_CORS_ORIGINS", "*").strip()
 _cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()] or ["*"]
+_allow_credentials = "*" not in _cors_origins
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=True,
+    allow_credentials=_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -296,12 +297,16 @@ def parse_geojson_polygon(coords: List[List[List[float]]]) -> Polygon:
     holes = []
     if len(coords) > 1:
         for hole in coords[1:]:
-            holes.append([(float(pt[0]), float(pt[1])) for pt in hole])
+            if len(hole) >= 3:
+                holes.append([(float(pt[0]), float(pt[1])) for pt in hole])
 
     poly = Polygon(outer_ring, holes)
     if not poly.is_valid:
         poly = poly.buffer(0)
-    return poly
+    largest = _extract_largest_polygon(poly)
+    if largest is None or largest.is_empty:
+        raise ValueError("Parsed geometry is empty or invalid.")
+    return largest
 
 
 def map_assessment_to_response(
@@ -331,6 +336,35 @@ def map_assessment_to_response(
     )
 
 
+_RESPONSE_CACHE_LOCK = threading.Lock()
+_RESPONSE_CACHE: OrderedDict = OrderedDict()
+_RESPONSE_CACHE_MAX = 256
+_RESPONSE_CACHE_TTL_S = 900.0
+
+
+def _cache_get(key: Any) -> Optional[Any]:
+    now = time.monotonic()
+    with _RESPONSE_CACHE_LOCK:
+        entry = _RESPONSE_CACHE.get(key)
+        if entry is None:
+            return None
+        ts, val = entry
+        if (now - ts) > _RESPONSE_CACHE_TTL_S:
+            _RESPONSE_CACHE.pop(key, None)
+            return None
+        _RESPONSE_CACHE.move_to_end(key)
+        return val
+
+
+def _cache_set(key: Any, val: Any) -> None:
+    now = time.monotonic()
+    with _RESPONSE_CACHE_LOCK:
+        _RESPONSE_CACHE[key] = (now, val)
+        _RESPONSE_CACHE.move_to_end(key)
+        while len(_RESPONSE_CACHE) > _RESPONSE_CACHE_MAX:
+            _RESPONSE_CACHE.popitem(last=False)
+
+
 @app.post(
     "/api/v1/simulate/building",
     response_model=BuildingSimulationResponse,
@@ -343,29 +377,28 @@ def simulate_single_building(request: BuildingSimulationRequest):
     """
     try:
         polygon = parse_geojson_polygon(request.geometry.coordinates)
+        override_mat = _resolve_override_material(request.override_material)
+        pipeline = get_pipeline()
+        assessment = pipeline.evaluate_building(
+            building_id=request.building_id,
+            footprint_polygon=polygon,
+            height_m=request.height_m,
+            street_width_m=request.street_width_m,
+            observed_albedo=request.observed_albedo,
+            override_material=override_mat,
+            t_amb=request.t_amb,
+            rh_amb=request.rh_amb,
+            i_solar=request.i_solar,
+            ach=request.ach,
+        )
+        return map_assessment_to_response(assessment, compute_polygon_area_m2(polygon))
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid GeoJSON polygon coordinates: {str(e)}",
+            detail=f"Simulation evaluation failed: {str(e)}",
         )
-
-    override_mat = _resolve_override_material(request.override_material)
-
-    pipeline = get_pipeline()
-    assessment = pipeline.evaluate_building(
-        building_id=request.building_id,
-        footprint_polygon=polygon,
-        height_m=request.height_m,
-        street_width_m=request.street_width_m,
-        observed_albedo=request.observed_albedo,
-        override_material=override_mat,
-        t_amb=request.t_amb,
-        rh_amb=request.rh_amb,
-        i_solar=request.i_solar,
-        ach=request.ach,
-    )
-
-    return map_assessment_to_response(assessment, compute_polygon_area_m2(polygon))
 
 
 @app.post("/api/v1/roi/building", tags=["Simulation"])
@@ -376,76 +409,77 @@ def building_cool_roof_roi(request: BuildingSimulationRequest) -> Dict[str, Any]
     """
     try:
         polygon = parse_geojson_polygon(request.geometry.coordinates)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid GeoJSON polygon coordinates: {str(e)}",
+        area_m2 = compute_polygon_area_m2(polygon)
+        override_mat = _resolve_override_material(request.override_material)
+        pipeline = get_pipeline()
+
+        base = pipeline.evaluate_building(
+            building_id=request.building_id,
+            footprint_polygon=polygon,
+            height_m=request.height_m,
+            street_width_m=request.street_width_m,
+            observed_albedo=request.observed_albedo,
+            override_material=override_mat,
+            t_amb=request.t_amb,
+            rh_amb=request.rh_amb,
+            i_solar=request.i_solar,
+            ach=request.ach,
         )
 
-    area_m2 = compute_polygon_area_m2(polygon)
-    override_mat = _resolve_override_material(request.override_material)
-    pipeline = get_pipeline()
+        canyon_gate_passed = float(base.svf) >= 0.35
+        target_albedo = 0.75 if canyon_gate_passed else float(request.observed_albedo)
+        retro = pipeline.evaluate_building(
+            building_id=request.building_id,
+            footprint_polygon=polygon,
+            height_m=request.height_m,
+            street_width_m=request.street_width_m,
+            observed_albedo=target_albedo,
+            override_material=override_mat,
+            t_amb=request.t_amb,
+            rh_amb=request.rh_amb,
+            i_solar=request.i_solar,
+            ach=request.ach,
+        )
 
-    base = pipeline.evaluate_building(
-        building_id=request.building_id,
-        footprint_polygon=polygon,
-        height_m=request.height_m,
-        street_width_m=request.street_width_m,
-        observed_albedo=request.observed_albedo,
-        override_material=override_mat,
-        t_amb=request.t_amb,
-        rh_amb=request.rh_amb,
-        i_solar=request.i_solar,
-        ach=request.ach,
-    )
+        base_resp = map_assessment_to_response(base, area_m2)
+        retro_resp = map_assessment_to_response(retro, area_m2)
 
-    canyon_gate_passed = float(base.svf) >= 0.35
-    target_albedo = 0.75 if canyon_gate_passed else float(request.observed_albedo)
-    retro = pipeline.evaluate_building(
-        building_id=request.building_id,
-        footprint_polygon=polygon,
-        height_m=request.height_m,
-        street_width_m=request.street_width_m,
-        observed_albedo=target_albedo,
-        override_material=override_mat,
-        t_amb=request.t_amb,
-        rh_amb=request.rh_amb,
-        i_solar=request.i_solar,
-        ach=request.ach,
-    )
+        t_in_drop = round(max(0.0, float(base_resp.indoor_dry_bulb_relief_c) - float(retro_resp.indoor_dry_bulb_relief_c)), 2)
+        t_wb_drop = round(max(0.0, float(base_resp.indoor_wet_bulb_relief_c) - float(retro_resp.indoor_wet_bulb_relief_c)), 2)
+        kwh_saved = round(max(0.0, target_albedo - float(request.observed_albedo)) * area_m2 * 180.0, 1)
 
-    base_resp = map_assessment_to_response(base, area_m2)
-    retro_resp = map_assessment_to_response(retro, area_m2)
-
-    t_in_drop = round(max(0.0, float(base_resp.indoor_dry_bulb_relief_c) - float(retro_resp.indoor_dry_bulb_relief_c)), 2)
-    t_wb_drop = round(max(0.0, float(base_resp.indoor_wet_bulb_relief_c) - float(retro_resp.indoor_wet_bulb_relief_c)), 2)
-    kwh_saved = round(max(0.0, target_albedo - float(request.observed_albedo)) * area_m2 * 180.0, 1)
-
-    return {
-        "building_id": request.building_id,
-        "area_m2": round(area_m2, 2),
-        "canyon_gate_passed": canyon_gate_passed,
-        "recommended_intervention": (
-            "Apply High-Albedo Cool-Roof Coating"
-            if canyon_gate_passed
-            else "Canyon Gate Blocked (SVF < 0.35): Use Terrace Garden or PV Pergola"
-        ),
-        "baseline": {
-            "albedo": round(float(request.observed_albedo), 3),
-            "indoor_dry_bulb_relief_c": round(float(base_resp.indoor_dry_bulb_relief_c), 2),
-            "indoor_wet_bulb_relief_c": round(float(base_resp.indoor_wet_bulb_relief_c), 2),
-        },
-        "after_cool_roof": {
-            "albedo": round(target_albedo, 3),
-            "indoor_dry_bulb_relief_c": round(float(retro_resp.indoor_dry_bulb_relief_c), 2),
-            "indoor_wet_bulb_relief_c": round(float(retro_resp.indoor_wet_bulb_relief_c), 2),
-        },
-        "impact": {
-            "indoor_temp_drop_c": t_in_drop,
-            "indoor_wet_bulb_drop_c": t_wb_drop,
-            "estimated_annual_kwh_saved": kwh_saved,
-        },
-    }
+        return {
+            "building_id": request.building_id,
+            "area_m2": round(area_m2, 2),
+            "canyon_gate_passed": canyon_gate_passed,
+            "recommended_intervention": (
+                "Apply High-Albedo Cool-Roof Coating"
+                if canyon_gate_passed
+                else "Canyon Gate Blocked (SVF < 0.35): Use Terrace Garden or PV Pergola"
+            ),
+            "baseline": {
+                "albedo": round(float(request.observed_albedo), 3),
+                "indoor_dry_bulb_relief_c": round(float(base_resp.indoor_dry_bulb_relief_c), 2),
+                "indoor_wet_bulb_relief_c": round(float(base_resp.indoor_wet_bulb_relief_c), 2),
+            },
+            "after_cool_roof": {
+                "albedo": round(target_albedo, 3),
+                "indoor_dry_bulb_relief_c": round(float(retro_resp.indoor_dry_bulb_relief_c), 2),
+                "indoor_wet_bulb_relief_c": round(float(retro_resp.indoor_wet_bulb_relief_c), 2),
+            },
+            "impact": {
+                "indoor_temp_drop_c": t_in_drop,
+                "indoor_wet_bulb_drop_c": t_wb_drop,
+                "estimated_annual_kwh_saved": kwh_saved,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"ROI evaluation failed: {exc}",
+        )
 
 
 @app.post(
@@ -1057,6 +1091,22 @@ def explore_global_area(request: GlobalExploreRequest):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid bounding box: require min_lon < max_lon and min_lat < max_lat.",
         )
+
+    area_key = (
+        "area",
+        round(request.min_lon, 4),
+        round(request.min_lat, 4),
+        round(request.max_lon, 4),
+        round(request.max_lat, 4),
+        request.source,
+        request.t_amb,
+        request.rh_amb,
+        request.i_solar,
+        request.target_albedo,
+    )
+    cached_area = _cache_get(area_key)
+    if cached_area is not None:
+        return cached_area
 
     footprints = []
     source_used = request.source
