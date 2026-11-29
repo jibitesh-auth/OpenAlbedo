@@ -1289,7 +1289,7 @@ document.addEventListener("DOMContentLoaded", () => {
           max_buildings: source === "overture" ? 1200 : 300,
           source: source,
           solar_hour: simParams.solarHour,
-          use_live_sentinel2: true
+          use_live_sentinel2: false
         })
       });
 
@@ -1361,7 +1361,7 @@ document.addEventListener("DOMContentLoaded", () => {
           i_solar: simParams.iSolar,
           target_albedo: simParams.targetAlbedo,
           solar_hour: simParams.solarHour,
-          use_live_sentinel2: true
+          use_live_sentinel2: false
         })
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
