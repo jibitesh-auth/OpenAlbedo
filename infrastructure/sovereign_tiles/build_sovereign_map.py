@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import List, Tuple, Dict, Any, Optional
 import requests
 from requests.adapters import HTTPAdapter
+import socket
 import urllib3
 from urllib3.util.retry import Retry
 
@@ -25,6 +26,7 @@ from urllib3.util.retry import Retry
 try:
     import urllib3.util.connection
     urllib3.util.connection.HAS_IPV6 = False
+    urllib3.util.connection.allowed_gai_family = lambda: socket.AF_INET
 except Exception:
     pass
 
