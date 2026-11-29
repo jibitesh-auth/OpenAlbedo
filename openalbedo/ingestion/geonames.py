@@ -7,6 +7,7 @@ into a single indexed SQLite FTS5 store (`data/openalbedo_geonames.db`) for <10 
 self-hosted search with zero external API dependencies.
 """
 
+from contextlib import closing
 import gzip
 import logging
 import os
@@ -54,7 +55,7 @@ class GeoNamesStore:
         return conn
 
     def _init_schema(self, target_path: Optional[Path] = None) -> None:
-        with self._lock, self._connect(target_path) as conn:
+        with self._lock, closing(self._connect(target_path)) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS geonames_places (
@@ -88,7 +89,7 @@ class GeoNamesStore:
 
     def count_places(self) -> int:
         try:
-            with self._connect() as conn:
+            with closing(self._connect()) as conn:
                 row = conn.execute("SELECT COUNT(*) AS cnt FROM geonames_places").fetchone()
                 return int(row["cnt"]) if row else 0
         except sqlite3.Error as exc:
@@ -100,7 +101,7 @@ class GeoNamesStore:
         inserted = 0
         batch = []
         dest = target_path or self.db_path
-        with self._connect(dest) as conn:
+        with closing(self._connect(dest)) as conn:
             for raw_line in lines_iter:
                 if isinstance(raw_line, bytes):
                     line = raw_line.decode("utf-8", errors="replace")
@@ -241,7 +242,7 @@ class GeoNamesStore:
 
         fts_expr = " AND ".join(f'"{t}"*' for t in tokens[:5])
         try:
-            with self._connect() as conn:
+            with closing(self._connect()) as conn:
                 rows = conn.execute(
                     """
                     SELECT p.geonameid, p.name, p.asciiname, p.lat, p.lon, p.country_code, p.feature_code, p.population

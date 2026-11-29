@@ -22,7 +22,7 @@ import numpy as np
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from shapely.geometry import Polygon, mapping, shape
 
@@ -96,6 +96,7 @@ _RATE_LIMITED_PATHS = {
 }
 _RATE_LIMIT_MAX_REQ = int(os.environ.get("OPENALBEDO_RATE_LIMIT_MAX", "30"))
 _RATE_LIMIT_WINDOW_S = 60.0
+_RATE_LIMIT_MAX_BUCKETS = 10000
 
 
 @app.middleware("http")
@@ -106,6 +107,15 @@ async def _rate_limit_middleware(request: Request, call_next):
         key = f"{client_ip}:{request.url.path}"
         now = time.monotonic()
         with _RATE_LIMIT_LOCK:
+            if len(_RATE_LIMIT_BUCKETS) > _RATE_LIMIT_MAX_BUCKETS:
+                stale_keys = [
+                    k for k, b in _RATE_LIMIT_BUCKETS.items()
+                    if not b or (now - b[-1]) > _RATE_LIMIT_WINDOW_S
+                ]
+                for k in stale_keys:
+                    del _RATE_LIMIT_BUCKETS[k]
+                while len(_RATE_LIMIT_BUCKETS) > _RATE_LIMIT_MAX_BUCKETS:
+                    _RATE_LIMIT_BUCKETS.pop(next(iter(_RATE_LIMIT_BUCKETS)))
             bucket = _RATE_LIMIT_BUCKETS.setdefault(key, deque())
             while bucket and (now - bucket[0]) > _RATE_LIMIT_WINDOW_S:
                 bucket.popleft()

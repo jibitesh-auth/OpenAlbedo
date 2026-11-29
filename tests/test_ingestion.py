@@ -266,3 +266,28 @@ def test_world_tile_lru_cache_eviction(tmp_path):
     remaining = sorted(x.name for x in tmp_path.glob("tile_*.parquet"))
     assert len(remaining) == 2
     assert remaining == ["tile_20.20_85.80.parquet", "tile_20.30_85.80.parquet"]
+
+
+def test_geonames_store_connection_closing_and_replace(tmp_path):
+    """Verifies GeoNamesStore closes SQLite connections cleanly so os.replace succeeds on Windows."""
+    import os
+    from openalbedo.ingestion.geonames import GeoNamesStore
+
+    db_path = tmp_path / "geonames.db"
+    tmp_db = tmp_path / ".tmp_geonames.db"
+    store = GeoNamesStore(db_path=db_path)
+
+    sample_tsv = [
+        "1275817\tBhubaneswar\tBhubaneswar\tBhubaneshwar\t20.2724\t85.8339\tP\tPPLA\tIN\t\t21\t\t\t\t837737\n",
+        "1275339\tMumbai\tMumbai\tBombay\t19.0728\t72.8826\tP\tPPLA\tIN\t\t16\t\t\t\t12691836\n",
+    ]
+    store._init_schema(tmp_db)
+    inserted = store.ingest_tsv_lines(sample_tsv, target_path=tmp_db)
+    assert inserted == 2
+
+    os.replace(tmp_db, db_path)
+    assert store.count_places() == 2
+    hits = store.search_localities("Bhuban", limit=5)
+    assert len(hits) == 1
+    assert hits[0]["name"] == "Bhubaneswar"
+    assert hits[0]["country"] == "IN"
