@@ -60,8 +60,6 @@ def _download_atomic(url: str, dest: Path) -> None:
                         raise IOError(f"Download incomplete for {url}: got {tmp.stat().st_size} vs {expected} bytes")
                 os.replace(tmp, dest)
                 return
-            except FileNotFoundError:
-                raise
             except Exception as exc:
                 last_exc = exc
                 tmp.unlink(missing_ok=True)
@@ -137,8 +135,6 @@ def main():
                 _download_atomic(m_url, pbf_path)
                 last_err = None
                 break
-            except FileNotFoundError:
-                raise
             except Exception as exc:
                 last_err = exc
                 print(f"[WARN] Mirror {m_url} failed ({exc}); trying next mirror...")
