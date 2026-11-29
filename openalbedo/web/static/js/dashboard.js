@@ -224,22 +224,24 @@ document.addEventListener("DOMContentLoaded", () => {
   // Start clean on initial open; real albedo loads automatically when zooming in (14.5+)
   let buildingsGeoJSON = { type: "FeatureCollection", features: [] };
 
-  // --- 2. Color Expressions for MapLibre ---
+  // --- 2. Color Expressions for MapLibre (Matching Google Heat Resilience Lab Legend Stops) ---
   const colorExpressions = {
     albedo: [
       "interpolate",
       ["linear"],
       ["get", "albedo_base"],
-      0.12, "#b91c1c",
-      0.16, "#dc2626",
-      0.19, "#f97316",
-      0.22, "#f59e0b",
-      0.25, "#84cc16",
-      0.28, "#10b981",
-      0.32, "#06b6d4",
-      0.38, "#0284c7",
-      0.48, "#38bdf8",
-      0.65, "#a855f7",
+      0.00, "#d90429",
+      0.10, "#d90429",
+      0.11, "#f77f00",
+      0.20, "#ffb703",
+      0.21, "#ffea00",
+      0.30, "#ffea00",
+      0.31, "#55a630",
+      0.40, "#55a630",
+      0.41, "#00b4d8",
+      0.50, "#00b4d8",
+      0.51, "#023e8a",
+      0.65, "#023e8a",
       0.75, "#ffffff"
     ],
     material: [
@@ -271,12 +273,12 @@ document.addEventListener("DOMContentLoaded", () => {
     ]
   };
 
-  // --- 3. Legend Configurations ---
+  // --- 3. Legend Configurations (Aligned with Google Earth Engine Heat Resilience Lab) ---
   const legendConfigs = {
     albedo: {
-      title: "Optical Albedo (α)",
-      gradient: "linear-gradient(to right, #b91c1c, #dc2626, #f97316, #f59e0b, #84cc16, #10b981, #06b6d4, #38bdf8, #ffffff)",
-      labels: ["0.12 (Dark)", "0.19", "0.25", "0.32", "0.48+ (Cool)"]
+      title: "Rooftop albedo",
+      gradient: "linear-gradient(to right, #d90429 16%, #f77f00 16% 33%, #ffea00 33% 50%, #55a630 50% 66%, #00b4d8 66% 83%, #023e8a 83%)",
+      labels: ["0", ".10", ".20", ".30", ".40", ".50", ".60+"]
     },
     material: {
       title: "Substrate CNN Classifier",
