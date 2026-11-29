@@ -1249,43 +1249,40 @@ def _evaluate_footprints_to_geojson(
     s2_albedos = s2_meta.get("albedos", [])
     basemap_streamer = ESRIBasemapStreamer()
 
-    def _extract_patch_albedo(item_tuple: Tuple[int, OSMBuildingFootprint]) -> Tuple[float, str]:
-        idx, footprint = item_tuple
-        s2_obs = s2_albedos[idx] if idx < len(s2_albedos) else None
-        if s2_obs is not None:
-            return float(s2_obs), "Sentinel-2 L2A Live"
+    # Fast tile-batching: collect Pole of Inaccessibility (PIA) points for all footprints
+    pia_points = []
+    for b in footprints:
         try:
-            pia = get_pole_of_inaccessibility(footprint.polygon)
-            area_m2 = compute_polygon_area_m2(footprint.polygon)
-            patch_img = basemap_streamer.fetch_centered_patch(
-                center_lon=pia.x,
-                center_lat=pia.y,
-                patch_meters=min(60.0, max(20.0, math.sqrt(area_m2) * 1.2)),
-                zoom=19,
-            )
-            if patch_img is not None:
-                arr = np.array(patch_img, dtype=np.float64) / 255.0
-                arr_lin = np.power(arr, 2.2)  # Inverse-sRGB gamma linearization
-                lum = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
-                # Solar zenith angle atmospheric gain correction
-                zen_deg, _, _ = compute_solar_position(pia.y, day_of_year, solar_hour)
-                cos_z = max(0.20, math.cos(math.radians(zen_deg)))
-                raw_val = float(np.mean(lum)) / cos_z
-                val = float(np.clip(raw_val, 0.06, 0.92))
-                return val, "ESRI 30cm Satellite Patch (Inverse-sRGB)"
+            pia = get_pole_of_inaccessibility(b.polygon)
+            pia_points.append((pia.x, pia.y))
         except Exception:
-            pass
-        return footprint.estimated_albedo, "Morphological Prior (Uncalibrated)"
+            pia_points.append((b.polygon.centroid.x, b.polygon.centroid.y))
 
-    with ThreadPoolExecutor(max_workers=min(16, max(1, len(footprints)))) as pool:
-        patch_results = list(pool.map(_extract_patch_albedo, enumerate(footprints)))
+    # Pre-fetch all unique 256x256 satellite map tiles for the entire viewport in parallel
+    tile_map = basemap_streamer.fetch_unique_tiles_for_points(pia_points, zoom=18, max_workers=12)
 
     for idx, b in enumerate(footprints):
         area_m2 = compute_polygon_area_m2(b.polygon)
         if area_m2 < 10.0:
             continue
 
-        obs_albedo, alb_source = patch_results[idx] if idx < len(patch_results) else (b.estimated_albedo, "Morphological Prior (Uncalibrated)")
+        s2_obs = s2_albedos[idx] if idx < len(s2_albedos) else None
+
+        if s2_obs is not None:
+            obs_albedo = float(s2_obs)
+            alb_source = "Sentinel-2 L2A Live"
+        else:
+            pt = pia_points[idx] if idx < len(pia_points) else (b.polygon.centroid.x, b.polygon.centroid.y)
+            sampled_lum = basemap_streamer.sample_point_reflectance(pt[0], pt[1], tile_map, zoom=18)
+            if sampled_lum is not None:
+                zen_deg, _, _ = compute_solar_position(pt[1], day_of_year, solar_hour)
+                cos_z = max(0.20, math.cos(math.radians(zen_deg)))
+                raw_val = float(sampled_lum) / cos_z
+                obs_albedo = float(np.clip(raw_val, 0.06, 0.92))
+                alb_source = "ESRI 30cm Satellite Patch (Inverse-sRGB)"
+            else:
+                obs_albedo = b.estimated_albedo
+                alb_source = "Morphological Prior (Uncalibrated)"
 
         assessment = pipeline.evaluate_building(
             building_id=b.building_id,

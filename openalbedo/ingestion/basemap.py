@@ -7,10 +7,11 @@ Computes slippy map tile coordinates and stitches tiles across building bounding
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import io
 import math
 import threading
-from typing import Tuple, List, Optional
-import io
+from typing import Tuple, List, Optional, Dict, Set
+import numpy as np
 import requests
 from PIL import Image
 
@@ -111,6 +112,81 @@ class ESRIBasemapStreamer:
         """
         x, y = lon_lat_to_tile_xy(center_lon, center_lat, zoom)
         return self.fetch_tile(x, y, zoom)
+
+    def fetch_unique_tiles_for_points(
+        self,
+        points: List[Tuple[float, float]],
+        zoom: int = 18,
+        max_workers: int = 12,
+    ) -> Dict[Tuple[int, int], Image.Image]:
+        """
+        Fetches all unique 256x256 satellite tiles required for a list of (lon, lat) points
+        in parallel. For 1,000 buildings in a neighborhood, this usually requires only 4 to 12 tiles!
+        """
+        unique_keys = set()
+        for lon, lat in points:
+            if math.isfinite(lon) and math.isfinite(lat):
+                tx, ty = lon_lat_to_tile_xy(lon, lat, zoom)
+                unique_keys.add((tx, ty))
+
+        if not unique_keys:
+            return {}
+
+        tile_map: Dict[Tuple[int, int], Image.Image] = {}
+        def _fetch_one(key: Tuple[int, int]):
+            tx, ty = key
+            img = self.fetch_tile(tx, ty, zoom=zoom)
+            if img is not None:
+                tile_map[key] = img
+
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(unique_keys))) as pool:
+            list(pool.map(_fetch_one, list(unique_keys)))
+
+        return tile_map
+
+    def sample_point_reflectance(
+        self,
+        lon: float,
+        lat: float,
+        tile_map: Dict[Tuple[int, int], Image.Image],
+        zoom: int = 18,
+    ) -> Optional[float]:
+        """
+        Extracts 30cm optical rooftop pixel reflectance at (lon, lat) from pre-fetched tile_map,
+        linearizing sRGB display values via Inverse-sRGB gamma compression: (DN / 255.0)^2.2
+        """
+        if not math.isfinite(lon) or not math.isfinite(lat):
+            return None
+        tx, ty = lon_lat_to_tile_xy(lon, lat, zoom)
+        tile = tile_map.get((tx, ty))
+        if tile is None:
+            return None
+
+        n = 2.0 ** zoom
+        px_global = (lon + 180.0) / 360.0 * (256.0 * n)
+        clamped_lat = max(-85.05112878, min(85.05112878, lat))
+        sin_lat = math.sin(math.radians(clamped_lat))
+        py_global = (0.5 - math.log((1.0 + sin_lat) / (1.0 - sin_lat)) / (4.0 * math.pi)) * (256.0 * n)
+
+        local_x = int(px_global - (tx * 256.0))
+        local_y = int(py_global - (ty * 256.0))
+
+        min_x = max(0, local_x - 3)
+        max_x = min(255, local_x + 3)
+        min_y = max(0, local_y - 3)
+        max_y = min(255, local_y + 3)
+
+        if min_x >= max_x or min_y >= max_y:
+            return None
+
+        import numpy as np
+        crop_arr = np.array(tile, dtype=np.float64)[min_y:max_y+1, min_x:max_x+1] / 255.0
+        if crop_arr.size < 3:
+            return None
+
+        arr_lin = np.power(crop_arr, 2.2)  # Inverse-sRGB gamma linearization
+        lum = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
+        return float(np.mean(lum))
 
     def fetch_centered_patch(
         self,
