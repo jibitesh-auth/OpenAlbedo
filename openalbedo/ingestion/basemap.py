@@ -1,11 +1,4 @@
-"""
-Public High-Resolution Basemap Streamer (ESRI World Imagery).
-
-Fetches public sub-meter optical tiles (30 cm - 50 cm resolution at Zoom 18-19)
-without commercial satellite tasking paywalls.
-Computes slippy map tile coordinates and stitches tiles across building bounding boxes.
-"""
-
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import io
 import math
@@ -18,6 +11,10 @@ from PIL import Image
 
 # Public ESRI World Imagery XYZ Tile Endpoint
 ESRI_WORLD_IMAGERY_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+
+_TILE_CACHE = OrderedDict()
+_TILE_CACHE_LOCK = threading.Lock()
+_MAX_TILE_CACHE_SIZE = 1200
 
 
 def lon_lat_to_tile_xy(lon_deg: float, lat_deg: float, zoom: int) -> Tuple[int, int]:
@@ -89,14 +86,24 @@ class ESRIBasemapStreamer:
     def fetch_tile(self, x: int, y: int, zoom: int = 18) -> Optional[Image.Image]:
         """
         Fetches a single 256 x 256 JPEG/PNG tile from ESRI World Imagery.
-        Zoom 18 ~ 0.59 m/pixel at equator.
-        Zoom 19 ~ 0.30 m/pixel at equator (true sub-meter rooftop resolution).
+        Uses in-memory LRU cache (_TILE_CACHE) for sub-millisecond RAM hits.
         """
+        cache_key = (zoom, x, y)
+        with _TILE_CACHE_LOCK:
+            if cache_key in _TILE_CACHE:
+                _TILE_CACHE.move_to_end(cache_key)
+                return _TILE_CACHE[cache_key]
+
         url = self.base_url.format(z=zoom, y=y, x=x)
         try:
             resp = self._get_session().get(url, timeout=self.timeout_seconds)
             if resp.status_code == 200:
-                return Image.open(io.BytesIO(resp.content)).convert("RGB")
+                img = Image.open(io.BytesIO(resp.content)).convert("RGB")
+                with _TILE_CACHE_LOCK:
+                    _TILE_CACHE[cache_key] = img
+                    if len(_TILE_CACHE) > _MAX_TILE_CACHE_SIZE:
+                        _TILE_CACHE.popitem(last=False)
+                return img
             return None
         except Exception:
             return None
@@ -162,6 +169,16 @@ class ESRIBasemapStreamer:
         if tile is None:
             return None
 
+        lum_matrix = getattr(tile, "_lum_matrix", None)
+        if lum_matrix is None:
+            arr = np.array(tile, dtype=np.float64) / 255.0
+            arr_lin = np.power(arr, 2.2)  # Inverse-sRGB gamma linearization
+            lum_matrix = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
+            try:
+                setattr(tile, "_lum_matrix", lum_matrix)
+            except Exception:
+                pass
+
         n = 2.0 ** zoom
         px_global = (lon + 180.0) / 360.0 * (256.0 * n)
         clamped_lat = max(-85.05112878, min(85.05112878, lat))
@@ -179,14 +196,11 @@ class ESRIBasemapStreamer:
         if min_x >= max_x or min_y >= max_y:
             return None
 
-        import numpy as np
-        crop_arr = np.array(tile, dtype=np.float64)[min_y:max_y+1, min_x:max_x+1] / 255.0
+        crop_arr = lum_matrix[min_y:max_y+1, min_x:max_x+1]
         if crop_arr.size < 3:
             return None
 
-        arr_lin = np.power(crop_arr, 2.2)  # Inverse-sRGB gamma linearization
-        lum = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
-        return float(np.mean(lum))
+        return float(np.mean(crop_arr))
 
     def fetch_centered_patch(
         self,
