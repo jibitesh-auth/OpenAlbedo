@@ -537,6 +537,29 @@ input[type="range"]::-webkit-slider-thumb:hover {
   display: block;
 }
 
+@keyframes radarScanPulse {
+  0% {
+    box-shadow: 0 0 4px rgba(56, 189, 248, 0.2);
+    border-color: rgba(56, 189, 248, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.6);
+    border-color: rgba(56, 189, 248, 0.8);
+  }
+  100% {
+    box-shadow: 0 0 4px rgba(56, 189, 248, 0.2);
+    border-color: rgba(56, 189, 248, 0.3);
+  }
+}
+
+.status-banner.scanning {
+  display: block;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(16, 185, 129, 0.15));
+  color: #e0f2fe;
+  font-weight: 600;
+  animation: radarScanPulse 1.2s infinite ease-in-out;
+}
+
 .status-banner.error {
   background: rgba(244, 63, 94, 0.1);
   border-color: rgba(244, 63, 94, 0.35);

@@ -310,9 +310,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // --- 4. Status Banner Helpers ---
   const statusEl = document.getElementById("explore-status");
-  function setStatus(message, isError = false) {
+  function setStatus(message, isError = false, isScanning = false) {
     statusEl.textContent = message;
-    statusEl.className = isError ? "status-banner visible error" : "status-banner visible";
+    if (isError) {
+      statusEl.className = "status-banner visible error";
+    } else if (isScanning) {
+      statusEl.className = "status-banner visible scanning";
+    } else {
+      statusEl.className = "status-banner visible";
+    }
   }
   function clearStatus() {
     statusEl.className = "status-banner";
@@ -1355,7 +1361,7 @@ document.addEventListener("DOMContentLoaded", () => {
   async function loadViewportBuildings(bbox, cityLabel, source = "overture") {
     if (exploreInFlight) return;
     exploreInFlight = true;
-    setStatus(`Loading Unified World Map (Overture + OSM + Sentinel-2) for ${cityLabel}...`);
+    setStatus(`📡 Calibrating Space Pixels (ESRI 30cm + Sentinel-2) for ${cityLabel}...`, false, true);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
     try {
@@ -1435,7 +1441,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (exploreInFlight) return true;
     exploreInFlight = true;
-    setStatus(`Computing Solar Albedo & CRIMS for ${dedup.size} visible parcels in ${cityLabel}...`);
+    setStatus(`📡 Calibrating ${dedup.size} Parcels from Space for ${cityLabel}...`, false, true);
     try {
       const resp = await fetch("/api/v1/explore/vector-batch", {
         method: "POST",
