@@ -30,8 +30,8 @@ on:
           - allCountries
           - IN
   schedule:
-    # Auto-evolve every Sunday at 02:00 UTC in GitHub's cloud ($0)
-    - cron: "0 2 * * 0"
+    # Auto-evolve daily at 02:00 UTC in GitHub's cloud ($0)
+    - cron: "0 2 * * *"
 
 jobs:
   build-global-geonames:
