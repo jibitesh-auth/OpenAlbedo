@@ -191,9 +191,7 @@ document.addEventListener("DOMContentLoaded", () => {
           if (mySeq !== orbitalFlightSeq) return;
           isOrbitalFlying = false;
           lastAnalyzedCenterKey = "";
-          if (guidePill) {
-            guidePill.textContent = "Crisp 3D Map · Click 'Scan Viewport' to compute albedo & heat stress";
-          }
+          smartAnalyzeViewport(pendingExploreLabel);
         }, 1220);
       }, glideMs + 30);
     }, 780);
@@ -224,7 +222,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let droneOverlayActive = false;
 
   // Deep copy of default building data for instant launch
-  let buildingsGeoJSON = { type: "FeatureCollection", features: [] };
+  let buildingsGeoJSON = JSON.parse(JSON.stringify(BHUBANESWAR_BUILDINGS));
 
   // --- 2. Color Expressions for MapLibre ---
   const colorExpressions = {
@@ -740,7 +738,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (map.getSource("community-places")) {
           map.getSource("community-places").setData(fc);
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     window._refreshCommunityPlaces = loadCommunityPlaces;
     loadCommunityPlaces();
@@ -805,7 +803,7 @@ document.addEventListener("DOMContentLoaded", () => {
             });
           }
         });
-      } catch (_) {}
+      } catch (_) { }
     })();
 
     refreshCityMetrics();
@@ -850,7 +848,7 @@ document.addEventListener("DOMContentLoaded", () => {
           intensity: intensity,
           position: [1.5, azimuth, zenith]
         });
-      } catch (_) {}
+      } catch (_) { }
     }
   }
 
@@ -1515,7 +1513,7 @@ document.addEventListener("DOMContentLoaded", () => {
           suggestBox.appendChild(row);
         });
         suggestBox.classList.add("visible");
-      } catch (_) {}
+      } catch (_) { }
     }, 280);
   });
 
