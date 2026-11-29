@@ -343,7 +343,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (map.getLayer("osm-raster-floor")) map.setLayoutProperty("osm-raster-floor", "visibility", visMap);
 
     if (map.getLayer("bhubaneswar-3d-buildings")) {
-      map.setPaintProperty("bhubaneswar-3d-buildings", "fill-extrusion-opacity", isSat ? 0.48 : 0.90);
+      map.setPaintProperty("bhubaneswar-3d-buildings", "fill-extrusion-opacity", 0.90);
     }
   }
 
@@ -375,7 +375,7 @@ document.addEventListener("DOMContentLoaded", () => {
         type: "raster",
         tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 18,
         attribution: "&copy; OpenStreetMap contributors"
       });
     }
@@ -456,7 +456,7 @@ document.addEventListener("DOMContentLoaded", () => {
         id: "ortho-usa-usgs",
         url: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
         bounds: [-125.0, 24.4, -66.8, 49.5],
-        maxzoom: 19,
+        maxzoom: 18,
         attr: "USGS National Map (Public Domain)"
       },
       {
@@ -590,7 +590,7 @@ document.addEventListener("DOMContentLoaded", () => {
         "fill-extrusion-color": colorExpressions[currentMode],
         "fill-extrusion-height": ["+", ["get", "height_m"], 0.6],
         "fill-extrusion-base": 0,
-        "fill-extrusion-opacity": activeBasemap === "satellite" ? 0.44 : 0.90
+        "fill-extrusion-opacity": 0.90
       }
     });
 
@@ -1116,8 +1116,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function stullWetBulb(tCelsius, rhPercent) {
-    const t = tCelsius;
-    const rh = rhPercent;
+    const t = Number(tCelsius) || 0;
+    const rh = Math.max(0.0, Math.min(100.0, Number(rhPercent) || 0));
     const term1 = t * Math.atan(0.151977 * Math.sqrt(rh + 8.313659));
     const term2 = Math.atan(t + rh);
     const term3 = -Math.atan(rh - 1.676331);
