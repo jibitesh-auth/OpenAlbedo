@@ -358,6 +358,78 @@ def simulate_single_building(request: BuildingSimulationRequest):
     return map_assessment_to_response(assessment, compute_polygon_area_m2(polygon))
 
 
+@app.post("/api/v1/roi/building", tags=["Simulation"])
+def building_cool_roof_roi(request: BuildingSimulationRequest) -> Dict[str, Any]:
+    """
+    Computes before/after cool-roof ROI: indoor dry-bulb drop, wet-bulb stress
+    reduction, estimated annual cooling kWh saved, and SVF canyon gate status.
+    """
+    try:
+        polygon = parse_geojson_polygon(request.geometry.coordinates)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid GeoJSON polygon coordinates: {str(e)}",
+        )
+
+    area_m2 = compute_polygon_area_m2(polygon)
+    override_mat = _resolve_override_material(request.override_material)
+    pipeline = get_pipeline()
+
+    base = pipeline.evaluate_building(
+        building_id=request.building_id,
+        footprint_polygon=polygon,
+        height_m=request.height_m,
+        street_width_m=request.street_width_m,
+        observed_albedo=request.observed_albedo,
+        override_material=override_mat,
+        t_amb=request.t_amb,
+        rh_amb=request.rh_amb,
+        i_solar=request.i_solar,
+        ach=request.ach,
+    )
+
+    target_albedo = 0.75
+    retro = pipeline.evaluate_building(
+        building_id=request.building_id,
+        footprint_polygon=polygon,
+        height_m=request.height_m,
+        street_width_m=request.street_width_m,
+        observed_albedo=target_albedo if base.canyon_gate_passed else base.effective_albedo,
+        override_material=override_mat,
+        t_amb=request.t_amb,
+        rh_amb=request.rh_amb,
+        i_solar=request.i_solar,
+        ach=request.ach,
+    )
+
+    t_in_drop = round(max(0.0, float(base.t_in) - float(retro.t_in)), 2)
+    t_wb_drop = round(max(0.0, float(base.t_wb_in) - float(retro.t_wb_in)), 2)
+    kwh_saved = round(max(0.0, float(retro.effective_albedo) - float(base.effective_albedo)) * area_m2 * 180.0, 1)
+
+    return {
+        "building_id": request.building_id,
+        "area_m2": round(area_m2, 2),
+        "canyon_gate_passed": bool(base.canyon_gate_passed),
+        "recommended_intervention": base.recommended_action,
+        "baseline": {
+            "albedo": round(float(base.effective_albedo), 3),
+            "t_in_c": round(float(base.t_in), 2),
+            "t_wb_in_c": round(float(base.t_wb_in), 2),
+        },
+        "after_cool_roof": {
+            "albedo": round(float(retro.effective_albedo), 3),
+            "t_in_c": round(float(retro.t_in), 2),
+            "t_wb_in_c": round(float(retro.t_wb_in), 2),
+        },
+        "impact": {
+            "indoor_temp_drop_c": t_in_drop,
+            "indoor_wet_bulb_drop_c": t_wb_drop,
+            "estimated_annual_kwh_saved": kwh_saved,
+        },
+    }
+
+
 @app.post(
     "/api/v1/simulate/batch",
     response_model=BatchSimulationResponse,
