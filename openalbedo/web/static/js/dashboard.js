@@ -191,7 +191,9 @@ document.addEventListener("DOMContentLoaded", () => {
           if (mySeq !== orbitalFlightSeq) return;
           isOrbitalFlying = false;
           lastAnalyzedCenterKey = "";
-          smartAnalyzeViewport(pendingExploreLabel);
+          if (guidePill) {
+            guidePill.textContent = "Crisp 3D Map · Click 'Scan Viewport' to compute albedo & heat stress";
+          }
         }, 1220);
       }, glideMs + 30);
     }, 780);
