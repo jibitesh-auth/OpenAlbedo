@@ -224,25 +224,21 @@ document.addEventListener("DOMContentLoaded", () => {
   // Start clean on initial open; real albedo loads automatically when zooming in (14.5+)
   let buildingsGeoJSON = { type: "FeatureCollection", features: [] };
 
-  // --- 2. Color Expressions for MapLibre (Matching Google Heat Resilience Lab Legend Stops) ---
+  // --- 2. Color Expressions for MapLibre (Continuous Multi-Spectral Thermal Scale) ---
   const colorExpressions = {
     albedo: [
       "interpolate",
       ["linear"],
       ["get", "albedo_base"],
-      0.00, "#d90429",
-      0.10, "#d90429",
-      0.11, "#f77f00",
+      0.08, "#d90429",
+      0.14, "#f77f00",
       0.20, "#ffb703",
-      0.21, "#ffea00",
-      0.30, "#ffea00",
-      0.31, "#55a630",
-      0.40, "#55a630",
-      0.41, "#00b4d8",
-      0.50, "#00b4d8",
-      0.51, "#023e8a",
-      0.65, "#023e8a",
-      0.75, "#ffffff"
+      0.24, "#ffea00",
+      0.28, "#80b918",
+      0.34, "#55a630",
+      0.42, "#00b4d8",
+      0.55, "#023e8a",
+      0.72, "#ffffff"
     ],
     material: [
       "match",

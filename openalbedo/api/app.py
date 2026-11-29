@@ -17,8 +17,9 @@ import re
 import threading
 import time
 from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import numpy as np
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request, status
@@ -1248,38 +1249,39 @@ def _evaluate_footprints_to_geojson(
     s2_albedos = s2_meta.get("albedos", [])
     basemap_streamer = ESRIBasemapStreamer()
 
+    def _extract_patch_albedo(item_tuple: Tuple[int, OSMBuildingFootprint]) -> Tuple[float, str]:
+        idx, footprint = item_tuple
+        s2_obs = s2_albedos[idx] if idx < len(s2_albedos) else None
+        if s2_obs is not None:
+            return float(s2_obs), "Sentinel-2 L2A Live"
+        try:
+            pia = get_pole_of_inaccessibility(footprint.polygon)
+            area_m2 = compute_polygon_area_m2(footprint.polygon)
+            patch_img = basemap_streamer.fetch_centered_patch(
+                center_lon=pia.x,
+                center_lat=pia.y,
+                patch_meters=min(60.0, max(20.0, math.sqrt(area_m2) * 1.2)),
+                zoom=19,
+            )
+            if patch_img is not None:
+                arr = np.array(patch_img, dtype=np.float64) / 255.0
+                arr_lin = np.power(arr, 2.2)  # Inverse-sRGB gamma linearization
+                lum = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
+                val = float(np.clip(np.mean(lum), 0.06, 0.92))
+                return val, "ESRI 30cm Satellite Patch (Inverse-sRGB)"
+        except Exception:
+            pass
+        return footprint.estimated_albedo, "Morphological Prior (Uncalibrated)"
+
+    with ThreadPoolExecutor(max_workers=min(16, max(1, len(footprints)))) as pool:
+        patch_results = list(pool.map(_extract_patch_albedo, enumerate(footprints)))
+
     for idx, b in enumerate(footprints):
         area_m2 = compute_polygon_area_m2(b.polygon)
         if area_m2 < 10.0:
             continue
 
-        s2_obs = s2_albedos[idx] if idx < len(s2_albedos) else None
-
-        if s2_obs is not None:
-            obs_albedo = float(s2_obs)
-            alb_source = "Sentinel-2 L2A Live"
-        else:
-            # Direct 30cm ESRI optical imagery patch extraction at Pole of Inaccessibility (PIA)
-            try:
-                pia = get_pole_of_inaccessibility(b.polygon)
-                patch_img = basemap_streamer.fetch_centered_patch(
-                    center_lon=pia.x,
-                    center_lat=pia.y,
-                    patch_meters=min(60.0, max(20.0, math.sqrt(area_m2) * 1.2)),
-                    zoom=19,
-                )
-                if patch_img is not None:
-                    arr = np.array(patch_img, dtype=np.float64) / 255.0
-                    arr_lin = np.power(arr, 2.2)  # Inverse-sRGB gamma linearization
-                    lum = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
-                    obs_albedo = float(np.clip(np.mean(lum), 0.06, 0.92))
-                    alb_source = "ESRI 30cm Satellite Patch (Inverse-sRGB)"
-                else:
-                    obs_albedo = b.estimated_albedo
-                    alb_source = "Morphological Prior (Uncalibrated)"
-            except Exception:
-                obs_albedo = b.estimated_albedo
-                alb_source = "Morphological Prior (Uncalibrated)"
+        obs_albedo, alb_source = patch_results[idx] if idx < len(patch_results) else (b.estimated_albedo, "Morphological Prior (Uncalibrated)")
 
         assessment = pipeline.evaluate_building(
             building_id=b.building_id,
