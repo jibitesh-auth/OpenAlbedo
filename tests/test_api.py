@@ -633,3 +633,24 @@ def test_roi_building_api(client):
     assert data["canyon_gate_passed"] is True
     assert data["impact"]["indoor_temp_drop_c"] > 0.0
     assert data["impact"]["estimated_annual_kwh_saved"] > 0.0
+
+
+def test_rate_limit_middleware_returns_429(client, monkeypatch):
+    """Verify rate-limit middleware returns 429 JSONResponse when limit is exceeded."""
+    import sys
+
+    app_mod = sys.modules["openalbedo.api.app"]
+
+    monkeypatch.setattr(app_mod, "_RATE_LIMIT_MAX_REQ", 2)
+    with app_mod._RATE_LIMIT_LOCK:
+        app_mod._RATE_LIMIT_BUCKETS.clear()
+
+    payload = {"features": []}
+    for _ in range(2):
+        r = client.post("/api/v1/simulate/batch", json=payload)
+        assert r.status_code != 429
+
+    r3 = client.post("/api/v1/simulate/batch", json=payload)
+    assert r3.status_code == 429
+    assert r3.headers.get("Retry-After") == "60"
+    assert "Rate limit exceeded" in r3.json()["detail"]

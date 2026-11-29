@@ -68,8 +68,12 @@ class RooftopPatchDataset(Dataset):
             if random.random() < 0.5:
                 img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             k_rot = random.randint(0, 3)
-            if k_rot > 0:
-                img = img.rotate(90 * k_rot)
+            if k_rot == 1:
+                img = img.transpose(Image.Transpose.ROTATE_90)
+            elif k_rot == 2:
+                img = img.transpose(Image.Transpose.ROTATE_180)
+            elif k_rot == 3:
+                img = img.transpose(Image.Transpose.ROTATE_270)
 
         arr = np.array(img, dtype=np.uint8)
         if self.augment:

@@ -8,6 +8,7 @@ Exposes RESTful endpoints for:
 4. Material prior and optical parameter registry
 """
 
+import hmac
 import json
 import logging
 import math
@@ -94,6 +95,8 @@ _RATE_LIMITED_PATHS = {
     "/api/v1/explore/area",
     "/api/v1/simulate/batch",
     "/api/v1/community/places",
+    "/api/v1/calibrate/building",
+    "/api/v1/explore/vector-batch",
 }
 _RATE_LIMIT_MAX_REQ = int(os.environ.get("OPENALBEDO_RATE_LIMIT_MAX", "30"))
 _RATE_LIMIT_WINDOW_S = 60.0
@@ -220,7 +223,7 @@ def _require_admin_key(request: Request) -> None:
     if not expected:
         raise HTTPException(status_code=503, detail="OPENALBEDO_ADMIN_KEY is not configured on the server.")
     provided = request.headers.get("x-admin-key", "").strip()
-    if provided != expected:
+    if not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Admin-Key header.")
 
 
@@ -293,12 +296,24 @@ def parse_geojson_polygon(coords: List[List[List[float]]]) -> Polygon:
     if not coords or len(coords[0]) < 3:
         raise ValueError("Polygon must contain at least 3 vertices in outer ring.")
     
+    for pt in coords[0]:
+        if not pt or len(pt) < 2:
+            raise ValueError("Each coordinate vertex must contain at least [lon, lat].")
+        if not (math.isfinite(float(pt[0])) and math.isfinite(float(pt[1]))):
+            raise ValueError("Polygon vertices must contain finite numeric coordinates.")
+
     outer_ring = [(float(pt[0]), float(pt[1])) for pt in coords[0]]
     holes = []
     if len(coords) > 1:
         for hole in coords[1:]:
             if len(hole) >= 3:
-                holes.append([(float(pt[0]), float(pt[1])) for pt in hole])
+                valid_hole = [
+                    (float(pt[0]), float(pt[1]))
+                    for pt in hole
+                    if pt and len(pt) >= 2 and math.isfinite(float(pt[0])) and math.isfinite(float(pt[1]))
+                ]
+                if len(valid_hole) >= 3:
+                    holes.append(valid_hole)
 
     poly = Polygon(outer_ring, holes)
     if not poly.is_valid:
@@ -530,7 +545,7 @@ def simulate_batch_portfolio(request: BatchSimulationRequest):
         results.append(res)
 
     total_buildings = len(results)
-    city_area = request.city_area_m2 or sum(b.roof_area_m2 for b in results) * 5.0  # Default ~20% roof fraction
+    city_area = max(1.0, float(request.city_area_m2 or (sum(b.roof_area_m2 for b in results) * 5.0)))  # Default ~20% roof fraction
 
     # Scenario I: All buildings
     scen_1_eff_area = sum(b.effective_cool_area_m2 for b in results)
@@ -1103,6 +1118,10 @@ def explore_global_area(request: GlobalExploreRequest):
         request.rh_amb,
         request.i_solar,
         request.target_albedo,
+        request.day_of_year,
+        request.solar_hour,
+        request.max_buildings,
+        request.use_live_sentinel2,
     )
     cached_area = _cache_get(area_key)
     if cached_area is not None:

@@ -75,7 +75,8 @@ class RooftopMaterialPredictor:
         )
 
         # Prepare tensor for PyTorch: (1, 3, 256, 256)
-        tensor = torch.from_numpy(patch_result.normalized_tensor).unsqueeze(0).to(self.device)
+        target_device = next(self.model.parameters()).device
+        tensor = torch.from_numpy(patch_result.normalized_tensor).unsqueeze(0).to(target_device)
 
         with torch.no_grad():
             logits = self.model(tensor)

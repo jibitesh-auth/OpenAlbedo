@@ -25,7 +25,7 @@
       <a href="/dashboard" style="display:flex; align-items:center; text-decoration:none;">
         <img src="/static/img/logo-wordmark-dark.png" alt="OpenAlbedo Logo" class="brand-logo-img">
       </a>
-      <span class="brand-badge" id="active-city-badge">Global Engine · Bhubaneswar Testbed</span>
+      <span class="brand-badge" id="active-city-badge">🤗 Hugging Face Sovereign Map · Global Engine</span>
     </div>
 
     <div class="header-actions">
@@ -45,6 +45,10 @@
         <div class="metric-pill">
           <span class="metric-label">Mean Indoor Relief</span>
           <span class="metric-value" id="metric-relief">-9.8 °C</span>
+        </div>
+        <div class="metric-pill">
+          <span class="metric-label">Sovereign Data</span>
+          <span class="metric-value" style="color:var(--accent-cyan); font-size:12px; font-weight:700;">🤗 HF Deployed</span>
         </div>
       </div>
 
@@ -116,6 +120,21 @@
           <div>Interventions</div>
           <small style="opacity:0.7; font-size:10px;">Canyon & Material Gated</small>
         </button>
+      </div>
+    </div>
+
+    <!-- 1b. Municipal Inspector Desk Triage -->
+    <div style="margin-top: 6px;">
+      <div class="section-title">
+        <span>Inspector Quick Triage</span>
+        <span style="font-size:10px; color:var(--accent-cyan);">1-Click City Filters</span>
+      </div>
+      <div class="preset-grid">
+        <button class="preset-chip" id="btn-triage-risk">🚨 High Risk (Twb ≥ 32°C)</button>
+        <button class="preset-chip" id="btn-triage-tin">🏚️ Tin / Corrugated</button>
+        <button class="preset-chip" id="btn-triage-concrete">🏢 Concrete Slabs</button>
+        <button class="preset-chip" id="btn-triage-green">🌿 Living Green Roofs</button>
+        <button class="preset-chip active" id="btn-triage-reset">🔄 Show All</button>
       </div>
     </div>
 
@@ -211,9 +230,12 @@
 
     <!-- Actions -->
     <div style="display:flex; gap:8px;">
-      <button class="mode-btn" id="btn-reset" style="flex:1; text-align:center;">Reset Parameters</button>
+      <button class="mode-btn" id="btn-reset" style="flex:1; text-align:center;">Reset Params</button>
       <button class="mode-btn" id="btn-export" style="flex:1; text-align:center; background:rgba(56,189,248,0.15); color:var(--accent-cyan); border-color:var(--accent-cyan);">Export GeoJSON</button>
     </div>
+    <button class="mode-btn" id="btn-export-workorders" style="width:100%; margin-top:6px; text-align:center; background:linear-gradient(135deg, rgba(16,185,129,0.22), rgba(56,189,248,0.18)); color:#ecfdf5; border-color:var(--accent-emerald);">
+      📋 Export Municipal Work Orders (CSV)
+    </button>
     <button class="mode-btn" id="btn-drone-overlay" style="width:100%; margin-top:6px; text-align:center; background:rgba(168,85,247,0.14); color:#e9d5ff; border-color:rgba(168,85,247,0.4);">
       Overlay 5cm Campus / Drone Photo
     </button>
@@ -237,6 +259,16 @@
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
       <span class="brand-badge" id="drawer-typology">Slum/Informal</span>
       <span class="brand-badge" id="drawer-material" style="background:rgba(244,63,94,0.15); color:var(--accent-rose); border-color:rgba(244,63,94,0.3);">CORRUGATED_METAL</span>
+    </div>
+
+    <!-- Municipal Inspector Action Triggers -->
+    <div style="display:flex; gap:6px; margin-top:2px;">
+      <button class="mode-btn" id="btn-drawer-approve" style="flex:1; padding:7px; font-size:10.5px; text-align:center; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
+        ✓ Approve Subsidy
+      </button>
+      <button class="mode-btn" id="btn-drawer-workorder" style="flex:1; padding:7px; font-size:10.5px; text-align:center; background:rgba(56,189,248,0.2); color:#e0f2fe; border-color:rgba(56,189,248,0.5);">
+        📋 Print Work Order
+      </button>
     </div>
 
     <!-- Thermodynamic & Physical Stats -->

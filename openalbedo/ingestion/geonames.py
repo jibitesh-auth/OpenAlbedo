@@ -236,7 +236,7 @@ class GeoNamesStore:
     def search_localities(self, query: str, limit: int = 6) -> List[Dict[str, Any]]:
         """Sub-10 ms Unicode-safe FTS5 prefix & multi-token locality search."""
         safe_limit = max(1, min(50, int(limit)))
-        tokens = [t for t in re.findall(r"[^\W_]+", (query or "").strip(), flags=re.UNICODE) if len(t) >= 2]
+        tokens = [t.replace('"', '') for t in re.findall(r"[^\W_]+", (query or "").strip(), flags=re.UNICODE) if len(t) >= 2]
         if not tokens:
             return []
 

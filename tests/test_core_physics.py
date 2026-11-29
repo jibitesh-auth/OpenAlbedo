@@ -374,3 +374,132 @@ def test_shcc_full_shadow_stability_and_policy_bounds():
     weathered_cool = screen_municipal_intervention("M1", RooftopMaterial.COOL_MEMBRANE, 5.0, 20.0, current_albedo=0.25)
     assert weathered_cool.is_paint_blocked is False
     assert weathered_cool.target_albedo >= 0.80
+
+
+def test_is_wgs84_polygon_large_footprints():
+    """Verifies that large WGS84 city/mega-building footprints (area >= 0.05 deg2) are recognized as WGS84."""
+    from openalbedo.core.geometry import is_wgs84_polygon
+
+    # 0.3 deg x 0.3 deg footprint (area = 0.09 deg2 >= 0.05 deg2)
+    large_wgs84_poly = Polygon([(85.70, 20.10), (86.00, 20.10), (86.00, 20.40), (85.70, 20.40), (85.70, 20.10)])
+    assert is_wgs84_polygon(large_wgs84_poly) is True
+
+    # Projected metric 1000m x 1000m footprint (x, y far outside lon/lat range)
+    metric_poly = Polygon([(500000, 2200000), (501000, 2200000), (501000, 2201000), (500000, 2201000), (500000, 2200000)])
+    assert is_wgs84_polygon(metric_poly) is False
+
+
+def test_shcc_nan_sanitization():
+    """Verifies that SH-CC handles inputs containing NaNs gracefully without turning the output array to NaNs."""
+    from openalbedo.core.radiometry import circular_averaging_kernel, shadow_harmonized_calibration
+
+    k = circular_averaging_kernel(2)
+    hi = np.full((16, 16), 0.20)
+    hi[5, 5] = np.nan  # NaN pixel from corrupt satellite tile
+    lo = np.full((16, 16), 0.30)
+    blue = np.full((16, 16), 0.20)
+    red = np.full((16, 16), 0.20)
+
+    cal = shadow_harmonized_calibration(hi, lo, blue, red, k)
+    assert not np.isnan(cal).any()
+    assert np.all((cal >= 0.0) & (cal <= 1.0))
+
+
+
+def test_stull_wet_bulb_thermodynamic_clamping():
+    """Verifies that Stull wet-bulb calculation never exceeds dry-bulb temperature even at extreme heat (60 C)."""
+    from openalbedo.core.crims import calc_stull_wet_bulb
+
+    t_dry = 60.0
+    rh = 10.0
+    t_wb = calc_stull_wet_bulb(t_dry, rh)
+    assert t_wb <= t_dry
+
+
+def test_solar_position_clamping():
+    """Verifies that compute_solar_position clamps latitude and day of year inputs safely."""
+    from openalbedo.core.glint import compute_solar_position
+
+    zenith, azimuth, solar_vec = compute_solar_position(latitude_deg=120.0, day_of_year=400)
+    assert 0.0 <= zenith <= 180.0
+    assert np.isfinite(solar_vec).all()
+
+
+def test_cook_torrance_grazing_angle_safety():
+    """Verifies Cook-Torrance BRDF returns 0.0 without NaN under grazing angle n_dot_h near zero."""
+    from openalbedo.core.glint import cook_torrance_specular_brdf
+    n = np.array([0.0, 1.0, 0.0])
+    s = np.array([0.0, 0.0, 1.0])
+    v = np.array([0.0, 0.0, 1.0])
+    brdf = cook_torrance_specular_brdf(n, s, v, roughness_m=0.15)
+    assert math.isfinite(brdf)
+    assert brdf >= 0.0
+
+
+def test_crims_nan_input_robustness():
+    """Verifies CRIMS functions recover safely when passed float('nan') inputs."""
+    from openalbedo.core.crims import calc_indoor_temperature, calc_stull_wet_bulb
+    q_abs, delta_t, t_in = calc_indoor_temperature(
+        t_amb=float('nan'),
+        pi_ms=float('nan'),
+        albedo=float('nan'),
+        i_solar=float('nan'),
+        cos_theta_z=float('nan'),
+        h_eff_ext=float('nan'),
+    )
+    assert math.isfinite(t_in)
+    wb = calc_stull_wet_bulb(float('nan'), float('nan'))
+    assert math.isfinite(wb)
+
+
+def test_invalid_polygon_pia_fallback():
+    """Verifies get_pole_of_inaccessibility returns centroid for invalid bow-tie polygons."""
+    from shapely.geometry import Polygon
+    from openalbedo.core.geometry import get_pole_of_inaccessibility
+    # Self-intersecting bow-tie polygon
+    bowtie = Polygon([(0, 0), (0, 10), (10, 0), (10, 10), (0, 0)])
+    x, y = get_pole_of_inaccessibility(bowtie)
+    assert math.isfinite(x) and math.isfinite(y)
+
+
+def test_geonames_fts_double_quotes_sanitization(tmp_path):
+    """Verifies search_localities handles queries with double quotes without SQLite FTS5 errors."""
+    from openalbedo.ingestion.geonames import GeoNamesStore
+
+    db_path = tmp_path / "test_gn_quotes.db"
+    store = GeoNamesStore(db_path=db_path)
+    store.ingest_tsv_lines([
+        "1275817\tBhubaneswar\tBhubaneswar\tBBSR\t20.2961\t85.8245\tP\tPPLA\tIN\t\t21\t\t\t\t885363\n",
+    ])
+    # Search with double quotes inside
+    results = store.search_localities('Bhubaneswar "City"', limit=5)
+    assert isinstance(results, list)
+
+
+def test_sky_view_factor_nan_robustness():
+    """Verifies calculate_sky_view_factor safely handles float('nan') or Inf inputs without raising ValueError."""
+    from openalbedo.core.geometry import calculate_sky_view_factor
+
+    svf_nan = calculate_sky_view_factor(float('nan'), float('nan'))
+    assert math.isfinite(svf_nan)
+    assert 0.0 <= svf_nan <= 1.0
+
+    svf_inf = calculate_sky_view_factor(float('inf'), 10.0)
+    assert math.isfinite(svf_inf)
+
+
+def test_glint_inversion_nan_robustness():
+    """Verifies invert_specular_glint handles float('nan') observed intensity and base albedo cleanly."""
+    from openalbedo.core.glint import invert_specular_glint
+
+    res = invert_specular_glint(
+        observed_intensity=float('nan'),
+        alpha_base=float('nan'),
+        normal=np.array([0.0, 0.0, 1.0]),
+        solar_vector=np.array([0.0, 0.3, 0.95]),
+        view_vector=np.array([0.0, 0.0, 1.0]),
+    )
+    assert math.isfinite(res.i_obs)
+    assert math.isfinite(res.alpha_surface)
+    assert 0.0 <= res.alpha_surface <= 1.0
+

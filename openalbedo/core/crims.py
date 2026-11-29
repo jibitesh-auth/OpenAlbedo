@@ -62,6 +62,8 @@ def calc_assembly_conductance(
     if u_mat <= 0 or h_eff_ext <= 0 or h_in <= 0:
         return 0.0
     r_total = (1.0 / h_eff_ext) + (1.0 / u_mat) + (1.0 / h_in)
+    if not math.isfinite(r_total) or r_total <= 0:
+        return 0.0
     return 1.0 / r_total
 
 
@@ -77,9 +79,15 @@ def calc_envelope_loss(
     G_env = [(A_wall * U_wall) + (A_floor * U_floor)] / A_roof
     Units: W/m2K (normalized to roof area)
     """
-    if a_roof <= 0:
+    safe_roof = float(a_roof) if math.isfinite(float(a_roof or 0.0)) else 0.0
+    if safe_roof <= 0:
         raise ValueError("Roof area must be greater than zero.")
-    return max(0.0, ((max(0.0, a_wall) * max(0.0, u_wall)) + (max(0.0, a_floor) * max(0.0, u_floor))) / a_roof)
+    safe_aw = max(0.0, float(a_wall)) if math.isfinite(float(a_wall or 0.0)) else 0.0
+    safe_uw = max(0.0, float(u_wall)) if math.isfinite(float(u_wall or 0.0)) else 0.0
+    safe_af = max(0.0, float(a_floor)) if math.isfinite(float(a_floor or 0.0)) else 0.0
+    safe_uf = max(0.0, float(u_floor)) if math.isfinite(float(u_floor or 0.0)) else 0.0
+    val = ((safe_aw * safe_uw) + (safe_af * safe_uf)) / safe_roof
+    return max(0.0, val if math.isfinite(val) else 0.0)
 
 
 def calc_ventilation_conductance(
@@ -92,7 +100,10 @@ def calc_ventilation_conductance(
     G_vent = Height * (ACH / 3600) * rho_Cp
     Units: W/m2K
     """
-    return max(0.0, height) * (max(0.0, ach) / 3600.0) * max(0.0, rho_cp)
+    safe_h = max(0.0, float(height)) if math.isfinite(float(height or 0.0)) else 0.0
+    safe_ach = max(0.0, float(ach)) if math.isfinite(float(ach or 0.0)) else 0.0
+    safe_rho = max(0.0, float(rho_cp)) if math.isfinite(float(rho_cp or 0.0)) else 1200.0
+    return safe_h * (safe_ach / 3600.0) * safe_rho
 
 
 def calc_mishra_singh_number(
@@ -104,10 +115,12 @@ def calc_mishra_singh_number(
     Pi_MS = U_assembly / (G_loss + U_assembly)
     Bounded strictly between 0 and 1.
     """
-    denominator = g_loss + u_assembly
+    safe_u = max(0.0, float(u_assembly)) if math.isfinite(float(u_assembly or 0.0)) else 0.0
+    safe_g = max(0.0, float(g_loss)) if math.isfinite(float(g_loss or 0.0)) else 0.0
+    denominator = safe_g + safe_u
     if denominator <= 0:
         return 0.0
-    return max(0.0, min(1.0, u_assembly / denominator))
+    return max(0.0, min(1.0, safe_u / denominator))
 
 
 def calc_indoor_temperature(
@@ -128,15 +141,17 @@ def calc_indoor_temperature(
     Returns:
     (q_abs, delta_t_solar, t_in)
     """
-    safe_albedo = max(0.0, min(1.0, float(albedo)))
-    safe_cos = max(0.0, min(1.0, float(cos_theta_z)))
-    safe_solar = max(0.0, float(i_solar))
-    safe_h_ext = max(1e-3, float(h_eff_ext))
+    safe_t_amb = float(t_amb) if math.isfinite(float(t_amb or 0.0)) else 41.5
+    safe_albedo = max(0.0, min(1.0, float(albedo))) if math.isfinite(float(albedo or 0.0)) else 0.20
+    safe_cos = max(0.0, min(1.0, float(cos_theta_z))) if math.isfinite(float(cos_theta_z or 0.0)) else 0.95
+    safe_solar = max(0.0, float(i_solar)) if math.isfinite(float(i_solar or 0.0)) else 920.0
+    safe_h_ext = max(1e-3, float(h_eff_ext)) if math.isfinite(float(h_eff_ext or 0.0)) else 14.92
+    safe_pi = max(0.0, min(1.0, float(pi_ms))) if math.isfinite(float(pi_ms or 0.0)) else 0.33
 
     q_abs = (1.0 - safe_albedo) * safe_solar * safe_cos
     delta_t_solar = q_abs / safe_h_ext
-    delta_t_in = max(0.0, min(1.0, float(pi_ms))) * delta_t_solar
-    t_in = t_amb + delta_t_in
+    delta_t_in = safe_pi * delta_t_solar
+    t_in = safe_t_amb + delta_t_in
     return q_abs, delta_t_solar, t_in
 
 
@@ -146,9 +161,13 @@ def calc_saturation_vapor_pressure(temp_celsius: float) -> float:
     e_sat(T) = 0.61121 * exp[(18.678 - T / 234.5) * (T / (257.14 + T))]
     Units: kPa
     """
-    t = temp_celsius
-    exponent = (18.678 - (t / 234.5)) * (t / (257.14 + t))
-    return 0.61121 * math.exp(exponent)
+    t = float(temp_celsius) if math.isfinite(float(temp_celsius or 0.0)) else 25.0
+    denom = (257.14 + t)
+    denom_abs = denom if denom >= 0.0 else -denom
+    if denom_abs < 1e-4:
+        denom = 1e-4 if denom >= 0.0 else -1e-4
+    exponent = (18.678 - (t / 234.5)) * (t / denom)
+    return 0.61121 * math.exp(min(50.0, max(-50.0, exponent)))
 
 
 def calc_indoor_relative_humidity(
@@ -164,17 +183,18 @@ def calc_indoor_relative_humidity(
     Returns:
     (e_sat_amb, e_amb, e_sat_in, rh_in)
     """
+    safe_rh_amb = max(1.0, min(100.0, float(rh_amb))) if math.isfinite(float(rh_amb or 0.0)) else 55.0
     e_sat_amb = calc_saturation_vapor_pressure(t_amb)
-    e_amb = (rh_amb / 100.0) * e_sat_amb
+    e_amb = (safe_rh_amb / 100.0) * e_sat_amb
     e_sat_in = calc_saturation_vapor_pressure(t_in)
 
     if e_sat_in <= 0:
-        rh_in = rh_amb
+        rh_in = safe_rh_amb
     else:
-        rh_in = rh_amb * (e_sat_amb / e_sat_in)
+        rh_in = safe_rh_amb * (e_sat_amb / e_sat_in)
 
     # Physical clamping between 1% and 100%
-    rh_in = max(1.0, min(100.0, rh_in))
+    rh_in = max(1.0, min(100.0, rh_in if math.isfinite(rh_in) else safe_rh_amb))
     return e_sat_amb, e_amb, e_sat_in, rh_in
 
 
@@ -183,9 +203,11 @@ def calc_stull_wet_bulb(temp_celsius: float, rh_percent: float) -> float:
     Computes wet-bulb temperature using the empirical Stull (2011) equation:
     Valid for RH between 1% and 99% and temperatures across -20 C to 50+ C.
     All trigonometric angles are in radians.
+    Enforces the fundamental thermodynamic constraint Twb <= Tdb.
     """
-    t = float(temp_celsius)
-    rh = max(0.0, min(100.0, float(rh_percent)))
+    t = float(temp_celsius) if math.isfinite(float(temp_celsius or 0.0)) else 25.0
+    rh_val = float(rh_percent) if math.isfinite(float(rh_percent or 0.0)) else 50.0
+    rh = max(0.0, min(100.0, rh_val))
 
     term1 = t * math.atan(0.151977 * math.sqrt(rh + 8.313659))
     term2 = math.atan(t + rh)
@@ -193,7 +215,11 @@ def calc_stull_wet_bulb(temp_celsius: float, rh_percent: float) -> float:
     term4 = 0.00391838 * (rh ** 1.5) * math.atan(0.023101 * rh)
     term5 = -4.686035
 
-    return term1 + term2 + term3 + term4 + term5
+    twb_calc = term1 + term2 + term3 + term4 + term5
+    if not math.isfinite(twb_calc):
+        return t
+    # Fundamental thermodynamic upper bound: wet-bulb cannot exceed dry-bulb temperature
+    return min(t, twb_calc)
 
 
 def simulate_building_thermodynamics(

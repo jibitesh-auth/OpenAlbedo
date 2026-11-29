@@ -198,7 +198,11 @@ def create_material_classifier(
         except Exception:
             ckpt = torch.load(str(ckpt_to_load), map_location="cpu", weights_only=False)
         state_dict = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
-        model.load_state_dict(state_dict)
+        clean_state_dict = {
+            (k[7:] if k.startswith("module.") else k): v
+            for k, v in state_dict.items()
+        }
+        model.load_state_dict(clean_state_dict)
         model.has_trained_weights = True
     else:
         model.has_trained_weights = False

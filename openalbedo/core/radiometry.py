@@ -108,8 +108,8 @@ def detect_rayleigh_shadows(
 
     M_shadow(x,y) = 1 if (Blue - Red) / (Blue + Red + eps) > tau_shadow
     """
-    blue = np.asarray(blue_band, dtype=np.float64)
-    red = np.asarray(red_band, dtype=np.float64)
+    blue = np.nan_to_num(np.asarray(blue_band, dtype=np.float64), nan=0.0)
+    red = np.nan_to_num(np.asarray(red_band, dtype=np.float64), nan=0.0)
     if blue.shape != red.shape:
         raise ValueError(f"Band shape mismatch: blue {blue.shape} vs red {red.shape}.")
 
@@ -132,8 +132,8 @@ def convolutional_calibration(
     Guarantees local energy conservation across the kernel footprint:
     kc * c == kc * low_res
     """
-    hi = np.asarray(high_res, dtype=np.float64)
-    lo = np.asarray(low_res, dtype=np.float64)
+    hi = np.nan_to_num(np.asarray(high_res, dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
+    lo = np.nan_to_num(np.asarray(low_res, dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
     if hi.shape != lo.shape:
         raise ValueError(f"Shape mismatch: high_res {hi.shape} vs low_res {lo.shape}.")
 
@@ -161,8 +161,8 @@ def shadow_harmonized_calibration(
     Falls back smoothly to unmasked local ratio where the entire kernel footprint
     is shadowed (preventing 1/eps blowups).
     """
-    hi = np.asarray(high_res, dtype=np.float64)
-    lo = np.asarray(low_res, dtype=np.float64)
+    hi = np.nan_to_num(np.asarray(high_res, dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
+    lo = np.nan_to_num(np.asarray(low_res, dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
     if hi.shape != lo.shape:
         raise ValueError(f"Shape mismatch: high_res {hi.shape} vs low_res {lo.shape}.")
 

@@ -637,5 +637,10 @@ Implemented Zero-Laptop-Storage Cloud Automation ($0/month):
 - Security & Reliability Hardening:
   - Added sliding-window IP rate limiter (`_RATE_LIMIT_MAX_BUCKETS = 10000`, `30 req/60s`) on heavy POST endpoints in `openalbedo/api/app.py`.
   - Fixed SQLite connection lifecycle in `CommunityMapStore._connect` (`try ... finally: conn.close()`) and verified `GeoNamesStore` connection closing.
+- Machine Learning Pipeline Fortification:
+  - Checkpoint loading: Sanitized state dictionary keys in `create_material_classifier` to automatically strip `module.` DataParallel prefixes.
+  - Optical normalization: Enforced `np.nan_to_num` on Z-score standardized patch tensors to prevent NaN/Inf input propagation into PyTorch backbones.
+  - Device placement: Dynamic model parameter device extraction (`next(model.parameters()).device`) in `RooftopMaterialPredictor.predict`.
+  - Data augmentation: Replaced PIL geometric rotation with lossless orthogonal transpositions (`Image.Transpose.ROTATE_90/180/270`) in `RooftopPatchDataset`.
 - Cool-Roof ROI Endpoint: Added `POST /api/v1/roi/building` returning before/after albedo, indoor dry-bulb/wet-bulb relief, annual kWh saved, and SVF canyon gate status.
-- Verification: `pytest -q` passing 55/55 tests.
+- Verification: `pytest -v` passing 59/59 tests cleanly.

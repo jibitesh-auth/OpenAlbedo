@@ -729,3 +729,36 @@ input[type="range"]::-webkit-slider-thumb:hover {
   max-height: 360px;
   white-space: pre;
 }
+
+/* MapLibre Dark Glassmorphic Location Inspector Popup */
+.maplibregl-popup-content {
+  background: rgba(10, 15, 28, 0.92) !important;
+  backdrop-filter: blur(16px) !important;
+  -webkit-backdrop-filter: blur(16px) !important;
+  border: 1px solid rgba(56, 189, 248, 0.4) !important;
+  border-radius: 12px !important;
+  color: #f8fafc !important;
+  padding: 14px 16px !important;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.7) !important;
+  font-family: var(--font-sans) !important;
+}
+
+.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: rgba(10, 15, 28, 0.92) !important; }
+
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: rgba(10, 15, 28, 0.92) !important; }
+
+.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: rgba(10, 15, 28, 0.92) !important; }
+.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: rgba(10, 15, 28, 0.92) !important; }
+
+.maplibregl-popup-close-button {
+  color: #94a3b8 !important;
+  font-size: 16px !important;
+  padding: 4px 8px !important;
+}
+.maplibregl-popup-close-button:hover {
+  color: #ffffff !important;
+}

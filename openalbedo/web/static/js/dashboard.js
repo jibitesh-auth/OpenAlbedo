@@ -117,9 +117,9 @@ document.addEventListener("DOMContentLoaded", () => {
     container: "map",
     style: "https://tiles.openfreemap.org/styles/liberty",
     center: GLOBAL_PRESETS.bhubaneswar.center,
-    zoom: 15.8,
-    pitch: 44,
-    bearing: -12,
+    zoom: 12.8,
+    pitch: 0,
+    bearing: 0,
     antialias: true,
     fadeDuration: 0,
     maxTileCacheSize: 1000,
@@ -221,8 +221,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let dayPlayTimer = null;
   let droneOverlayActive = false;
 
-  // Deep copy of default building data for instant launch
-  let buildingsGeoJSON = JSON.parse(JSON.stringify(BHUBANESWAR_BUILDINGS));
+  // Start clean on initial open; real albedo loads automatically when zooming in (14.5+)
+  let buildingsGeoJSON = { type: "FeatureCollection", features: [] };
 
   // --- 2. Color Expressions for MapLibre ---
   const colorExpressions = {
@@ -333,7 +333,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     if (map.getLayer("building")) map.setPaintProperty("building", "fill-opacity", isSat ? 0.0 : 0.75);
-    if (map.getLayer("building-3d")) map.setPaintProperty("building-3d", "fill-extrusion-opacity", isSat ? 0.0 : 0.25);
+    if (map.getLayer("building-3d")) map.setPaintProperty("building-3d", "fill-extrusion-opacity", 0.0);
 
     if (map.getLayer("eox-s2cloudless-layer")) map.setLayoutProperty("eox-s2cloudless-layer", "visibility", visSat);
     if (map.getLayer("esri-satellite-layer")) map.setLayoutProperty("esri-satellite-layer", "visibility", visSat);
@@ -585,12 +585,24 @@ document.addEventListener("DOMContentLoaded", () => {
       id: "bhubaneswar-3d-buildings",
       type: "fill-extrusion",
       source: "bhubaneswar-data",
-      minzoom: 12.5,
+      minzoom: 14.5,
       paint: {
         "fill-extrusion-color": colorExpressions[currentMode],
         "fill-extrusion-height": ["+", ["get", "height_m"], 0.6],
         "fill-extrusion-base": 0,
-        "fill-extrusion-opacity": 0.90
+        "fill-extrusion-opacity": 0.78
+      }
+    });
+
+    map.addLayer({
+      id: "bhubaneswar-building-borders",
+      type: "line",
+      source: "bhubaneswar-data",
+      minzoom: 14.5,
+      paint: {
+        "line-color": "#0f172a",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 14.5, 1.0, 18, 2.0],
+        "line-opacity": 0.92
       }
     });
 
@@ -598,12 +610,46 @@ document.addEventListener("DOMContentLoaded", () => {
       id: "bhubaneswar-highlight",
       type: "fill-extrusion",
       source: "bhubaneswar-data",
+      minzoom: 14.5,
       filter: ["==", ["get", "building_id"], ""],
       paint: {
-        "fill-extrusion-color": "#ffffff",
+        "fill-extrusion-color": "#38bdf8",
         "fill-extrusion-height": ["+", ["get", "height_m"], 2.4],
         "fill-extrusion-base": 0,
-        "fill-extrusion-opacity": 0.35
+        "fill-extrusion-opacity": 0.0
+      }
+    });
+
+    map.addLayer({
+      id: "bhubaneswar-highlight-border",
+      type: "line",
+      source: "bhubaneswar-data",
+      minzoom: 14.5,
+      filter: ["==", ["get", "building_id"], ""],
+      paint: {
+        "line-color": "#38bdf8",
+        "line-width": 3.5,
+        "line-opacity": 1.0
+      }
+    });
+
+    map.addLayer({
+      id: "bhubaneswar-building-labels",
+      type: "symbol",
+      source: "bhubaneswar-data",
+      minzoom: 16.5,
+      filter: ["has", "name"],
+      layout: {
+        "text-field": ["get", "name"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 16.5, 11, 19, 14],
+        "text-max-width": 8,
+        "text-anchor": "center",
+        "text-allow-overlap": false
+      },
+      paint: {
+        "text-color": "#ffffff",
+        "text-halo-color": "rgba(15, 23, 42, 0.92)",
+        "text-halo-width": 1.8
       }
     });
 
@@ -616,7 +662,9 @@ document.addEventListener("DOMContentLoaded", () => {
       runLiveCalibration(feat);
     });
 
-    // Click ANY unmapped house OR drop a Community Map Pin (Engine A)
+    let activeMapPopup = null;
+
+    // Click ANY terrain/map location — Open Location Inspector Popup or select underlying real building
     map.on("click", (e) => {
       if (window._openalbedoPinMode) {
         window._openalbedoPinMode = false;
@@ -629,63 +677,76 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (e.originalEvent && e.originalEvent._handledBuilding) return;
-      if (map.getZoom() < 14.5) return;
 
       const lng = e.lngLat.lng;
       const lat = e.lngLat.lat;
-      const dLat = 0.000055; // ~12.2m house parcel
-      const dLon = 0.000055 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
-      const pinId = `HOME_${lat.toFixed(5)}_${lng.toFixed(5)}`;
-      const pinFeature = {
-        type: "Feature",
-        id: pinId,
-        geometry: {
-          type: "Polygon",
-          coordinates: [[
-            [lng - dLon, lat - dLat],
-            [lng + dLon, lat - dLat],
-            [lng + dLon, lat + dLat],
-            [lng - dLon, lat + dLat],
-            [lng - dLon, lat - dLat]
-          ]]
-        },
-        properties: {
-          building_id: pinId,
-          name: `Selected Home (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
-          typology: "Residential",
-          scenario: "General",
-          material: "Reinforced Concrete",
-          u_mat: 3.1,
-          height_m: 6.2,
-          street_width_m: 10.0,
-          svf: 0.90,
-          is_canyon_gated: false,
-          area_m2: 148.0,
-          cos_theta_z: 0.88,
-          albedo_base: 0.23,
-          albedo_cool: simParams.targetAlbedo,
-          albedo_source: "Live Space Calibration Pending",
-          t_in_base: (simParams.tAmb + 8.0),
-          t_wb_base: 31.0,
-          delta_wb_in_base: 0.0,
-          t_in_cool: (simParams.tAmb + 1.5),
-          t_wb_cool: 29.0,
-          relief_t_in: 6.5,
-          relief_t_wb: 2.0,
-          exceedance_base: false,
-          exceedance_cool: false,
-          action_type: "Coating Approved",
-          recommended_intervention: "High-SRI Elastomeric White",
-          action_rationale: "Custom clicked home inspection — calibrating pixel reflectance now."
-        }
-      };
 
-      buildingsGeoJSON.features.push(pinFeature);
-      if (map.getSource("bhubaneswar-data")) {
-        map.getSource("bhubaneswar-data").setData(buildingsGeoJSON);
+      // Remove previous popup if open
+      if (activeMapPopup) {
+        activeMapPopup.remove();
+        activeMapPopup = null;
       }
-      selectBuilding(pinFeature.properties, true, [lng, lat]);
-      runLiveCalibration(pinFeature);
+
+      // Query if clicking near any existing rendered real 3D building
+      const bboxTolerance = [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]];
+      const queryLayers = ["bhubaneswar-3d-buildings", "building-3d", "building"].filter(id => Boolean(map.getLayer(id)));
+      const hitFeatures = queryLayers.length > 0 ? map.queryRenderedFeatures(bboxTolerance, { layers: queryLayers }) : [];
+
+      if (hitFeatures.length > 0) {
+        const feat = hitFeatures[0];
+        const bId = (feat.properties && feat.properties.building_id) || `BLD_${feat.id || "001"}`;
+        const foundFeat = buildingsGeoJSON.features.find(f => f.properties.building_id === bId) || feat;
+        selectBuilding(foundFeat.properties || feat.properties, true, [lng, lat]);
+        if (foundFeat.geometry) runLiveCalibration(foundFeat);
+        return;
+      }
+
+      if (map.getZoom() < 13.0) return;
+
+      // Show sleek Location Inspector Popup instead of creating a synthetic game block
+      const popupHtml = `
+        <div style="display:flex; flex-direction:column; gap:6px; min-width:210px;">
+          <div style="font-size:10px; font-weight:700; color:var(--accent-cyan); text-transform:uppercase; letter-spacing:0.5px;">Location Inspector</div>
+          <div style="font-size:12px; font-weight:700; font-family:var(--font-mono);">${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E</div>
+          <div style="font-size:11px; color:var(--text-muted); line-height:1.45;">
+            Ambient: <strong style="color:var(--text-main);">${simParams.tAmb} °C</strong> · RH: <strong style="color:var(--text-main);">${simParams.rhAmb}%</strong><br>
+            Solar Irradiance: <strong style="color:var(--accent-emerald);">${simParams.iSolar} W/m²</strong>
+          </div>
+          <div style="display:flex; gap:6px; margin-top:4px;">
+            <button id="btn-popup-scan" class="mode-btn" style="flex:1; padding:6px; text-align:center; font-size:11px; background:rgba(56,189,248,0.2); color:var(--accent-cyan); border-color:var(--accent-cyan);">
+              Scan Buildings Here
+            </button>
+            <button id="btn-popup-pin" class="mode-btn" style="flex:1; padding:6px; text-align:center; font-size:11px; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
+              Pin Landmark
+            </button>
+          </div>
+        </div>
+      `;
+
+      activeMapPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: "270px" })
+        .setLngLat([lng, lat])
+        .setHTML(popupHtml)
+        .addTo(map);
+
+      setTimeout(() => {
+        const scanBtn = document.getElementById("btn-popup-scan");
+        if (scanBtn) {
+          scanBtn.addEventListener("click", () => {
+            if (activeMapPopup) activeMapPopup.remove();
+            lastAnalyzedCenterKey = "";
+            smartAnalyzeViewport();
+          });
+        }
+        const pinBtn = document.getElementById("btn-popup-pin");
+        if (pinBtn) {
+          pinBtn.addEventListener("click", () => {
+            if (activeMapPopup) activeMapPopup.remove();
+            if (window._openCommunityModalAt) {
+              window._openCommunityModalAt(lat, lng);
+            }
+          });
+        }
+      }, 50);
     });
 
     map.on("mouseenter", "bhubaneswar-3d-buildings", () => {
@@ -809,9 +870,9 @@ document.addEventListener("DOMContentLoaded", () => {
     refreshCityMetrics();
     applyBasemapMode(activeBasemap);
     updateSolarSunLight(simParams.solarHour);
-
-    // Immediately stream dense real 3D Overture buildings for downtown Bhubaneswar (~130 ms)
-    loadViewportBuildings([85.8270, 20.2855, 85.8360, 20.2935], "Bhubaneswar Core (Live Overture)", "overture");
+    if (guidePill) {
+      guidePill.textContent = "Crystal-Clean World Map · Zoom into any neighborhood (14.5+) to inspect live house albedo";
+    }
   });
 
   // --- 6. Building Inspector Drawer & Live Satellite Calibration ---
@@ -824,6 +885,9 @@ document.addEventListener("DOMContentLoaded", () => {
     selectedBuildingId = null;
     if (map.getLayer("bhubaneswar-highlight")) {
       map.setFilter("bhubaneswar-highlight", ["==", ["get", "building_id"], ""]);
+    }
+    if (map.getLayer("bhubaneswar-highlight-border")) {
+      map.setFilter("bhubaneswar-highlight-border", ["==", ["get", "building_id"], ""]);
     }
   });
 
@@ -960,6 +1024,19 @@ document.addEventListener("DOMContentLoaded", () => {
     selectedBuildingId = props.building_id;
     if (map.getLayer("bhubaneswar-highlight")) {
       map.setFilter("bhubaneswar-highlight", ["==", ["get", "building_id"], props.building_id]);
+    }
+    if (map.getLayer("bhubaneswar-highlight-border")) {
+      map.setFilter("bhubaneswar-highlight-border", ["==", ["get", "building_id"], props.building_id]);
+    }
+    if (centroidCoords && Array.isArray(centroidCoords) && centroidCoords.length === 2) {
+      map.easeTo({
+        center: centroidCoords,
+        zoom: Math.max(map.getZoom(), 18.8),
+        pitch: 64,
+        bearing: -24,
+        duration: 950,
+        essential: true
+      });
     }
 
     if (resetSatPreview) {
@@ -1387,9 +1464,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const zoom = map.getZoom();
     const label = cityLabel || pendingExploreLabel || `Area (${center.lat.toFixed(3)}, ${center.lng.toFixed(3)})`;
 
-    if (zoom < 13.8) {
+    if (zoom < 14.5) {
       if (guidePill) {
-        guidePill.textContent = "3D Globe Active · Click any city or zoom into ANY town/village (14+) to inspect houses";
+        guidePill.textContent = "Crystal-Clean World Map · Zoom into any neighborhood (14.5+) to inspect live house albedo";
       }
       return;
     }
@@ -1421,12 +1498,13 @@ document.addEventListener("DOMContentLoaded", () => {
       if (isOrbitalFlying) return;
       const zoom = map.getZoom();
       const c = map.getCenter();
-      if (zoom < 13.8) {
+      if (zoom < 14.5) {
         if (guidePill) {
-          guidePill.textContent = "3D Globe Active · Click any city or zoom into ANY town/village (14+) to inspect houses";
+          guidePill.textContent = "Crystal-Clean World Map · Zoom into any neighborhood (14.5+) to inspect live house albedo";
         }
         return;
       }
+      if (selectedBuildingId && zoom >= 18.0) return;
       const key = `${c.lat.toFixed(3)}_${c.lng.toFixed(3)}_${Math.round(zoom)}`;
       if (key === lastAnalyzedCenterKey) return;
       lastAnalyzedCenterKey = key;
@@ -1722,7 +1800,7 @@ document.addEventListener("DOMContentLoaded", () => {
     recalculateCRIMS();
   });
 
-  // --- 11. Export GeoJSON ---
+  // --- 11. Export GeoJSON & Municipal Work Orders (CSV) ---
   document.getElementById("btn-export").addEventListener("click", () => {
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(buildingsGeoJSON, null, 2));
     const downloadAnchor = document.createElement("a");
@@ -1732,6 +1810,161 @@ document.addEventListener("DOMContentLoaded", () => {
     downloadAnchor.click();
     downloadAnchor.remove();
   });
+
+  // --- 11b. Municipal Heat Inspector Triage Filters ---
+  const triageChips = {
+    risk: document.getElementById("btn-triage-risk"),
+    tin: document.getElementById("btn-triage-tin"),
+    concrete: document.getElementById("btn-triage-concrete"),
+    green: document.getElementById("btn-triage-green"),
+    reset: document.getElementById("btn-triage-reset"),
+  };
+
+  function applyTriageFilter(filterType) {
+    Object.values(triageChips).forEach(btn => { if (btn) btn.classList.remove("active"); });
+    if (!map.getLayer("bhubaneswar-3d-buildings")) return;
+
+    if (filterType === "risk") {
+      if (triageChips.risk) triageChips.risk.classList.add("active");
+      map.setFilter("bhubaneswar-3d-buildings", [">=", ["get", "t_wb_base"], 32.0]);
+      setStatus("Filtered view: Showing Dwellings facing Severe Indoor Wet-Bulb Heat Risk (Twb ≥ 32°C).");
+    } else if (filterType === "tin") {
+      if (triageChips.tin) triageChips.tin.classList.add("active");
+      map.setFilter("bhubaneswar-3d-buildings", ["==", ["get", "material"], "Corrugated Industrial Metal"]);
+      setStatus("Filtered view: Showing Uninsulated Corrugated Metal / Tin Roofs.");
+    } else if (filterType === "concrete") {
+      if (triageChips.concrete) triageChips.concrete.classList.add("active");
+      map.setFilter("bhubaneswar-3d-buildings", ["==", ["get", "material"], "Reinforced Concrete Slab"]);
+      setStatus("Filtered view: Showing High-Impact Flat Concrete Slabs.");
+    } else if (filterType === "green") {
+      if (triageChips.green) triageChips.green.classList.add("active");
+      map.setFilter("bhubaneswar-3d-buildings", ["==", ["get", "material"], "Green / Vegetated Roof"]);
+      setStatus("Filtered view: Showing Protected Living Green Roofs.");
+    } else {
+      if (triageChips.reset) triageChips.reset.classList.add("active");
+      map.setFilter("bhubaneswar-3d-buildings", null);
+      clearStatus();
+    }
+  }
+
+  if (triageChips.risk) triageChips.risk.addEventListener("click", () => applyTriageFilter("risk"));
+  if (triageChips.tin) triageChips.tin.addEventListener("click", () => applyTriageFilter("tin"));
+  if (triageChips.concrete) triageChips.concrete.addEventListener("click", () => applyTriageFilter("concrete"));
+  if (triageChips.green) triageChips.green.addEventListener("click", () => applyTriageFilter("green"));
+  if (triageChips.reset) triageChips.reset.addEventListener("click", () => applyTriageFilter("reset"));
+
+  // --- Export Municipal Field Work Orders (CSV) ---
+  const btnWorkOrders = document.getElementById("btn-export-workorders");
+  if (btnWorkOrders) {
+    btnWorkOrders.addEventListener("click", () => {
+      const features = buildingsGeoJSON.features || [];
+      if (features.length === 0) {
+        setStatus("No buildings loaded in viewport to export work orders.", true);
+        return;
+      }
+
+      const rows = [
+        [
+          "Building_ID",
+          "Building_Name",
+          "Typology",
+          "Substrate_Material",
+          "Roof_Area_m2",
+          "Current_Albedo",
+          "Target_Cool_Albedo",
+          "Approved_Intervention",
+          "Coating_Litres_Est",
+          "Est_Budget_USD",
+          "Indoor_Temp_Drop_C",
+          "WetBulb_Relief_C",
+          "Latitude",
+          "Longitude",
+          "Municipal_Status"
+        ]
+      ];
+
+      features.forEach(f => {
+        const p = f.properties || {};
+        const area = p.area_m2 || 100.0;
+        const litres = (area * 0.25).toFixed(1);
+        const cost = (area * 2.50).toFixed(2);
+
+        let coords = [0, 0];
+        if (f.geometry && f.geometry.coordinates) {
+          const ring = f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : f.geometry.coordinates[0][0];
+          if (ring && ring.length > 0) {
+            coords = ring[0];
+          }
+        }
+
+        rows.push([
+          p.building_id || "",
+          `"${(p.name || "").replace(/"/g, '""')}"`,
+          p.typology || "",
+          `"${(p.material || "").replace(/"/g, '""')}"`,
+          area.toFixed(1),
+          (p.albedo_base || 0.22).toFixed(2),
+          (p.albedo_cool || 0.72).toFixed(2),
+          `"${(p.recommended_intervention || "").replace(/"/g, '""')}"`,
+          litres,
+          cost,
+          (p.relief_t_in || 0.0).toFixed(1),
+          (p.relief_t_wb || 0.0).toFixed(1),
+          coords[1].toFixed(5),
+          coords[0].toFixed(5),
+          `"${(p.action_type || "Coating Approved").replace(/"/g, '""')}"`
+        ]);
+      });
+
+      const csvContent = "data:text/csv;charset=utf-8," + rows.map(r => r.join(",")).join("\n");
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement("a");
+      link.setAttribute("href", encodedUri);
+      link.setAttribute("download", "openalbedo_municipal_work_orders.csv");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setStatus(`Exported ${features.length} Municipal Work Orders to openalbedo_municipal_work_orders.csv.`);
+      setTimeout(clearStatus, 5000);
+    });
+  }
+
+  // --- Right Drawer Inspector Actions ---
+  const btnDrawerApprove = document.getElementById("btn-drawer-approve");
+  const btnDrawerWorkOrder = document.getElementById("btn-drawer-workorder");
+
+  if (btnDrawerApprove) {
+    btnDrawerApprove.addEventListener("click", () => {
+      if (!selectedBuildingId) return;
+      btnDrawerApprove.style.background = "rgba(16,185,129,0.45)";
+      btnDrawerApprove.textContent = "✓ Subsidy Approved";
+      setStatus(`✓ Approved Municipal Cool Roof Subsidy & Paint Allowance for ${selectedBuildingId}.`);
+      setTimeout(() => {
+        btnDrawerApprove.style.background = "rgba(16,185,129,0.2)";
+        btnDrawerApprove.textContent = "✓ Approve Subsidy";
+      }, 3500);
+    });
+  }
+
+  if (btnDrawerWorkOrder) {
+    btnDrawerWorkOrder.addEventListener("click", () => {
+      if (!selectedBuildingId) return;
+      const feat = buildingsGeoJSON.features.find(f => f.properties.building_id === selectedBuildingId);
+      if (!feat) return;
+      const p = feat.properties || {};
+      alert(
+        `MUNICIPAL WORK ORDER · ${p.building_id}\n` +
+        `----------------------------------------\n` +
+        `Parcel Name: ${p.name}\n` +
+        `Substrate: ${p.material}\n` +
+        `Roof Area: ${p.area_m2} m²\n` +
+        `Approved Coating: ${p.recommended_intervention}\n` +
+        `Coating Volume Needed: ${(p.area_m2 * 0.25).toFixed(1)} Litres\n` +
+        `Expected Indoor Relief: -${p.relief_t_in} °C Dry-Bulb / -${p.relief_t_wb} °C Wet-Bulb\n` +
+        `Action Rationale: ${p.action_rationale}`
+      );
+    });
+  }
 
   // --- 12. BYO Google Earth Engine Exporter Modal ---
   const geeModal = document.getElementById("gee-modal");

@@ -54,7 +54,8 @@ def normalize_patch_tensor(rgb_image: np.ndarray) -> np.ndarray:
     chw = np.transpose(scaled, (2, 0, 1))
 
     # Z-score normalization
-    return (chw - IMAGENET_MEAN) / IMAGENET_STD
+    norm = (chw - IMAGENET_MEAN) / IMAGENET_STD
+    return np.nan_to_num(norm, nan=0.0, posinf=3.0, neginf=-3.0)
 
 
 def compute_standardized_bounding_box(
@@ -106,27 +107,32 @@ def extract_standardized_patch(
             img_arr = np.asarray(image_source.convert("RGB"), dtype=np.uint8)
         else:
             arr = np.asarray(image_source)
-            if np.issubdtype(arr.dtype, np.floating):
-                max_val = float(np.nanmax(arr)) if arr.size else 0.0
-                scale = 255.0 if max_val <= 1.0 else 1.0
-                arr = np.clip(np.nan_to_num(arr, nan=0.0) * scale, 0.0, 255.0).astype(np.uint8)
-            elif np.issubdtype(arr.dtype, np.integer) and arr.dtype != np.uint8:
-                max_val = int(np.max(arr)) if arr.size else 0
-                if max_val > 255:
-                    arr = np.clip((arr.astype(np.float32) / max(1, max_val)) * 255.0, 0, 255).astype(np.uint8)
+            if arr.size == 0:
+                img_arr = np.full((TARGET_PIXELS, TARGET_PIXELS, 3), 128, dtype=np.uint8)
+            else:
+                if np.issubdtype(arr.dtype, np.floating):
+                    max_val = float(np.nanmax(arr)) if arr.size else 0.0
+                    scale = 255.0 if max_val <= 1.0 else 1.0
+                    arr = np.clip(np.nan_to_num(arr, nan=0.0) * scale, 0.0, 255.0).astype(np.uint8)
+                elif np.issubdtype(arr.dtype, np.integer) and arr.dtype != np.uint8:
+                    max_val = int(np.max(arr)) if arr.size else 0
+                    if max_val > 255:
+                        arr = np.clip((arr.astype(np.float32) / max(1, max_val)) * 255.0, 0, 255).astype(np.uint8)
+                    else:
+                        arr = np.clip(arr, 0, 255).astype(np.uint8)
                 else:
-                    arr = np.clip(arr, 0, 255).astype(np.uint8)
-            else:
-                arr = arr.astype(np.uint8)
+                    arr = arr.astype(np.uint8)
 
-            if arr.ndim == 2:
-                img_arr = np.repeat(arr[:, :, None], 3, axis=2)
-            elif arr.ndim == 3 and arr.shape[2] == 4:
-                img_arr = arr[:, :, :3]
-            elif arr.ndim == 3 and arr.shape[2] == 1:
-                img_arr = np.repeat(arr, 3, axis=2)
-            else:
-                img_arr = arr
+                if arr.ndim == 2:
+                    img_arr = np.repeat(arr[:, :, None], 3, axis=2)
+                elif arr.ndim == 3 and arr.shape[2] >= 3:
+                    img_arr = arr[:, :, :3]
+                elif arr.ndim == 3 and arr.shape[2] == 1:
+                    img_arr = np.repeat(arr, 3, axis=2)
+                elif arr.ndim == 3 and arr.shape[2] == 2:
+                    img_arr = np.concatenate([arr, arr[:, :, :1]], axis=2)
+                else:
+                    img_arr = arr
 
         # Resize to fixed receptive field of 256 x 256
         if img_arr.shape[:2] != (TARGET_PIXELS, TARGET_PIXELS):

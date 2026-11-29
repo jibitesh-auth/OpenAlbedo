@@ -111,27 +111,31 @@ def _read_single_band_window(args: Tuple[str, str, Tuple[float, float, float, fl
     from rasterio.enums import Resampling
 
     min_lon, min_lat, max_lon, max_lat = bbox_wgs84
-    with rasterio.Env(
-        GDAL_HTTP_TIMEOUT="10",
-        GDAL_HTTP_MAX_RETRY="2",
-        GDAL_HTTP_RETRY_DELAY="0.3",
-        GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
-        CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.TIF",
-    ):
-        with rasterio.open(href) as src:
-            left, bottom, right, top = transform_bounds(
-                "EPSG:4326", src.crs, min_lon, min_lat, max_lon, max_lat
-            )
-            win = from_bounds(left, bottom, right, top, transform=src.transform)
-            arr = src.read(
-                1,
-                window=win,
-                out_shape=out_shape,
-                resampling=Resampling.bilinear,
-                boundless=True,
-                fill_value=0,
-            ).astype(np.float64)
-            return key, np.clip(arr / 10000.0, 0.0, 1.0)
+    try:
+        with rasterio.Env(
+            GDAL_HTTP_TIMEOUT="10",
+            GDAL_HTTP_MAX_RETRY="2",
+            GDAL_HTTP_RETRY_DELAY="0.3",
+            GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+            CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.TIF",
+        ):
+            with rasterio.open(href) as src:
+                left, bottom, right, top = transform_bounds(
+                    "EPSG:4326", src.crs, min_lon, min_lat, max_lon, max_lat
+                )
+                win = from_bounds(left, bottom, right, top, transform=src.transform)
+                arr = src.read(
+                    1,
+                    window=win,
+                    out_shape=out_shape,
+                    resampling=Resampling.bilinear,
+                    boundless=True,
+                    fill_value=0,
+                ).astype(np.float64)
+                arr = np.nan_to_num(arr / 10000.0, nan=0.0, posinf=1.0, neginf=0.0)
+                return key, np.clip(arr, 0.0, 1.0)
+    except Exception:
+        return key, np.zeros(out_shape, dtype=np.float64)
 
 
 def read_sentinel2_cog_window(
@@ -288,6 +292,9 @@ class LiveSatelliteFusionEngine:
         span_lon = max(1e-6, max_lon - min_lon)
         span_lat = max(1e-6, max_lat - min_lat)
         for lon, lat in centroids:
+            if not (math.isfinite(lon) and math.isfinite(lat)):
+                sampled.append(None)
+                continue
             col = int(np.clip(round(((lon - min_lon) / span_lon) * (w_px - 1)), 0, w_px - 1))
             row = int(np.clip(round(((max_lat - lat) / span_lat) * (h_px - 1)), 0, h_px - 1))
             val = float(grid[row, col])
@@ -350,17 +357,22 @@ class LiveSatelliteFusionEngine:
             size_px=256,
         )
         shadow_mask = detect_rayleigh_shadows(blue_band=b_lin, red_band=r_lin, tau_shadow=0.15)
-        core_shadows = shadow_mask[core_mask]
+        core_shadows = shadow_mask[core_mask] if np.any(core_mask) else shadow_mask.ravel()
         shadow_fraction = float(np.mean(core_shadows)) if core_shadows.size > 0 else 0.0
 
         lit_core = core_mask & (shadow_mask < 0.5)
-        sample_mask = lit_core if np.any(lit_core) else core_mask
-        uncal_lum = float(np.median(h_linear[sample_mask]))
+        if np.any(lit_core):
+            sample_mask = lit_core
+        elif np.any(core_mask):
+            sample_mask = core_mask
+        else:
+            sample_mask = np.ones((256, 256), dtype=bool)
+
+        uncal_lum = float(np.median(h_linear[sample_mask])) if np.any(sample_mask) else float(np.median(h_linear))
 
         # Sentinel-2 L2A CARE lookup & COG window calibration
         s2_care_map: Optional[np.ndarray] = None
         scenes_used: List[Dict[str, Any]] = []
-        diag_note = ""
 
         if attempt_sentinel2_cog:
             end_dt = datetime.fromisoformat(reference_date) if reference_date else datetime.now(timezone.utc)
@@ -415,8 +427,11 @@ class LiveSatelliteFusionEngine:
                 red_band=r_lin,
                 kernel=kc,
             )
-            calibrated_albedo = float(np.clip(np.median(calibrated_map[sample_mask]), 0.05, 0.92))
-            s2_care_scalar = float(np.median(s2_care_map[core_mask]))
+            cal_sub = calibrated_map[sample_mask] if np.any(sample_mask) else calibrated_map.ravel()
+            calibrated_albedo = float(np.clip(np.median(cal_sub), 0.05, 0.92))
+            
+            s2_sub = s2_care_map[core_mask] if np.any(core_mask) else s2_care_map.ravel()
+            s2_care_scalar = float(np.median(s2_sub))
             cal_mode = "sentinel2_shcc_full"
             diag_note = f"Calibrated with {len(scenes_used)} Sentinel-2 L2A CARE pass(es) + 30cm ESRI SH-CC."
         else:

@@ -73,7 +73,9 @@ def erode_building_core(
         from shapely.affinity import scale
 
         centroid = poly.centroid
-        m_lon, m_lat = _wgs84_meters_per_degree(centroid.y)
+        m_lon_raw, m_lat_raw = _wgs84_meters_per_degree(centroid.y)
+        m_lon = max(1e-4, m_lon_raw)
+        m_lat = max(1e-4, m_lat_raw)
         local_metric = scale(poly, xfact=m_lon, yfact=m_lat, origin=(centroid.x, centroid.y))
         eroded_m = local_metric.buffer(-erosion_distance_meters)
         if eroded_m.is_empty:
@@ -103,11 +105,21 @@ def get_pole_of_inaccessibility(
     if poly is None or poly.is_empty:
         raise ValueError("Cannot calculate Pole of Inaccessibility on empty polygon.")
 
+    if not poly.is_valid:
+        poly = _extract_largest_polygon(poly.buffer(0))
+        if poly is None or poly.is_empty:
+            centroid = polygon.centroid
+            return float(centroid.x), float(centroid.y)
+
     tol = max(1e-7, float(precision))
     if is_wgs84_polygon(poly):
         tol = max(1e-7, tol / 111320.0)
-    label_point = polylabel(poly, tolerance=tol)
-    return float(label_point.x), float(label_point.y)
+    try:
+        label_point = polylabel(poly, tolerance=tol)
+        return float(label_point.x), float(label_point.y)
+    except Exception:
+        centroid = poly.centroid
+        return float(centroid.x), float(centroid.y)
 
 
 def calculate_sky_view_factor(
@@ -121,12 +133,17 @@ def calculate_sky_view_factor(
     Measures fraction of open sky hemisphere visible from the street center.
     Values range from 0.0 (infinitely deep canyon) to 1.0 (unobstructed flat terrain).
     """
-    if street_width_meters <= 0:
+    safe_width = float(street_width_meters) if math.isfinite(float(street_width_meters or 0.0)) else 14.0
+    safe_height = float(building_height_meters) if math.isfinite(float(building_height_meters or 0.0)) else 6.0
+
+    if safe_width <= 0:
         return 0.0
-    if building_height_meters <= 0:
+    if safe_height <= 0:
         return 1.0
 
-    aspect_ratio = (2.0 * building_height_meters) / street_width_meters
+    aspect_ratio = (2.0 * safe_height) / safe_width
+    if not math.isfinite(aspect_ratio):
+        return 0.0
     theta = math.atan(aspect_ratio)
     return float(math.cos(theta))
 
@@ -187,13 +204,19 @@ def lambertian_tilt_correction(
     - diffuse_fraction (I): Skylight diffuse irradiance ratio (~0.15)
     - k: Vertical zenith unit vector [0, 0, 1]
     """
-    n_norm = float(np.linalg.norm(normal_vector))
-    s_norm = float(np.linalg.norm(solar_vector))
-    if n_norm <= 1e-12 or s_norm <= 1e-12:
-        return float(max(0.0, min(1.0, alpha_image)))
+    safe_alpha = max(0.0, min(1.0, float(alpha_image))) if math.isfinite(float(alpha_image or 0.0)) else 0.20
+    n_arr = np.asarray(normal_vector, dtype=np.float64).ravel()
+    s_arr = np.asarray(solar_vector, dtype=np.float64).ravel()
+    if n_arr.size < 3 or s_arr.size < 3:
+        return float(safe_alpha)
 
-    n = np.asarray(normal_vector, dtype=np.float64) / n_norm
-    s = np.asarray(solar_vector, dtype=np.float64) / s_norm
+    n_norm = float(np.linalg.norm(n_arr[:3]))
+    s_norm = float(np.linalg.norm(s_arr[:3]))
+    if n_norm <= 1e-12 or s_norm <= 1e-12:
+        return float(safe_alpha)
+
+    n = n_arr[:3] / n_norm
+    s = s_arr[:3] / s_norm
     k = np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
     # Surface tilt (zenith angle gamma)
@@ -210,9 +233,9 @@ def lambertian_tilt_correction(
     sloped_flux = direct_fraction * n_dot_s + diffuse_fraction * sky_fraction
 
     if sloped_flux <= 1e-4:
-        return float(max(0.0, min(1.0, alpha_image)))
+        return float(safe_alpha)
 
-    corrected = alpha_image * (horizontal_flux / sloped_flux)
+    corrected = safe_alpha * (horizontal_flux / sloped_flux)
     return float(max(0.0, min(1.0, corrected)))
 
 
@@ -225,7 +248,9 @@ def is_wgs84_polygon(polygon: Polygon) -> bool:
         return False
     minx, miny, maxx, maxy = polygon.bounds
     within_lon_lat = (-180.0 <= minx <= 180.0) and (-180.0 <= maxx <= 180.0) and (-90.0 <= miny <= 90.0) and (-90.0 <= maxy <= 90.0)
-    return within_lon_lat and polygon.area < 0.05
+    span_x = abs(maxx - minx)
+    span_y = abs(maxy - miny)
+    return within_lon_lat and (polygon.area < 0.05 or (span_x < 2.0 and span_y < 2.0 and polygon.area < 2.0))
 
 
 def compute_polygon_area_m2(polygon: Polygon) -> float:

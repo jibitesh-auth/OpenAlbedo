@@ -157,10 +157,11 @@ class OpenAlbedoPipeline:
         if roof_area <= 0:
             raise ValueError(f"Building '{building_id}' has zero or empty footprint area.")
 
+        sim_roof_area = max(1.0, roof_area)
         safe_height = max(2.4, float(height_m))
         story_height = safe_height if safe_height <= 3.5 else min(4.0, max(2.4, safe_height / max(1.0, round(safe_height / 3.0))))
-        scaled_a_floor = roof_area
-        scaled_a_wall = 4.0 * math.sqrt(roof_area) * story_height
+        scaled_a_floor = sim_roof_area
+        scaled_a_wall = 4.0 * math.sqrt(sim_roof_area) * story_height
 
         def _run_crims(albedo_val: float):
             return simulate_building_thermodynamics(
@@ -170,7 +171,7 @@ class OpenAlbedoPipeline:
                 rh_amb=rh_amb,
                 i_solar=i_solar,
                 cos_theta_z=effective_cos_theta_z,
-                a_roof=roof_area,
+                a_roof=sim_roof_area,
                 height=story_height,
                 a_wall=scaled_a_wall,
                 a_floor=scaled_a_floor,
@@ -194,7 +195,7 @@ class OpenAlbedoPipeline:
         effective_cool_area = roof_area * max(0.0, target_albedo - surface_albedo)
 
         # Equity score: Combines indoor wet-bulb exceedance with building roof area
-        equity_score = baseline_crims.delta_t_wb_in * math.sqrt(roof_area)
+        equity_score = max(0.0, float(baseline_crims.delta_t_wb_in)) * math.sqrt(roof_area)
 
         return BuildingAssessment(
             building_id=building_id,

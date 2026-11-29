@@ -612,7 +612,11 @@ class GlobalOSMClient:
             if elem.get("type") != "way" or "geometry" not in elem:
                 continue
 
-            coords = [(pt["lon"], pt["lat"]) for pt in elem["geometry"]]
+            coords = [
+                (float(pt["lon"]), float(pt["lat"]))
+                for pt in elem["geometry"]
+                if isinstance(pt, dict) and "lon" in pt and "lat" in pt
+            ]
             if len(coords) < 3:
                 continue
             if coords[0] != coords[-1]:

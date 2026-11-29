@@ -76,7 +76,13 @@ def cook_torrance_specular_brdf(
     tan_alpha = sin_alpha / cos_alpha
     m_sq = safe_roughness * safe_roughness
     d_exponent = -(tan_alpha * tan_alpha) / m_sq
-    d_distribution = (1.0 / (math.pi * m_sq * (cos_alpha ** 4))) * math.exp(d_exponent)
+    
+    # Safe order of evaluation prevents inf * 0.0 = NaN at grazing angles
+    denom_d = math.pi * m_sq * (cos_alpha ** 4)
+    if denom_d <= 1e-12 or d_exponent < -700.0:
+        d_distribution = 0.0
+    else:
+        d_distribution = math.exp(d_exponent) / denom_d
 
     safe_n = max(1.0, float(refractive_index_n))
     f0 = ((safe_n - 1.0) / (safe_n + 1.0)) ** 2
@@ -108,8 +114,10 @@ def invert_specular_glint(
     I_diffuse = max(0, I_obs - I_spec)
     alpha_surface = max(min_physical_albedo, alpha_base - I_spec)
     """
-    obs = max(0.0, float(observed_intensity))
-    base = max(0.0, min(1.0, float(alpha_base)))
+    safe_obs_val = float(observed_intensity) if math.isfinite(float(observed_intensity or 0.0)) else 0.20
+    safe_base_val = float(alpha_base) if math.isfinite(float(alpha_base or 0.0)) else 0.20
+    obs = max(0.0, safe_obs_val)
+    base = max(0.0, min(1.0, safe_base_val))
     n = _safe_unit(normal)
     l = _safe_unit(solar_vector)
     if n is None or l is None:
@@ -168,9 +176,18 @@ def compute_solar_position(
     Returns:
     (zenith_deg, azimuth_deg, solar_unit_vector)
     """
-    phi = math.radians(latitude_deg)
-    delta = math.radians(23.45 * math.sin(math.radians((360.0 / 365.0) * (day_of_year - 81))))
-    omega = math.radians(15.0 * (solar_hour - 12.0))
+    lat_val = float(latitude_deg) if math.isfinite(float(latitude_deg or 0.0)) else 20.29
+    safe_lat = max(-89.9, min(89.9, lat_val))
+    
+    day_val = float(day_of_year) if math.isfinite(float(day_of_year or 135.0)) else 135.0
+    safe_day = max(1, min(366, int(day_val)))
+    
+    sh_val = float(solar_hour) if math.isfinite(float(solar_hour or 14.0)) else 14.0
+    safe_hour = max(0.0, min(24.0, sh_val))
+    
+    phi = math.radians(safe_lat)
+    delta = math.radians(23.45 * math.sin(math.radians((360.0 / 365.0) * (safe_day - 81))))
+    omega = math.radians(15.0 * (safe_hour - 12.0))
 
     cos_theta_z = math.sin(phi) * math.sin(delta) + math.cos(phi) * math.cos(delta) * math.cos(omega)
     cos_theta_z = max(-1.0, min(1.0, cos_theta_z))

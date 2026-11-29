@@ -214,52 +214,55 @@ def download_overture_buildings_geoparquet(
         https_url = AZURE_OVERTURE_BASE + rel_key
 
         remote_file = _HTTPSeekableFile(https_url)
-        pf = pq.ParquetFile(remote_file)
+        try:
+            pf = pq.ParquetFile(remote_file)
 
-        # Row-group metadata pushdown on bbox struct statistics if present
-        matching_rgs = []
-        for rg_idx in range(pf.num_row_groups):
-            rg_meta = pf.metadata.row_group(rg_idx)
-            keep = True
-            for col_i in range(rg_meta.num_columns):
-                col_meta = rg_meta.column(col_i)
-                path = col_meta.path_in_schema
-                stats = col_meta.statistics
-                if stats is None or not stats.has_min_max:
-                    continue
-                if path == "bbox.xmin" and stats.min > max_lon:
-                    keep = False
-                    break
-                if path == "bbox.xmax" and stats.max < min_lon:
-                    keep = False
-                    break
-                if path == "bbox.ymin" and stats.min > max_lat:
-                    keep = False
-                    break
-                if path == "bbox.ymax" and stats.max < min_lat:
-                    keep = False
-                    break
-            if keep:
-                matching_rgs.append(rg_idx)
+            # Row-group metadata pushdown on bbox struct statistics if present
+            matching_rgs = []
+            for rg_idx in range(pf.num_row_groups):
+                rg_meta = pf.metadata.row_group(rg_idx)
+                keep = True
+                for col_i in range(rg_meta.num_columns):
+                    col_meta = rg_meta.column(col_i)
+                    path = col_meta.path_in_schema
+                    stats = col_meta.statistics
+                    if stats is None or not stats.has_min_max:
+                        continue
+                    if path == "bbox.xmin" and stats.min > max_lon:
+                        keep = False
+                        break
+                    if path == "bbox.xmax" and stats.max < min_lon:
+                        keep = False
+                        break
+                    if path == "bbox.ymin" and stats.min > max_lat:
+                        keep = False
+                        break
+                    if path == "bbox.ymax" and stats.max < min_lat:
+                        keep = False
+                        break
+                if keep:
+                    matching_rgs.append(rg_idx)
 
-        for rg_idx in matching_rgs:
-            tbl = pf.read_row_group(rg_idx, columns=cols)
-            bbox_col = tbl["bbox"]
-            xmin_arr = pc.struct_field(bbox_col, "xmin")
-            xmax_arr = pc.struct_field(bbox_col, "xmax")
-            ymin_arr = pc.struct_field(bbox_col, "ymin")
-            ymax_arr = pc.struct_field(bbox_col, "ymax")
+            for rg_idx in matching_rgs:
+                tbl = pf.read_row_group(rg_idx, columns=cols)
+                bbox_col = tbl["bbox"]
+                xmin_arr = pc.struct_field(bbox_col, "xmin")
+                xmax_arr = pc.struct_field(bbox_col, "xmax")
+                ymin_arr = pc.struct_field(bbox_col, "ymin")
+                ymax_arr = pc.struct_field(bbox_col, "ymax")
 
-            mask = pc.and_(
-                pc.and_(pc.greater_equal(xmin_arr, min_lon), pc.less_equal(xmax_arr, max_lon)),
-                pc.and_(pc.greater_equal(ymin_arr, min_lat), pc.less_equal(ymax_arr, max_lat)),
-            )
-            sub = tbl.filter(mask)
-            if sub.num_rows > 0:
-                filtered_tables.append(sub)
-                total_collected += sub.num_rows
-                if limit and total_collected >= limit:
-                    break
+                mask = pc.and_(
+                    pc.and_(pc.greater_equal(xmin_arr, min_lon), pc.less_equal(xmax_arr, max_lon)),
+                    pc.and_(pc.greater_equal(ymin_arr, min_lat), pc.less_equal(ymax_arr, max_lat)),
+                )
+                sub = tbl.filter(mask)
+                if sub.num_rows > 0:
+                    filtered_tables.append(sub)
+                    total_collected += sub.num_rows
+                    if limit and total_collected >= limit:
+                        break
+        finally:
+            remote_file.close()
         if limit and total_collected >= limit:
             break
 
@@ -289,7 +292,7 @@ def download_overture_buildings_geoparquet(
     # Exact geodesic polygon area in m2 via Shapely vectorized from WKB + WGS84 lat scaling
     wkb_list = combined["geometry"].to_pylist()
     geoms = from_wkb(wkb_list)
-    areas_deg2 = np.array([g.area for g in geoms], dtype=np.float64)
+    areas_deg2 = np.array([(g.area if g is not None else 0.0) for g in geoms], dtype=np.float64)
     lat_rad = np.radians(centroid_lat)
     m_per_lat = 111132.92 - 559.82 * np.cos(2.0 * lat_rad) + 1.175 * np.cos(4.0 * lat_rad)
     m_per_lon = 111412.84 * np.cos(lat_rad) - 93.5 * np.cos(3.0 * lat_rad)
@@ -949,49 +952,53 @@ def fetch_remote_overture_footprints(
     for s3_path in files:
         rel_key = s3_path.split("overturemaps-us-west-2/", 1)[1]
         url = AZURE_OVERTURE_BASE + rel_key
-        seekable = _HTTPSeekableFile(url, timeout=20)
         try:
-            pf = pq.ParquetFile(seekable)
+            seekable = _HTTPSeekableFile(url, timeout=20)
+            try:
+                pf = pq.ParquetFile(seekable)
 
-            for rg_i in range(pf.num_row_groups):
-                rg = pf.metadata.row_group(rg_i)
-                keep = True
-                for ci in range(rg.num_columns):
-                    cm = rg.column(ci)
-                    st = cm.statistics
-                    if not st or not st.has_min_max:
+                for rg_i in range(pf.num_row_groups):
+                    rg = pf.metadata.row_group(rg_i)
+                    keep = True
+                    for ci in range(rg.num_columns):
+                        cm = rg.column(ci)
+                        st = cm.statistics
+                        if not st or not st.has_min_max:
+                            continue
+                        if cm.path_in_schema == "bbox.xmin" and st.min > max_lon:
+                            keep = False; break
+                        if cm.path_in_schema == "bbox.xmax" and st.max < min_lon:
+                            keep = False; break
+                        if cm.path_in_schema == "bbox.ymin" and st.min > max_lat:
+                            keep = False; break
+                        if cm.path_in_schema == "bbox.ymax" and st.max < min_lat:
+                            keep = False; break
+                    if not keep:
                         continue
-                    if cm.path_in_schema == "bbox.xmin" and st.min > max_lon:
-                        keep = False; break
-                    if cm.path_in_schema == "bbox.xmax" and st.max < min_lon:
-                        keep = False; break
-                    if cm.path_in_schema == "bbox.ymin" and st.min > max_lat:
-                        keep = False; break
-                    if cm.path_in_schema == "bbox.ymax" and st.max < min_lat:
-                        keep = False; break
-                if not keep:
-                    continue
 
-                tbl = pf.read_row_group(rg_i, columns=cols)
-                bb = tbl["bbox"]
-                mask = pc.and_(
-                    pc.and_(
-                        pc.greater_equal(pc.struct_field(bb, "xmin"), min_lon),
-                        pc.less_equal(pc.struct_field(bb, "xmax"), max_lon),
-                    ),
-                    pc.and_(
-                        pc.greater_equal(pc.struct_field(bb, "ymin"), min_lat),
-                        pc.less_equal(pc.struct_field(bb, "ymax"), max_lat),
-                    ),
-                )
-                sub = tbl.filter(mask)
-                if sub.num_rows > 0:
-                    tables.append(sub)
-                    total += sub.num_rows
-                    if total >= max_buildings:
-                        break
-        finally:
-            seekable.close()
+                    tbl = pf.read_row_group(rg_i, columns=cols)
+                    bb = tbl["bbox"]
+                    mask = pc.and_(
+                        pc.and_(
+                            pc.greater_equal(pc.struct_field(bb, "xmin"), min_lon),
+                            pc.less_equal(pc.struct_field(bb, "xmax"), max_lon),
+                        ),
+                        pc.and_(
+                            pc.greater_equal(pc.struct_field(bb, "ymin"), min_lat),
+                            pc.less_equal(pc.struct_field(bb, "ymax"), max_lat),
+                        ),
+                    )
+                    sub = tbl.filter(mask)
+                    if sub.num_rows > 0:
+                        tables.append(sub)
+                        total += sub.num_rows
+                        if total >= max_buildings:
+                            break
+            finally:
+                seekable.close()
+        except Exception as exc:
+            logger.warning("Partition query failed for %s: %s", url, exc)
+            continue
         if total >= max_buildings:
             break
 

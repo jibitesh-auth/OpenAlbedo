@@ -144,3 +144,12 @@ def test_checkpoint_saving_and_loading(tmp_path):
     res = predictor.predict(building_polygon=poly)
     assert isinstance(res.material, RooftopMaterial)
     assert pytest.approx(sum(res.probabilities.values())) == 1.0
+
+
+def test_multispectral_6channel_patch_extraction():
+    """Verifies that 6-channel Sentinel-2 COG array is safely sliced to 3-channel RGB patch."""
+    poly = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    six_chan = np.random.randint(0, 255, (256, 256, 6), dtype=np.uint8)
+    res = extract_standardized_patch(poly, image_source=six_chan)
+    assert res.raw_rgb_uint8.shape == (256, 256, 3)
+    assert res.normalized_tensor.shape == (3, 256, 256)
