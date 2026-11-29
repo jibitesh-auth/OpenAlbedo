@@ -95,24 +95,24 @@ def infer_osm_building_attributes(tags: Dict[str, str]) -> Tuple[str, str, float
     # 3. Roof material inference with realistic weathering & material variance
     roof_mat_tag = tags.get("roof:material", "").lower()
     roof_colour = tags.get("roof:colour", "").lower()
-    tag_hash = (sum(ord(c) for c in (name + b_type)) + int(height_m * 10)) % 21 - 10
-    var_hash = tag_hash / 100.0  # Range [-0.10, +0.10]
+    tag_hash = (sum(ord(c) for c in (name + b_type)) + int(height_m * 17)) % 29 - 14
+    var_hash = tag_hash / 100.0  # Range [-0.14, +0.14]
 
     if "green" in roof_mat_tag or "grass" in roof_mat_tag or "vegetation" in roof_mat_tag:
         material = RooftopMaterial.GREEN_ROOF
-        est_albedo = max(0.15, min(0.25, 0.20 + var_hash * 0.4))
+        est_albedo = max(0.15, min(0.25, 0.20 + var_hash * 0.3))
     elif "metal" in roof_mat_tag or "zinc" in roof_mat_tag or "tin" in roof_mat_tag or b_type in {"warehouse", "industrial", "shed", "hut"}:
         material = RooftopMaterial.CORRUGATED_METAL
-        est_albedo = max(0.11, min(0.32, 0.19 + var_hash * 0.9))
+        est_albedo = max(0.12, min(0.30, 0.17 + var_hash * 0.9))
     elif "tile" in roof_mat_tag or "terracotta" in roof_mat_tag or "slate" in roof_mat_tag or b_type in {"house", "detached"}:
         material = RooftopMaterial.CLAY_TILE
-        est_albedo = max(0.18, min(0.42, 0.27 + var_hash * 1.2))
+        est_albedo = max(0.18, min(0.38, 0.28 + var_hash * 1.1))
     elif "membrane" in roof_mat_tag or "white" in roof_colour:
         material = RooftopMaterial.COOL_MEMBRANE
-        est_albedo = max(0.65, min(0.88, 0.72 + var_hash * 0.6))
+        est_albedo = max(0.55, min(0.85, 0.68 + var_hash * 0.8))
     else:
         material = RooftopMaterial.REINFORCED_CONCRETE
-        est_albedo = max(0.14, min(0.38, 0.23 + var_hash * 1.1))
+        est_albedo = max(0.13, min(0.38, 0.22 + var_hash * 1.2))
 
     # 4. Estimate representative corridor width
     street_width_m = 12.0 if height_m < 18.0 else 14.0

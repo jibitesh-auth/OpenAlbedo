@@ -230,14 +230,17 @@ document.addEventListener("DOMContentLoaded", () => {
       "interpolate",
       ["linear"],
       ["get", "albedo_base"],
-      0.12, "#dc2626",
-      0.17, "#ea580c",
+      0.12, "#b91c1c",
+      0.16, "#dc2626",
+      0.19, "#f97316",
       0.22, "#f59e0b",
-      0.27, "#eab308",
-      0.33, "#10b981",
-      0.42, "#06b6d4",
-      0.55, "#38bdf8",
-      0.72, "#ffffff"
+      0.25, "#84cc16",
+      0.28, "#10b981",
+      0.32, "#06b6d4",
+      0.38, "#0284c7",
+      0.48, "#38bdf8",
+      0.65, "#a855f7",
+      0.75, "#ffffff"
     ],
     material: [
       "match",
@@ -272,8 +275,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const legendConfigs = {
     albedo: {
       title: "Optical Albedo (α)",
-      gradient: "linear-gradient(to right, #dc2626, #ea580c, #f59e0b, #10b981, #06b6d4, #38bdf8, #ffffff)",
-      labels: ["0.12 (Dark)", "0.22", "0.33", "0.55", "0.72+ (Cool)"]
+      gradient: "linear-gradient(to right, #b91c1c, #dc2626, #f97316, #f59e0b, #84cc16, #10b981, #06b6d4, #38bdf8, #ffffff)",
+      labels: ["0.12 (Dark)", "0.19", "0.25", "0.32", "0.48+ (Cool)"]
     },
     material: {
       title: "Substrate CNN Classifier",
