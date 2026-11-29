@@ -611,3 +611,25 @@ def test_admin_moderation_dashboard_and_approve_reject(client, tmp_path, monkeyp
     del_res = client.delete(f"/api/v1/admin/community/places/{pid}", headers={"X-Admin-Key": "secret-admin-123"})
     assert del_res.status_code == 200
     assert len(store.list_places()["features"]) == 0
+
+
+def test_roi_building_api(client):
+    """Tests POST /api/v1/roi/building before/after cool-roof ROI calculation."""
+    payload = {
+        "building_id": "ROI_TEST_01",
+        "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+        "height_m": 4.0,
+        "street_width_m": 15.0,
+        "observed_albedo": 0.20,
+        "override_material": "Reinforced Concrete Slab",
+        "t_amb": 41.5,
+        "rh_amb": 55.0,
+        "i_solar": 920.0,
+        "ach": 3.0,
+    }
+    r = client.post("/api/v1/roi/building", json=payload)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["canyon_gate_passed"] is True
+    assert data["impact"]["indoor_temp_drop_c"] > 0.0
+    assert data["impact"]["estimated_annual_kwh_saved"] > 0.0

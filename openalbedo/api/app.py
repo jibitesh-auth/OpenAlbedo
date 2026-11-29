@@ -389,13 +389,14 @@ def building_cool_roof_roi(request: BuildingSimulationRequest) -> Dict[str, Any]
         ach=request.ach,
     )
 
-    target_albedo = 0.75
+    canyon_gate_passed = float(base.svf) >= 0.35
+    target_albedo = 0.75 if canyon_gate_passed else float(request.observed_albedo)
     retro = pipeline.evaluate_building(
         building_id=request.building_id,
         footprint_polygon=polygon,
         height_m=request.height_m,
         street_width_m=request.street_width_m,
-        observed_albedo=target_albedo if base.canyon_gate_passed else base.effective_albedo,
+        observed_albedo=target_albedo,
         override_material=override_mat,
         t_amb=request.t_amb,
         rh_amb=request.rh_amb,
@@ -403,24 +404,31 @@ def building_cool_roof_roi(request: BuildingSimulationRequest) -> Dict[str, Any]
         ach=request.ach,
     )
 
-    t_in_drop = round(max(0.0, float(base.t_in) - float(retro.t_in)), 2)
-    t_wb_drop = round(max(0.0, float(base.t_wb_in) - float(retro.t_wb_in)), 2)
-    kwh_saved = round(max(0.0, float(retro.effective_albedo) - float(base.effective_albedo)) * area_m2 * 180.0, 1)
+    base_resp = map_assessment_to_response(base, area_m2)
+    retro_resp = map_assessment_to_response(retro, area_m2)
+
+    t_in_drop = round(max(0.0, float(base_resp.indoor_dry_bulb_relief_c) - float(retro_resp.indoor_dry_bulb_relief_c)), 2)
+    t_wb_drop = round(max(0.0, float(base_resp.indoor_wet_bulb_relief_c) - float(retro_resp.indoor_wet_bulb_relief_c)), 2)
+    kwh_saved = round(max(0.0, target_albedo - float(request.observed_albedo)) * area_m2 * 180.0, 1)
 
     return {
         "building_id": request.building_id,
         "area_m2": round(area_m2, 2),
-        "canyon_gate_passed": bool(base.canyon_gate_passed),
-        "recommended_intervention": base.recommended_action,
+        "canyon_gate_passed": canyon_gate_passed,
+        "recommended_intervention": (
+            "Apply High-Albedo Cool-Roof Coating"
+            if canyon_gate_passed
+            else "Canyon Gate Blocked (SVF < 0.35): Use Terrace Garden or PV Pergola"
+        ),
         "baseline": {
-            "albedo": round(float(base.effective_albedo), 3),
-            "t_in_c": round(float(base.t_in), 2),
-            "t_wb_in_c": round(float(base.t_wb_in), 2),
+            "albedo": round(float(request.observed_albedo), 3),
+            "indoor_dry_bulb_relief_c": round(float(base_resp.indoor_dry_bulb_relief_c), 2),
+            "indoor_wet_bulb_relief_c": round(float(base_resp.indoor_wet_bulb_relief_c), 2),
         },
         "after_cool_roof": {
-            "albedo": round(float(retro.effective_albedo), 3),
-            "t_in_c": round(float(retro.t_in), 2),
-            "t_wb_in_c": round(float(retro.t_wb_in), 2),
+            "albedo": round(target_albedo, 3),
+            "indoor_dry_bulb_relief_c": round(float(retro_resp.indoor_dry_bulb_relief_c), 2),
+            "indoor_wet_bulb_relief_c": round(float(retro_resp.indoor_wet_bulb_relief_c), 2),
         },
         "impact": {
             "indoor_temp_drop_c": t_in_drop,
