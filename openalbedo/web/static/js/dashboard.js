@@ -673,7 +673,6 @@ document.addEventListener("DOMContentLoaded", () => {
       const bId = e.features[0].properties.building_id;
       const feat = buildingsGeoJSON.features.find(f => f.properties.building_id === bId) || e.features[0];
       selectBuilding(feat.properties, true, [e.lngLat.lng, e.lngLat.lat]);
-      runLiveCalibration(feat);
     });
 
     let activeMapPopup = null;
@@ -711,7 +710,6 @@ document.addEventListener("DOMContentLoaded", () => {
         const bId = (feat.properties && feat.properties.building_id) || `BLD_${feat.id || "001"}`;
         const foundFeat = buildingsGeoJSON.features.find(f => f.properties.building_id === bId) || feat;
         selectBuilding(foundFeat.properties || feat.properties, true, [lng, lat]);
-        if (foundFeat.geometry) runLiveCalibration(foundFeat);
         return;
       }
 
