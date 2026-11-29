@@ -2130,4 +2130,14 @@ document.addEventListener("DOMContentLoaded", () => {
       btnCommSave.textContent = "Save Live to OpenAlbedo Map";
     }
   });
+
+  // Sidebar Panel Collapse Toggle
+  const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
+  const sidebarPanel = document.getElementById("sidebar-panel");
+  if (btnToggleSidebar && sidebarPanel) {
+    btnToggleSidebar.addEventListener("click", () => {
+      sidebarPanel.classList.toggle("collapsed");
+      btnToggleSidebar.textContent = sidebarPanel.classList.contains("collapsed") ? "►" : "─";
+    });
+  }
 });
