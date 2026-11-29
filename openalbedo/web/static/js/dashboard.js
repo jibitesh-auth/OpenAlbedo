@@ -1083,6 +1083,34 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("drawer-coating").textContent = props.recommended_intervention;
     document.getElementById("drawer-rationale").textContent = props.action_rationale;
 
+    // 3-Tiered Actionable Intervention Calculation (Budget / Medium / Premium)
+    const areaM2 = Number(props.area_m2) || 50.0;
+    const tInBase = Number(props.t_in_base) || 57.8;
+
+    const t1Cost = Math.max(15, Math.round(areaM2 * 1.20));
+    const t1Relief = 8.5;
+    const t1Temp = Math.max(28.0, tInBase - t1Relief).toFixed(1);
+    const t1CostEl = document.getElementById("tier-1-cost");
+    const t1ReliefEl = document.getElementById("tier-1-relief");
+    if (t1CostEl) t1CostEl.textContent = `$${t1Cost} Total ($1.20/m²)`;
+    if (t1ReliefEl) t1ReliefEl.textContent = `Indoor Temp Drops to ${t1Temp} °C (-${t1Relief} °C)`;
+
+    const t2Cost = Math.max(45, Math.round(areaM2 * 3.50));
+    const t2Relief = 11.8;
+    const t2Temp = Math.max(26.0, tInBase - t2Relief).toFixed(1);
+    const t2CostEl = document.getElementById("tier-2-cost");
+    const t2ReliefEl = document.getElementById("tier-2-relief");
+    if (t2CostEl) t2CostEl.textContent = `$${t2Cost} Total ($3.50/m²)`;
+    if (t2ReliefEl) t2ReliefEl.textContent = `Indoor Temp Drops to ${t2Temp} °C (-${t2Relief} °C)`;
+
+    const t3Cost = Math.max(150, Math.round(areaM2 * 12.00));
+    const t3Relief = 14.6;
+    const t3Temp = Math.max(24.0, tInBase - t3Relief).toFixed(1);
+    const t3CostEl = document.getElementById("tier-3-cost");
+    const t3ReliefEl = document.getElementById("tier-3-relief");
+    if (t3CostEl) t3CostEl.textContent = `$${t3Cost} Total ($12.00/m²)`;
+    if (t3ReliefEl) t3ReliefEl.textContent = `Indoor Temp Drops to ${t3Temp} °C (-${t3Relief} °C) + Energy`;
+
     renderThermalCutaway(props);
     drawer.classList.add("open");
   }

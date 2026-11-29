@@ -312,6 +312,41 @@
       <div style="color:var(--text-muted); font-size:11px;" id="drawer-rationale">Unobstructed sky view allows direct space thermal dissipation.</div>
     </div>
 
+    <!-- 3-Tiered Actionable Interventions (Budget / Medium / Premium) -->
+    <div style="margin-top:10px;">
+      <div style="font-size:10.5px; font-weight:700; color:var(--accent-cyan); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px;">
+        Actionable Interventions (3 Tiers)
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <div class="tier-card" id="tier-1-card" style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(56,189,248,0.3);">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:11px; font-weight:700; color:#a7f3d0;">Tier 1: Cheap / Budget</span>
+            <span style="font-size:11px; font-weight:700; color:var(--accent-cyan);" id="tier-1-cost">$60 Total</span>
+          </div>
+          <div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;" id="tier-1-mat">2-Coat High-Reflective Elastomeric Paint (α = 0.72)</div>
+          <div style="font-size:10.5px; font-weight:600; color:#e0f2fe; margin-top:2px;" id="tier-1-relief">Indoor Temp Drops to 49.3 °C (-8.5 °C)</div>
+        </div>
+
+        <div class="tier-card" id="tier-2-card" style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(168,85,247,0.3);">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:11px; font-weight:700; color:#e9d5ff;">Tier 2: Medium / Best Value</span>
+            <span style="font-size:11px; font-weight:700; color:#a855f7;" id="tier-2-cost">$175 Total</span>
+          </div>
+          <div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;" id="tier-2-mat">Polyurethane High-SRI Barrier + China Mosaic (α = 0.82)</div>
+          <div style="font-size:10.5px; font-weight:600; color:#e0f2fe; margin-top:2px;" id="tier-2-relief">Indoor Temp Drops to 46.0 °C (-11.8 °C)</div>
+        </div>
+
+        <div class="tier-card" id="tier-3-card" style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(16,185,129,0.3);">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:11px; font-weight:700; color:#fef08a;">Tier 3: Premium / Maximum Relief</span>
+            <span style="font-size:11px; font-weight:700; color:var(--accent-emerald);" id="tier-3-cost">$600 Total</span>
+          </div>
+          <div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;" id="tier-3-mat">Bifacial Solar PV Pergola + Sedum Green Roof (α = 0.88)</div>
+          <div style="font-size:10.5px; font-weight:600; color:#e0f2fe; margin-top:2px;" id="tier-3-relief">Indoor Temp Drops to 43.2 °C (-14.6 °C) + Energy</div>
+        </div>
+      </div>
+    </div>
+
     <!-- Inside-Building Interactive Thermal X-Ray Cutaway Twin -->
     <div class="cutaway-card" id="thermal-cutaway-box">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -467,6 +502,6 @@
 
   <!-- Ingest Bhubaneswar Testbed Data & Global Controller -->
   <script src="/static/js/bhubaneswar_data.js?v=20"></script>
-  <script src="/static/js/dashboard.js?v=110"></script>
+  <script src="/static/js/dashboard.js?v=112"></script>
 </body>
 </html>
