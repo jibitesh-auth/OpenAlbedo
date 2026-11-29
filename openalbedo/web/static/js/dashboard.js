@@ -231,13 +231,14 @@ document.addEventListener("DOMContentLoaded", () => {
       ["linear"],
       ["get", "albedo_base"],
       0.08, "#d90429",
-      0.14, "#f77f00",
-      0.20, "#ffb703",
-      0.24, "#ffea00",
-      0.28, "#80b918",
-      0.34, "#55a630",
-      0.42, "#00b4d8",
-      0.55, "#023e8a",
+      0.14, "#ea580c",
+      0.18, "#f97316",
+      0.22, "#f59e0b",
+      0.26, "#84cc16",
+      0.30, "#10b981",
+      0.36, "#06b6d4",
+      0.45, "#0284c7",
+      0.58, "#38bdf8",
       0.72, "#ffffff"
     ],
     material: [
@@ -269,12 +270,12 @@ document.addEventListener("DOMContentLoaded", () => {
     ]
   };
 
-  // --- 3. Legend Configurations (Aligned with Google Earth Engine Heat Resilience Lab) ---
+  // --- 3. Legend Configurations (Continuous Multi-Spectral Thermal Scale) ---
   const legendConfigs = {
     albedo: {
-      title: "Rooftop albedo",
-      gradient: "linear-gradient(to right, #d90429 16%, #f77f00 16% 33%, #ffea00 33% 50%, #55a630 50% 66%, #00b4d8 66% 83%, #023e8a 83%)",
-      labels: ["0", ".10", ".20", ".30", ".40", ".50", ".60+"]
+      title: "Rooftop albedo (α)",
+      gradient: "linear-gradient(to right, #d90429, #ea580c, #f97316, #f59e0b, #84cc16, #10b981, #06b6d4, #0284c7, #38bdf8, #ffffff)",
+      labels: ["0.08", ".18", ".26", ".36", ".45", ".58", ".72+"]
     },
     material: {
       title: "Substrate CNN Classifier",

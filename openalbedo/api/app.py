@@ -1267,7 +1267,11 @@ def _evaluate_footprints_to_geojson(
                 arr = np.array(patch_img, dtype=np.float64) / 255.0
                 arr_lin = np.power(arr, 2.2)  # Inverse-sRGB gamma linearization
                 lum = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
-                val = float(np.clip(np.mean(lum), 0.06, 0.92))
+                # Solar zenith angle atmospheric gain correction
+                zen_deg, _, _ = compute_solar_position(pia.y, day_of_year, solar_hour)
+                cos_z = max(0.20, math.cos(math.radians(zen_deg)))
+                raw_val = float(np.mean(lum)) / cos_z
+                val = float(np.clip(raw_val, 0.06, 0.92))
                 return val, "ESRI 30cm Satellite Patch (Inverse-sRGB)"
         except Exception:
             pass
