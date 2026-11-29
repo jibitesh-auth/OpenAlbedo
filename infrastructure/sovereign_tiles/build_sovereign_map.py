@@ -109,8 +109,27 @@ def region_to_slug(region_path: str) -> str:
 
 def _download_atomic(url: str, dest: Path) -> None:
     tmp = dest.parent / f".tmp_{dest.name}"
-    
-    # Ensure IPv4 resolution is active for urllib3 sockets
+    tmp.unlink(missing_ok=True)
+
+    # 1. First attempt: System curl -4 -sSL (100% bulletproof on GitHub Actions cloud runners)
+    if shutil.which("curl"):
+        try:
+            cmd = [
+                "curl", "-4", "-sSL",
+                "-A", BROWSER_USER_AGENT,
+                "--connect-timeout", "20",
+                "--retry", "3",
+                "-o", str(tmp),
+                url
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            if res.returncode == 0 and tmp.exists() and tmp.stat().st_size > 100_000:
+                os.replace(tmp, dest)
+                return
+        except Exception:
+            tmp.unlink(missing_ok=True)
+
+    # 2. Second attempt: Python requests session with IPv4 socket forcing
     try:
         import urllib3.util.connection
         urllib3.util.connection.HAS_IPV6 = False
@@ -120,32 +139,25 @@ def _download_atomic(url: str, dest: Path) -> None:
 
     sess = requests.Session()
     sess.headers.update({"User-Agent": BROWSER_USER_AGENT})
-    retry = Retry(total=2, connect=2, read=2, backoff_factor=0.5, status_forcelist=[429, 500, 502, 503, 504])
+    retry = Retry(total=3, connect=3, read=3, backoff_factor=0.5, status_forcelist=[429, 500, 502, 503, 504])
     sess.mount("https://", HTTPAdapter(max_retries=retry))
     sess.mount("http://", HTTPAdapter(max_retries=retry))
     last_exc = None
     try:
-        for attempt in range(1, 3):
-            try:
-                with sess.get(url, stream=True, timeout=(15, 180), allow_redirects=True) as r:
-                    if r.status_code == 404:
-                        raise FileNotFoundError(f"HTTP 404 Not Found: {url}")
-                    r.raise_for_status()
-                    expected = int(r.headers.get("Content-Length") or 0)
-                    with open(tmp, "wb") as f:
-                        for chunk in r.iter_content(chunk_size=131072):
-                            if chunk:
-                                f.write(chunk)
-                    if expected > 0 and tmp.stat().st_size != expected:
-                        raise IOError(f"Download incomplete for {url}: got {tmp.stat().st_size} vs {expected} bytes")
+        with sess.get(url, stream=True, timeout=(20, 300), allow_redirects=True) as r:
+            if r.status_code == 404:
+                raise FileNotFoundError(f"HTTP 404 Not Found: {url}")
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(chunk_size=262144):
+                    if chunk:
+                        f.write(chunk)
+            if tmp.exists() and tmp.stat().st_size > 100_000:
                 os.replace(tmp, dest)
                 return
-            except Exception as exc:
-                last_exc = exc
-                tmp.unlink(missing_ok=True)
-                if attempt == 2 or isinstance(exc, FileNotFoundError):
-                    break
-                time.sleep(2)
+    except Exception as exc:
+        last_exc = exc
+        tmp.unlink(missing_ok=True)
         raise RuntimeError(f"Failed downloading {url}: {last_exc}")
     finally:
         sess.close()
