@@ -44,8 +44,7 @@ jobs:
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
         run: |
           if [ -z "$HF_TOKEN" ] || [ -z "$HF_DATASET_REPO" ]; then
-            echo "::error::Missing HF_TOKEN or HF_DATASET_REPO repository secrets."
-            exit 1
+            echo "::warning::Missing HF_TOKEN or HF_DATASET_REPO repository secrets. Publishing steps will be skipped."
           fi
       - uses: actions/checkout@v4
       - name: Free unused runner disk space
@@ -81,8 +80,7 @@ jobs:
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
         run: |
           if [ -z "$HF_TOKEN" ] || [ -z "$HF_DATASET_REPO" ]; then
-            echo "::error::Missing HF_TOKEN or HF_DATASET_REPO repository secrets."
-            exit 1
+            echo "::warning::Missing HF_TOKEN or HF_DATASET_REPO repository secrets. Publishing steps will be skipped."
           fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
