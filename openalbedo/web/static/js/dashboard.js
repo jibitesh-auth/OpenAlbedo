@@ -346,6 +346,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (map.getLayer("building")) map.setPaintProperty("building", "fill-opacity", 0.0);
     if (map.getLayer("building-3d")) map.setPaintProperty("building-3d", "fill-extrusion-opacity", 0.0);
 
+    if (map.getLayer("esri-street-layer")) map.setLayoutProperty("esri-street-layer", "visibility", visMap);
     if (map.getLayer("esri-satellite-layer")) map.setLayoutProperty("esri-satellite-layer", "visibility", visSat);
     if (map.getLayer("eox-s2cloudless-layer")) map.setLayoutProperty("eox-s2cloudless-layer", "visibility", visSat);
     ["ortho-usa-usgs-layer", "ortho-france-ign-layer", "ortho-nl-pdok-layer", "ortho-ch-swisstopo-layer"].forEach(lid => {
@@ -381,28 +382,29 @@ document.addEventListener("DOMContentLoaded", () => {
       map.setPaintProperty("background", "background-color", "#030816");
     }
 
-    // 1. OpenStreetMap fallback raster underneath Street 3D Map vectors (zero white flash)
-    if (!map.getSource("osm-raster")) {
-      map.addSource("osm-raster", {
+    // 1. High-Precision ESRI World Street Map Floor (100% complete global coverage, zero "Map data not available" boxes)
+    if (!map.getSource("esri-street")) {
+      map.addSource("esri-street", {
         type: "raster",
-        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tiles: [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
+        ],
         tileSize: 256,
-        maxzoom: 18,
-        attribution: "&copy; OpenStreetMap contributors"
+        maxzoom: 19,
+        attribution: "&copy; Esri, OpenStreetMap contributors"
       });
     }
-    if (!map.getLayer("osm-raster-floor")) {
+    if (!map.getLayer("esri-street-layer")) {
       map.addLayer(
         {
-          id: "osm-raster-floor",
+          id: "esri-street-layer",
           type: "raster",
-          source: "osm-raster",
-          layout: { visibility: "none" },
+          source: "esri-street",
           minzoom: 0,
           maxzoom: 22,
           paint: { "raster-fade-duration": 0 }
         },
-        layers.length > 1 ? layers[1].id : anchorId
+        anchorId
       );
     }
 
