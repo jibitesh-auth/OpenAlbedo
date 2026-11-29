@@ -12,7 +12,7 @@
   <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
 
   <!-- OpenAlbedo Apple / Google Minimalist Stylesheet -->
-  <link rel="stylesheet" href="/static/css/style.css?v=200">
+  <link rel="stylesheet" href="/static/css/style.css?v=210">
 </head>
 <body>
 
@@ -25,7 +25,7 @@
       <a href="/dashboard" style="display:flex; align-items:center; text-decoration:none;">
         <img src="/static/img/logo-wordmark-dark.png" alt="OpenAlbedo Logo" class="brand-logo-img">
       </a>
-      <span class="brand-badge" id="active-city-badge">🤗 Sovereign Map · Global Engine</span>
+      <span class="brand-badge" id="active-city-badge">Sovereign Map · Global Engine</span>
     </div>
 
     <!-- Integrated Search Pill Bar -->
@@ -39,7 +39,7 @@
 
     <div class="header-actions">
       <a href="https://huggingface.co/datasets/openalbedo/openalbedo-world-map" target="_blank" rel="noopener" class="nav-pill-btn" id="btn-hf-repo-link" title="Open Public Sovereign Vector Map Dataset on Hugging Face">
-        <span>🤗 HF Dataset</span>
+        <span>Hugging Face Dataset</span>
       </a>
 
       <button type="button" class="nav-pill-btn" id="btn-gee-modal" title="Generate Bring-Your-Own Google Earth Engine Script for Current Map Viewport" style="cursor:pointer;">
@@ -77,11 +77,11 @@
     <div style="margin-top:8px;">
       <div class="section-title"><span>Inspector Quick Triage</span></div>
       <div class="preset-grid">
-        <button class="preset-chip" id="btn-triage-risk">🚨 High Risk (Twb ≥ 32°C)</button>
-        <button class="preset-chip" id="btn-triage-tin">🏚️ Tin / Corrugated</button>
-        <button class="preset-chip" id="btn-triage-concrete">🏢 Concrete Slabs</button>
-        <button class="preset-chip" id="btn-triage-green">🌿 Living Green Roofs</button>
-        <button class="preset-chip active" id="btn-triage-reset">🔄 Show All</button>
+        <button class="preset-chip" id="btn-triage-risk">High Risk (Twb ≥ 32°C)</button>
+        <button class="preset-chip" id="btn-triage-tin">Corrugated Metal</button>
+        <button class="preset-chip" id="btn-triage-concrete">Concrete Slabs</button>
+        <button class="preset-chip" id="btn-triage-green">Green Roofs</button>
+        <button class="preset-chip active" id="btn-triage-reset">Show All</button>
       </div>
     </div>
 
@@ -128,11 +128,11 @@
     <!-- Municipal Actions -->
     <div style="display:flex; flex-direction:column; gap:6px; margin-top:10px;">
       <button class="mode-btn" id="btn-export-workorders" style="width:100%; text-align:center; background:linear-gradient(135deg, rgba(16,185,129,0.2), rgba(56,189,248,0.18)); color:#ecfdf5; border-color:var(--accent-emerald);">
-        📋 Export Municipal Work Orders (CSV)
+        Export Work Orders (CSV)
       </button>
       <div style="display:flex; gap:6px;">
         <button class="mode-btn" id="btn-pin-community" style="flex:1; text-align:center; background:rgba(16,185,129,0.16); color:#a7f3d0; border-color:rgba(16,185,129,0.45);">
-          + Pin Location
+          Pin Location
         </button>
         <button class="mode-btn" id="btn-export" style="flex:1; text-align:center; background:rgba(56,189,248,0.15); color:var(--accent-cyan); border-color:var(--accent-cyan);">
           Export GeoJSON
@@ -180,10 +180,10 @@
     <!-- Municipal Inspector Action Triggers -->
     <div style="display:flex; gap:6px; margin-top:4px;">
       <button class="mode-btn" id="btn-drawer-approve" style="flex:1; padding:7px; font-size:10.5px; text-align:center; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
-        ✓ Approve Subsidy
+        Approve Subsidy
       </button>
       <button class="mode-btn" id="btn-drawer-workorder" style="flex:1; padding:7px; font-size:10.5px; text-align:center; background:rgba(56,189,248,0.2); color:#e0f2fe; border-color:rgba(56,189,248,0.5);">
-        📋 Print Work Order
+        Print Work Order
       </button>
     </div>
 
@@ -329,6 +329,6 @@
   <!-- Offline Testbed GeoJSON -->
   <script src="/static/js/bhubaneswar_data.js"></script>
   <!-- Dashboard Script -->
-  <script src="/static/js/dashboard.js?v=200"></script>
+  <script src="/static/js/dashboard.js?v=210"></script>
 </body>
 </html>
