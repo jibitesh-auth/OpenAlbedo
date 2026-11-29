@@ -1306,7 +1306,8 @@ document.addEventListener("DOMContentLoaded", () => {
       setStatus(`Loaded ${geojson.features.length} buildings in ${cityLabel}${s2Info}.`);
       setTimeout(clearStatus, 4500);
     } catch (err) {
-      setStatus(`No cached buildings loaded (${err.message}) — click ANY house directly on Satellite 30cm to inspect live!`, true);
+      if (err && err.name === "AbortError") return;
+      setStatus("Click any building on the map to inspect its albedo & heat stress.", false);
     } finally {
       clearTimeout(timer);
       exploreInFlight = false;
