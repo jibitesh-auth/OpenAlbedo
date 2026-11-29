@@ -14,7 +14,7 @@ on:
       batch_size:
         description: "Number of global regions to compile per run (1-40, auto-expand mode)"
         required: false
-        default: "20"
+        default: "40"
         type: string
       region:
         description: "Geofabrik OSM region (used only when build_mode is single-region)"
@@ -40,7 +40,7 @@ jobs:
     steps:
       - name: Preflight secret check
         env:
-          HF_TOKEN: ${{ (github.actor == 'ankita-auth' && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ ((github.actor == 'ankita-auth' || (github.event_name == 'schedule' && (github.run_number % 2) == 0)) && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
         run: |
           if [ -z "$HF_TOKEN" ] || [ -z "$HF_DATASET_REPO" ]; then
@@ -64,7 +64,7 @@ jobs:
           gzip -f -9 data/openalbedo_geonames.db
       - name: Publish GeoNames DB to Hugging Face Dataset
         env:
-          HF_TOKEN: ${{ (github.actor == 'ankita-auth' && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ ((github.actor == 'ankita-auth' || (github.event_name == 'schedule' && (github.run_number % 2) == 0)) && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
         run: |
           python scripts/cloud_publish_hf.py --file data/openalbedo_geonames.db.gz --path-in-repo openalbedo_geonames.db.gz
@@ -77,7 +77,7 @@ jobs:
     steps:
       - name: Preflight secret check
         env:
-          HF_TOKEN: ${{ (github.actor == 'ankita-auth' && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ ((github.actor == 'ankita-auth' || (github.event_name == 'schedule' && (github.run_number % 2) == 0)) && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
         run: |
           if [ -z "$HF_TOKEN" ] || [ -z "$HF_DATASET_REPO" ]; then
@@ -92,11 +92,11 @@ jobs:
         run: pip install "requests>=2.31,<3.0" "huggingface_hub>=0.23,<1.0"
       - id: set-matrix
         env:
-          HF_TOKEN: ${{ (github.actor == 'ankita-auth' && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ ((github.actor == 'ankita-auth' || (github.event_name == 'schedule' && (github.run_number % 2) == 0)) && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
           BUILD_MODE: ${{ github.event.inputs.build_mode || 'auto-expand' }}
           SINGLE_REGION: ${{ github.event.inputs.region || 'asia/india/eastern-zone' }}
-          BATCH_SIZE: ${{ github.event.inputs.batch_size || '20' }}
+          BATCH_SIZE: ${{ github.event.inputs.batch_size || '40' }}
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, subprocess, sys
@@ -146,7 +146,7 @@ jobs:
           python infrastructure/sovereign_tiles/build_sovereign_map.py --region "${{ matrix.region }}" --execute
       - name: Publish Sovereign PMTiles to Hugging Face Dataset
         env:
-          HF_TOKEN: ${{ (github.actor == 'ankita-auth' && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ ((github.actor == 'ankita-auth' || (github.event_name == 'schedule' && (github.run_number % 2) == 0)) && secrets.HF_TOKEN_ANKITA) || secrets.HF_TOKEN }}
           HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
           MATRIX_REGION: ${{ matrix.region }}
         run: |

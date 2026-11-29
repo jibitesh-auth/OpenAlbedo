@@ -22,11 +22,12 @@ import socket
 import urllib3
 from urllib3.util.retry import Retry
 
-# Force IPv4 socket resolution on cloud runners where Geofabrik drops runner IPv6
+# Force process-wide IPv4 socket resolution on cloud runners where Geofabrik drops runner IPv6
 try:
-    import urllib3.util.connection
-    urllib3.util.connection.HAS_IPV6 = False
-    urllib3.util.connection.allowed_gai_family = lambda: socket.AF_INET
+    _orig_getaddrinfo = socket.getaddrinfo
+    def _getaddrinfo_ipv4_only(host, port, family=0, type=0, proto=0, flags=0):
+        return _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+    socket.getaddrinfo = _getaddrinfo_ipv4_only
 except Exception:
     pass
 
@@ -204,10 +205,8 @@ def main():
         mirrors = [
             pbf_url,
             pbf_url.replace("https://", "http://"),
-            f"http://download.geofabrik.de/{single_rel}",
             f"https://download.geofabrik.de/{single_rel}",
-            f"https://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{single_rel}",
-            f"http://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{single_rel}",
+            f"http://download.geofabrik.de/{single_rel}",
         ]
         unique_mirrors = []
         for m in mirrors:
