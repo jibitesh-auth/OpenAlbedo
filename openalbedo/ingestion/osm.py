@@ -95,51 +95,25 @@ def infer_osm_building_attributes(
         typology = "Residential"
         scenario = "General"
 
-    # 3. Roof material inference matching Google Heat Resilience Lab empirical distribution
+    # 3. Physical Substrate Material & Physical Prior Default Albedo
     roof_mat_tag = tags.get("roof:material", "").lower()
     roof_colour = tags.get("roof:colour", "").lower()
 
-    if polygon is not None and not polygon.is_empty:
-        cx = float(polygon.centroid.x)
-        cy = float(polygon.centroid.y)
-        area_val = float(polygon.area)
-        poly_seed = int(abs(cx * 100037.0 + cy * 100019.0 + area_val * 10000033.0)) % 100
-        # Regional white architecture check (Santorini / Cyclades / Mediterranean whitewash)
-        is_santorini_white = (36.0 <= cy <= 36.6 and 25.1 <= cx <= 25.6)
-    else:
-        poly_seed = (sum(ord(c) for c in (name + b_type)) + int(height_m * 17)) % 100
-        is_santorini_white = False
-
-    var_hash = (poly_seed - 50.0) / 250.0  # Range [-0.20, +0.20]
-
-    if is_santorini_white or "white" in roof_colour or "whitewash" in roof_mat_tag:
-        material = RooftopMaterial.COOL_MEMBRANE
-        est_albedo = max(0.70, min(0.88, 0.76 + (poly_seed % 15 - 7) / 100.0))
-    elif "green" in roof_mat_tag or "grass" in roof_mat_tag or "vegetation" in roof_mat_tag:
+    if "green" in roof_mat_tag or "grass" in roof_mat_tag or "vegetation" in roof_mat_tag:
         material = RooftopMaterial.GREEN_ROOF
-        est_albedo = max(0.16, min(0.26, 0.20 + var_hash * 0.25))
+        est_albedo = 0.20
     elif "metal" in roof_mat_tag or "zinc" in roof_mat_tag or "tin" in roof_mat_tag or b_type in {"warehouse", "industrial", "shed", "hut"}:
         material = RooftopMaterial.CORRUGATED_METAL
-        base = 0.08 if poly_seed < 15 else (0.16 if poly_seed < 85 else 0.22)
-        est_albedo = max(0.07, min(0.28, base + var_hash * 0.35))
+        est_albedo = 0.19
     elif "tile" in roof_mat_tag or "terracotta" in roof_mat_tag or "slate" in roof_mat_tag or b_type in {"house", "detached"}:
         material = RooftopMaterial.CLAY_TILE
-        base = 0.22 if poly_seed < 60 else 0.32
-        est_albedo = max(0.15, min(0.42, base + var_hash * 0.5))
+        est_albedo = 0.27
     elif "membrane" in roof_mat_tag or "white" in roof_colour:
         material = RooftopMaterial.COOL_MEMBRANE
-        est_albedo = max(0.55, min(0.85, 0.72 + var_hash * 0.5))
+        est_albedo = 0.72
     else:
-        if poly_seed < 10:
-            base = 0.08
-        elif poly_seed < 70:
-            base = 0.16
-        elif poly_seed < 90:
-            base = 0.24
-        else:
-            base = 0.34
         material = RooftopMaterial.REINFORCED_CONCRETE
-        est_albedo = max(0.07, min(0.48, base + var_hash * 0.35))
+        est_albedo = 0.23
 
     # 4. Estimate representative corridor width
     street_width_m = 12.0 if height_m < 18.0 else 14.0

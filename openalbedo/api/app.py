@@ -41,10 +41,11 @@ from openalbedo.api.schemas import (
     LiveCalibrationResponse,
     CommunityPlaceCreate,
 )
-from openalbedo.core.geometry import compute_polygon_area_m2, _extract_largest_polygon
+from openalbedo.core.geometry import compute_polygon_area_m2, _extract_largest_polygon, get_pole_of_inaccessibility
 from openalbedo.core.glint import compute_solar_position
 from openalbedo.engine.pipeline import OpenAlbedoPipeline, BuildingAssessment
 from openalbedo.engine.policy import screen_municipal_intervention
+from openalbedo.ingestion.basemap import ESRIBasemapStreamer
 from openalbedo.ingestion.community import CommunityMapStore
 from openalbedo.ingestion.fusion import LiveSatelliteFusionEngine
 from openalbedo.ingestion.gee import generate_sentinel2_gee_script
@@ -1245,6 +1246,7 @@ def _evaluate_footprints_to_geojson(
             s2_meta = {"available": False, "albedos": [None] * len(footprints)}
 
     s2_albedos = s2_meta.get("albedos", [])
+    basemap_streamer = ESRIBasemapStreamer()
 
     for idx, b in enumerate(footprints):
         area_m2 = compute_polygon_area_m2(b.polygon)
@@ -1252,8 +1254,32 @@ def _evaluate_footprints_to_geojson(
             continue
 
         s2_obs = s2_albedos[idx] if idx < len(s2_albedos) else None
-        obs_albedo = float(s2_obs) if s2_obs is not None else b.estimated_albedo
-        alb_source = "Sentinel-2 L2A Live" if s2_obs is not None else "Morphological Prior"
+
+        if s2_obs is not None:
+            obs_albedo = float(s2_obs)
+            alb_source = "Sentinel-2 L2A Live"
+        else:
+            # Direct 30cm ESRI optical imagery patch extraction at Pole of Inaccessibility (PIA)
+            try:
+                pia = get_pole_of_inaccessibility(b.polygon)
+                patch_img = basemap_streamer.fetch_centered_patch(
+                    center_lon=pia.x,
+                    center_lat=pia.y,
+                    patch_meters=min(60.0, max(20.0, math.sqrt(area_m2) * 1.2)),
+                    zoom=19,
+                )
+                if patch_img is not None:
+                    arr = np.array(patch_img, dtype=np.float64) / 255.0
+                    arr_lin = np.power(arr, 2.2)  # Inverse-sRGB gamma linearization
+                    lum = 0.2126 * arr_lin[:, :, 0] + 0.7152 * arr_lin[:, :, 1] + 0.0722 * arr_lin[:, :, 2]
+                    obs_albedo = float(np.clip(np.mean(lum), 0.06, 0.92))
+                    alb_source = "ESRI 30cm Satellite Patch (Inverse-sRGB)"
+                else:
+                    obs_albedo = b.estimated_albedo
+                    alb_source = "Morphological Prior (Uncalibrated)"
+            except Exception:
+                obs_albedo = b.estimated_albedo
+                alb_source = "Morphological Prior (Uncalibrated)"
 
         assessment = pipeline.evaluate_building(
             building_id=b.building_id,
