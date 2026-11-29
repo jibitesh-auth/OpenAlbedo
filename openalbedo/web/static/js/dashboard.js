@@ -335,15 +335,17 @@ document.addEventListener("DOMContentLoaded", () => {
     if (map.getLayer("building")) map.setPaintProperty("building", "fill-opacity", isSat ? 0.0 : 0.75);
     if (map.getLayer("building-3d")) map.setPaintProperty("building-3d", "fill-extrusion-opacity", 0.0);
 
-    if (map.getLayer("eox-s2cloudless-layer")) map.setLayoutProperty("eox-s2cloudless-layer", "visibility", visSat);
+    if (map.getLayer("google-satellite-layer")) map.setLayoutProperty("google-satellite-layer", "visibility", visSat);
     if (map.getLayer("esri-satellite-layer")) map.setLayoutProperty("esri-satellite-layer", "visibility", visSat);
+    if (map.getLayer("eox-s2cloudless-layer")) map.setLayoutProperty("eox-s2cloudless-layer", "visibility", visSat);
     ["ortho-usa-usgs-layer", "ortho-france-ign-layer", "ortho-nl-pdok-layer", "ortho-ch-swisstopo-layer"].forEach(lid => {
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", visSat);
     });
     if (map.getLayer("osm-raster-floor")) map.setLayoutProperty("osm-raster-floor", "visibility", visMap);
 
     if (map.getLayer("bhubaneswar-3d-buildings")) {
-      map.setPaintProperty("bhubaneswar-3d-buildings", "fill-extrusion-opacity", 0.90);
+      // In Satellite Mode: Use glassmorphic semi-transparency (0.42) so real rooftop textures, tiles, AC units, and solar panels are 100% visible through the thermal tint!
+      map.setPaintProperty("bhubaneswar-3d-buildings", "fill-extrusion-opacity", isSat ? 0.42 : 0.85);
     }
   }
 
@@ -420,7 +422,34 @@ document.addEventListener("DOMContentLoaded", () => {
       );
     }
 
-    // 3. Sharp Global ESRI / Maxar World Imagery (Zoom 0..19 -> stretched crisp to Zoom 22) right below Borders & Labels
+    // 3. Ultra-HD Google & ESRI 30cm Satellite Floor (Zoom 0..20 crisp sub-meter resolution)
+    if (!map.getSource("google-satellite")) {
+      map.addSource("google-satellite", {
+        type: "raster",
+        tiles: [
+          "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
+        ],
+        tileSize: 256,
+        maxzoom: 20,
+        attribution: "Imagery &copy; Google, Maxar"
+      });
+    }
+    if (!map.getLayer("google-satellite-layer")) {
+      map.addLayer(
+        {
+          id: "google-satellite-layer",
+          type: "raster",
+          source: "google-satellite",
+          minzoom: 0,
+          maxzoom: 22,
+          paint: {
+            "raster-fade-duration": 0
+          }
+        },
+        anchorId
+      );
+    }
+
     if (!map.getSource("esri-satellite")) {
       map.addSource("esri-satellite", {
         type: "raster",
@@ -428,7 +457,7 @@ document.addEventListener("DOMContentLoaded", () => {
           "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
         ],
         tileSize: 256,
-        maxzoom: 17,
+        maxzoom: 19,
         attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics"
       });
     }
