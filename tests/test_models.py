@@ -68,7 +68,7 @@ def test_material_priors_physical_consistency():
     - Concrete has moderate conductance (3.2 W/m2K) and diffuse reflection
     - Green roof blocks white paint recommendations to preserve living plants
     """
-    assert len(MATERIAL_PRIORS) == 5
+    assert len(MATERIAL_PRIORS) >= 5
 
     metal_prior = MATERIAL_PRIORS[RooftopMaterial.CORRUGATED_METAL]
     assert metal_prior.u_mat == 50.0

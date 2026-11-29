@@ -5,6 +5,7 @@ Defines strict type contracts for:
 1. Single parcel building simulation requests and responses
 2. Municipal batch portfolio evaluations (GeoJSON compatible)
 3. Cool-roof deployment scenario analysis (Scenarios I, II, III)
+4. Authentication, RBAC, Building Intelligence, Homeowner & Municipal APIs
 """
 
 from typing import List, Dict, Any, Optional
@@ -176,3 +177,130 @@ class CommunityPlaceCreate(BaseModel):
     lon: float = Field(..., ge=-180.0, le=180.0)
     roof_material: str = Field(default="", max_length=80)
     notes: str = Field(default="", max_length=240)
+    ground_albedo_measured: Optional[float] = Field(default=None, ge=0.01, le=1.0)
+    thermal_camera_temp_c: Optional[float] = Field(default=None, ge=-20.0, le=100.0)
+
+
+class RegisterHomeownerRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    full_name: str = Field(..., min_length=2, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    recovery_phrase: Optional[str] = Field(default=None, max_length=160)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+    portal_type: Optional[str] = Field(default=None, description="'homeowner' | 'municipal'")
+
+
+class BootstrapMunicipalAdminRequest(BaseModel):
+    admin_key: str = Field(..., min_length=1)
+    email: str = Field(..., min_length=5, max_length=160)
+    full_name: str = Field(..., min_length=2, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    department: str = Field(default="Bhubaneswar Municipal Corporation", max_length=140)
+    designation: str = Field(default="Municipal Administrator", max_length=100)
+    employee_id: str = Field(default="BMC-ADMIN-001", max_length=60)
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    department: Optional[str] = Field(default=None, max_length=140)
+    designation: Optional[str] = Field(default=None, max_length=100)
+    current_password: Optional[str] = Field(default=None)
+    new_password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
+class PasswordResetPhraseRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    recovery_phrase: str = Field(..., min_length=4, max_length=160)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    reset_token: str = Field(..., min_length=8, max_length=200)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class BuildingAnalyzeRequest(BaseModel):
+    t_amb: float = Field(default=41.5, ge=-40.0, le=65.0)
+    rh_amb: float = Field(default=55.0, ge=1.0, le=100.0)
+    i_solar: float = Field(default=920.0, ge=100.0, le=1400.0)
+    lookback_days: int = Field(default=45, ge=5, le=180)
+    attempt_sentinel2_cog: bool = Field(default=True)
+    override_material: Optional[str] = Field(default=None)
+
+
+class BuildingInspectUpsertRequest(BaseModel):
+    building_id: str = Field(..., min_length=2, max_length=120)
+    geometry: Dict[str, Any]
+    name: str = Field(default="", max_length=160)
+    city: str = Field(default="Global", max_length=100)
+    typology: str = Field(default="Residential", max_length=60)
+    area_m2: Optional[float] = Field(default=None, ge=1.0, le=500000.0)
+    height_m: float = Field(default=6.2, ge=1.0, le=300.0)
+    street_width_m: float = Field(default=12.0, ge=1.0, le=100.0)
+    material: str = Field(default="Reinforced Concrete Slab", max_length=80)
+    albedo_surface: float = Field(default=0.23, ge=0.01, le=1.0)
+    source_dataset: str = Field(default="openfreemap_vector", max_length=60)
+
+
+class SaveBuildingRequest(BaseModel):
+    building_id: str = Field(..., min_length=2, max_length=120)
+    custom_label: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=500)
+    snapshot: Optional[Dict[str, Any]] = Field(default=None)
+
+
+class MunicipalCaseUpdateRequest(BaseModel):
+    verification_status: Optional[str] = Field(default=None)
+    inspection_status: Optional[str] = Field(default=None)
+    priority_tier: Optional[str] = Field(default=None)
+    assigned_officer_id: Optional[str] = Field(default=None)
+    data_quality_flags: Optional[List[str]] = Field(default=None)
+    remark: str = Field(default="", max_length=1000)
+
+
+class MunicipalRemarkRequest(BaseModel):
+    remark: str = Field(..., min_length=2, max_length=1000)
+
+
+class MunicipalAssignRequest(BaseModel):
+    assigned_officer_id: str = Field(..., max_length=64)
+    remark: str = Field(default="", max_length=500)
+
+
+class MunicipalCreateUserRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    full_name: str = Field(..., min_length=2, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    role: str = Field(..., description="'municipal_admin' | 'municipal_officer' | 'municipal_readonly'")
+    jurisdiction: str = Field(default="BMC-ALL")
+    department: str = Field(default="Bhubaneswar Municipal Corporation", max_length=140)
+    designation: str = Field(default="Municipal Officer", max_length=100)
+    employee_id: str = Field(default="", max_length=60)
+
+
+class MunicipalUpdateUserRequest(BaseModel):
+    role: Optional[str] = Field(default=None)
+    jurisdiction: Optional[str] = Field(default=None)
+    is_active: Optional[bool] = Field(default=None)
+
+
+class PropertyRegistryUpsertRequest(BaseModel):
+    municipal_holding_no: str = Field(default="", max_length=80)
+    verified_owner_name: str = Field(default="", max_length=160)
+    lawful_contact_ref: str = Field(default="", max_length=160)
+    verified_postal_address: str = Field(default="", max_length=280)
+    source_registry: str = Field(..., min_length=3, max_length=160)
+    consent_or_legal_basis: str = Field(..., min_length=5, max_length=240)
+
+
+class SupportContactRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=160)
+    organization: str = Field(default="", max_length=140)
+    category: str = Field(default="general", max_length=60)
+    message: str = Field(..., min_length=10, max_length=2000)

@@ -26,6 +26,7 @@ class RooftopMaterial(str, Enum):
     CLAY_TILE = "Clay / Terracotta Tile"
     GREEN_ROOF = "Green / Vegetated Roof"
     COOL_MEMBRANE = "High-Albedo / Cool Membrane"
+    SOLAR_PV_ARRAY = "Solar PV Array / Photovoltaic"
 
 
 class MaterialPrior(NamedTuple):
@@ -103,6 +104,18 @@ MATERIAL_PRIORS: Dict[RooftopMaterial, MaterialPrior] = {
         blocks_white_paint=True,  # Already reflective
         recommended_intervention="Maintenance Inspection / Maintain High Albedo",
     ),
+    RooftopMaterial.SOLAR_PV_ARRAY: MaterialPrior(
+        material=RooftopMaterial.SOLAR_PV_ARRAY,
+        class_id=5,
+        u_mat=1.5,
+        is_specular=True,  # Glass PV panel specular reflection
+        roughness_m=0.10,
+        ks=0.40,
+        kd=0.60,
+        refractive_index_n=1.55,
+        blocks_white_paint=True,  # Never paint white over solar panels!
+        recommended_intervention="Preserve Solar PV Array (+12% Bifacial Clean Energy Yield)",
+    ),
 }
 
 ID_TO_MATERIAL: Dict[int, RooftopMaterial] = {
@@ -115,7 +128,7 @@ class MobileNetV3Classifier(nn.Module):
     MobileNetV3-Small Backbone for high-throughput citywide inference across 100k+ buildings.
     Uses Inverted Residual blocks, Hard-Swish activations, and Squeeze-and-Excitation attention.
     """
-    def __init__(self, num_classes: int = 5, pretrained: bool = False):
+    def __init__(self, num_classes: int = 6, pretrained: bool = False):
         super().__init__()
         weights = MobileNet_V3_Small_Weights.DEFAULT if pretrained else None
         self.backbone = mobilenet_v3_small(weights=weights)
@@ -133,7 +146,7 @@ class ResNet18Classifier(nn.Module):
     ResNet-18 Backbone for deep residual texture extraction across fine corrugation fluting.
     Identity shortcut connections prevent vanishing gradients.
     """
-    def __init__(self, num_classes: int = 5, pretrained: bool = False):
+    def __init__(self, num_classes: int = 6, pretrained: bool = False):
         super().__init__()
         weights = ResNet18_Weights.DEFAULT if pretrained else None
         self.backbone = resnet18(weights=weights)

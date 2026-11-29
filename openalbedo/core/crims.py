@@ -34,6 +34,7 @@ class CRIMSResult(NamedTuple):
     t_wb_amb: float             # Ambient outdoor wet-bulb temperature (C)
     t_wb_in: float              # Modeled indoor wet-bulb temperature (C)
     delta_t_wb_in: float        # Indoor wet-bulb stress exceedance above ambient (C)
+    t_night_8pm: float = 0.0    # Nighttime 8:00 PM thermal mass ceiling heat discharge (C)
 
 
 def calc_effective_exterior_dissipation(
@@ -272,6 +273,15 @@ def simulate_building_thermodynamics(
     t_wb_in = calc_stull_wet_bulb(t_in, rh_in)
     delta_t_wb_in = t_wb_in - t_wb_amb
 
+    # Nighttime 8:00 PM Thermal Mass Discharge Calculation
+    t_night_amb = max(24.0, t_amb - 6.5)
+    if u_mat <= 3.5:
+        tau_lag_hrs = 5.2
+        q_night_8pm = q_abs * math.exp(-6.0 / tau_lag_hrs)
+        t_night_8pm = t_night_amb + pi_ms * (q_night_8pm / h_eff_ext)
+    else:
+        t_night_8pm = t_night_amb + 1.2
+
     return CRIMSResult(
         h_eff_ext=h_eff_ext,
         u_assembly=u_assembly,
@@ -290,4 +300,5 @@ def simulate_building_thermodynamics(
         t_wb_amb=t_wb_amb,
         t_wb_in=t_wb_in,
         delta_t_wb_in=delta_t_wb_in,
+        t_night_8pm=round(t_night_8pm, 1),
     )

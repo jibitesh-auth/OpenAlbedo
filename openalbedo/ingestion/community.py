@@ -73,6 +73,8 @@ class CommunityMapStore:
                 "ALTER TABLE community_places ADD COLUMN confirmations INTEGER DEFAULT 1",
                 "ALTER TABLE community_places ADD COLUMN verification_source TEXT DEFAULT 'auto'",
                 "ALTER TABLE community_places ADD COLUMN confirmers TEXT DEFAULT ''",
+                "ALTER TABLE community_places ADD COLUMN ground_albedo_measured REAL DEFAULT NULL",
+                "ALTER TABLE community_places ADD COLUMN thermal_camera_temp_c REAL DEFAULT NULL",
             ):
                 try:
                     conn.execute(col_ddl)

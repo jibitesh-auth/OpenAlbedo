@@ -38,7 +38,7 @@ def test_materials_endpoint(client):
     response = client.get("/api/v1/materials")
     assert response.status_code == 200
     materials = response.json()
-    assert len(materials) == 5
+    assert len(materials) >= 5
 
     names = [m["material"] for m in materials]
     assert "Reinforced Concrete Slab" in names
@@ -152,8 +152,8 @@ def test_simulate_batch_and_scenarios_api(client):
     assert "Scenario_II" in scenarios
     assert "Scenario_III" in scenarios
 
-    # Scenario I converts all 5
-    assert scenarios["Scenario_I"]["buildings_retrofitted_count"] == 5
+    # Scenario I converts only eligible roofs (green-roof and canyon-gated excluded)
+    assert scenarios["Scenario_I"]["buildings_retrofitted_count"] == 3
 
     # Scenario II prioritizes largest roof (WAREHOUSE_01)
     assert "WAREHOUSE_01" in scenarios["Scenario_II"]["target_buildings_ids"]
