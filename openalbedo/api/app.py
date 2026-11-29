@@ -1549,3 +1549,8 @@ def calibrate_building_from_space(request: LiveCalibrationRequest):
         patch_png_base64=cal.patch_png_base64,
         simulation=sim_resp,
     )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("openalbedo.api.app:app", host="127.0.0.1", port=8050, reload=True)
