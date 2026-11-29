@@ -479,7 +479,8 @@ def process_overture_geoparquet(
     for i in range(n):
         mat, alb_obs, h, street_w, typ = _classify_overture_row(
             classes[i], subtypes[i], roof_mats[i], roof_cols[i],
-            float(areas[i]), heights[i], floors[i]
+            float(areas[i]), heights[i], floors[i],
+            centroid_lat=lats[i], centroid_lon=lons[i]
         )
         prior = MATERIAL_PRIORS[mat]
         svf = calculate_sky_view_factor(h, street_w)
