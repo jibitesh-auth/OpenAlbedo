@@ -113,12 +113,18 @@ document.addEventListener("DOMContentLoaded", () => {
     maplibregl.addProtocol("pmtiles", pmtilesProtocol.tile);
   }
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const initLat = parseFloat(urlParams.get("lat"));
+  const initLon = parseFloat(urlParams.get("lon"));
+  const initBid = urlParams.get("bid") || "";
+  const hasDeepCenter = Number.isFinite(initLat) && Number.isFinite(initLon);
+
   const map = new maplibregl.Map({
     container: "map",
     style: "https://tiles.openfreemap.org/styles/liberty",
-    center: GLOBAL_PRESETS.bhubaneswar.center,
-    zoom: 12.8,
-    pitch: 0,
+    center: hasDeepCenter ? [initLon, initLat] : GLOBAL_PRESETS.bhubaneswar.center,
+    zoom: hasDeepCenter ? 17.5 : 12.8,
+    pitch: hasDeepCenter ? 42 : 0,
     bearing: 0,
     antialias: true,
     fadeDuration: 0,
@@ -203,6 +209,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let currentMode = "albedo"; // 'albedo' | 'material' | 'wetbulb' | 'policy'
   let currentScenario = "all"; // 'all' | '1' | '2' | '3'
   let selectedBuildingId = null;
+  let selectedBuildingFeature = null;
   let pendingExploreLabel = "Bhubaneswar Core (Live Overture)";
   let moveDebounceTimer = null;
   let lastAnalyzedCenterKey = "";
@@ -224,72 +231,71 @@ document.addEventListener("DOMContentLoaded", () => {
   // Start clean on initial open; real albedo loads automatically when zooming in (14.5+)
   let buildingsGeoJSON = { type: "FeatureCollection", features: [] };
 
-  // --- 2. Color Expressions for MapLibre (Continuous Multi-Spectral Thermal Scale) ---
+  // --- 2. Color Expressions for MapLibre (Continuous Multi-Spectral Satellite Spectrum) ---
   const colorExpressions = {
     albedo: [
       "interpolate",
       ["linear"],
       ["get", "albedo_base"],
-      0.08, "#d90429",
-      0.14, "#ea580c",
-      0.18, "#f97316",
-      0.22, "#f59e0b",
-      0.26, "#84cc16",
-      0.30, "#10b981",
-      0.36, "#06b6d4",
-      0.45, "#0284c7",
-      0.58, "#38bdf8",
-      0.72, "#ffffff"
+      0.08, "#e63946", // Dark / soiled roofs (0.08 - 0.12): Red
+      0.12, "#e63946",
+      0.15, "#f77f00", // Weathered concrete / iron roofs (0.15 - 0.22): Orange
+      0.22, "#f77f00",
+      0.24, "#70e000", // Clean concrete / tiles (0.24 - 0.32): Lime Green
+      0.32, "#70e000",
+      0.35, "#00b4d8", // Light commercial decks (0.35 - 0.48): Cyan Blue
+      0.48, "#00b4d8",
+      0.65, "#ffffff"  // Cool white coatings (alpha >= 0.65): Pure White
     ],
     material: [
       "match",
       ["get", "material"],
-      "Corrugated Industrial Metal", "#f43f5e",
-      "Reinforced Concrete Slab", "#38bdf8",
-      "Clay / Terracotta Tile", "#f59e0b",
-      "Green / Vegetated Roof", "#10b981",
-      "High-Albedo / Cool Membrane", "#a855f7",
+      "Corrugated Industrial Metal", "#ff7251",
+      "Reinforced Concrete Slab", "#8bd0d8",
+      "Clay / Terracotta Tile", "#e3a83b",
+      "Green / Vegetated Roof", "#8ccf9b",
+      "High-Albedo / Cool Membrane", "#b9a4dc",
       "#94a3b8"
     ],
     wetbulb: [
       "interpolate",
       ["linear"],
       ["get", "t_wb_base"],
-      26.0, "#10b981",
-      30.0, "#eab308",
-      32.5, "#f97316",
-      34.5, "#ef4444"
+      26.0, "#8ccf9b",
+      30.0, "#e3a83b",
+      32.5, "#e3a83b",
+      34.5, "#ff7251"
     ],
     policy: [
       "case",
-      ["==", ["get", "is_canyon_gated"], true], "#e11d48",
-      ["==", ["get", "material"], "Green / Vegetated Roof"], "#10b981",
-      ["==", ["get", "material"], "High-Albedo / Cool Membrane"], "#a855f7",
-      ["==", ["get", "material"], "Corrugated Industrial Metal"], "#06b6d4",
-      "#38bdf8"
+      ["==", ["get", "is_canyon_gated"], true], "#ff7251",
+      ["==", ["get", "material"], "Green / Vegetated Roof"], "#8ccf9b",
+      ["==", ["get", "material"], "High-Albedo / Cool Membrane"], "#b9a4dc",
+      ["==", ["get", "material"], "Corrugated Industrial Metal"], "#6fc2b8",
+      "#8bd0d8"
     ]
   };
 
-  // --- 3. Legend Configurations (Continuous Multi-Spectral Thermal Scale) ---
+  // --- 3. Legend Configurations (True Multi-Color Real Satellite Spectrum) ---
   const legendConfigs = {
     albedo: {
-      title: "Rooftop albedo (α)",
-      gradient: "linear-gradient(to right, #d90429, #ea580c, #f97316, #f59e0b, #84cc16, #10b981, #06b6d4, #0284c7, #38bdf8, #ffffff)",
-      labels: ["0.08", ".18", ".26", ".36", ".45", ".58", ".72+"]
+      title: "Rooftop satellite albedo (α)",
+      gradient: "linear-gradient(to right, #e63946 0%, #e63946 15%, #f77f00 25%, #f77f00 40%, #70e000 50%, #70e000 65%, #00b4d8 75%, #00b4d8 90%, #ffffff 100%)",
+      labels: ["0.08 (Dark)", "0.15 (Weathered)", "0.24 (Clean)", "0.35 (Commercial)", "0.65+ (Cool White)"]
     },
     material: {
       title: "Substrate CNN Classifier",
-      gradient: "linear-gradient(to right, #f43f5e 20%, #38bdf8 20% 40%, #f59e0b 40% 60%, #10b981 60% 80%, #a855f7 80%)",
+      gradient: "linear-gradient(to right, #ff7251 20%, #8bd0d8 20% 40%, #e3a83b 40% 60%, #8ccf9b 60% 80%, #b9a4dc 80%)",
       labels: ["Metal", "Concrete", "Clay", "Green", "Membrane"]
     },
     wetbulb: {
       title: "Indoor Wet-Bulb Stress (Twb)",
-      gradient: "linear-gradient(to right, #10b981, #eab308, #f97316, #ef4444)",
+      gradient: "linear-gradient(to right, #8ccf9b, #e3a83b, #e3a83b, #ff7251)",
       labels: ["< 28 °C (Safe)", "30 °C", "32.5 °C", "> 34.5 °C (Lethal)"]
     },
     policy: {
       title: "Municipal Intervention",
-      gradient: "linear-gradient(to right, #38bdf8 25%, #06b6d4 25% 50%, #10b981 50% 75%, #e11d48 75%)",
+      gradient: "linear-gradient(to right, #8bd0d8 25%, #6fc2b8 25% 50%, #8ccf9b 50% 75%, #ff7251 75%)",
       labels: ["Elastomeric", "Polyurethane", "Living Roof", "Canyon Trap"]
     }
   };
@@ -352,7 +358,6 @@ document.addEventListener("DOMContentLoaded", () => {
     ["ortho-usa-usgs-layer", "ortho-france-ign-layer", "ortho-nl-pdok-layer", "ortho-ch-swisstopo-layer"].forEach(lid => {
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", visSat);
     });
-    if (map.getLayer("osm-raster-floor")) map.setLayoutProperty("osm-raster-floor", "visibility", visMap);
 
     if (map.getLayer("bhubaneswar-3d-buildings")) {
       // In Satellite Mode: Use glassmorphic semi-transparency (0.42) so real rooftop textures, tiles, AC units, and solar panels are 100% visible through the thermal tint!
@@ -536,7 +541,7 @@ document.addEventListener("DOMContentLoaded", () => {
       maxzoom: 13.8,
       paint: {
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 1, 10, 6, 20, 11, 28, 13.8, 8],
-        "circle-color": ["interpolate", ["linear"], ["get", "tAmb"], 30, "#f59e0b", 38, "#f97316", 44, "#ef4444"],
+        "circle-color": ["interpolate", ["linear"], ["get", "tAmb"], 30, "#e3a83b", 38, "#e3a83b", 44, "#ff7251"],
         "circle-opacity": ["interpolate", ["linear"], ["zoom"], 0, 0.28, 12, 0.24, 13.8, 0.0]
       }
     });
@@ -549,7 +554,7 @@ document.addEventListener("DOMContentLoaded", () => {
       maxzoom: 13.8,
       paint: {
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 1, 4.5, 6, 7.5, 11, 10, 13.8, 3],
-        "circle-color": ["interpolate", ["linear"], ["get", "albedo"], 0.19, "#ef4444", 0.23, "#f97316", 0.27, "#38bdf8"],
+        "circle-color": ["interpolate", ["linear"], ["get", "albedo"], 0.19, "#ff7251", 0.23, "#e3a83b", 0.27, "#8bd0d8"],
         "circle-stroke-width": 1.5,
         "circle-stroke-color": "#ffffff",
         "circle-opacity": ["interpolate", ["linear"], ["zoom"], 0, 0.95, 12.5, 0.85, 13.8, 0.0]
@@ -570,7 +575,7 @@ document.addEventListener("DOMContentLoaded", () => {
         "text-allow-overlap": false
       },
       paint: {
-        "text-color": "#f8fafc",
+        "text-color": "#f3f1e9",
         "text-halo-color": "#090f1d",
         "text-halo-width": 1.5,
         "text-opacity": ["interpolate", ["linear"], ["zoom"], 1.5, 0.92, 12.5, 0.9, 13.5, 0.0]
@@ -614,7 +619,7 @@ document.addEventListener("DOMContentLoaded", () => {
       source: "bhubaneswar-data",
       minzoom: 14.5,
       paint: {
-        "line-color": "#0f172a",
+        "line-color": "#1c1c1e",
         "line-width": 1.0,
         "line-opacity": 0.0
       }
@@ -627,7 +632,7 @@ document.addEventListener("DOMContentLoaded", () => {
       minzoom: 14.5,
       filter: ["==", ["get", "building_id"], ""],
       paint: {
-        "fill-extrusion-color": "#38bdf8",
+        "fill-extrusion-color": "#8bd0d8",
         "fill-extrusion-height": ["+", ["get", "height_m"], 2.4],
         "fill-extrusion-base": 0,
         "fill-extrusion-opacity": 0.0
@@ -641,7 +646,7 @@ document.addEventListener("DOMContentLoaded", () => {
       minzoom: 14.5,
       filter: ["==", ["get", "building_id"], ""],
       paint: {
-        "line-color": "#38bdf8",
+        "line-color": "#8bd0d8",
         "line-width": 3.5,
         "line-opacity": 1.0
       }
@@ -672,6 +677,7 @@ document.addEventListener("DOMContentLoaded", () => {
       e.originalEvent._handledBuilding = true;
       const bId = e.features[0].properties.building_id;
       const feat = buildingsGeoJSON.features.find(f => f.properties.building_id === bId) || e.features[0];
+      selectedBuildingFeature = feat;
       selectBuilding(feat.properties, true, [e.lngLat.lng, e.lngLat.lat]);
     });
 
@@ -683,7 +689,7 @@ document.addEventListener("DOMContentLoaded", () => {
         window._openalbedoPinMode = false;
         map.getCanvas().style.cursor = "";
         const pinBtn = document.getElementById("btn-pin-community");
-        if (pinBtn) pinBtn.textContent = "+ Pin New Store / Locality";
+        if (pinBtn) pinBtn.textContent = "Pin Location";
         if (window._openCommunityModalAt) {
           window._openCommunityModalAt(e.lngLat.lat, e.lngLat.lng);
         }
@@ -709,6 +715,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const feat = hitFeatures[0];
         const bId = (feat.properties && feat.properties.building_id) || `BLD_${feat.id || "001"}`;
         const foundFeat = buildingsGeoJSON.features.find(f => f.properties.building_id === bId) || feat;
+        selectedBuildingFeature = foundFeat;
         selectBuilding(foundFeat.properties || feat.properties, true, [lng, lat]);
         return;
       }
@@ -780,7 +787,7 @@ document.addEventListener("DOMContentLoaded", () => {
       minzoom: 8,
       paint: {
         "circle-radius": 7,
-        "circle-color": "#10b981",
+        "circle-color": "#8ccf9b",
         "circle-stroke-width": 2,
         "circle-stroke-color": "#ffffff"
       }
@@ -889,6 +896,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (guidePill) {
       guidePill.textContent = "Crystal-Clean World Map · Zoom into any neighborhood (14.5+) to inspect live house albedo";
     }
+    if (hasDeepCenter) {
+      pendingExploreLabel = initBid ? `Parcel ${initBid}` : `Location (${initLat.toFixed(4)}, ${initLon.toFixed(4)})`;
+      lastAnalyzedCenterKey = "";
+      smartAnalyzeViewport(pendingExploreLabel);
+    }
   });
 
   // --- 6. Building Inspector Drawer & Live Satellite Calibration ---
@@ -918,7 +930,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const azimuth = 92 + tNorm * 176; // East (~92 deg) -> South (180 deg) -> West (~268 deg)
     const zenith = 74 - 54 * Math.sin(Math.PI * tNorm);
     const isLowSun = hour < 8.5 || hour > 16.5;
-    const sunColor = isLowSun ? "#fbbf24" : "#ffffff";
+    const sunColor = isLowSun ? "#e3a83b" : "#ffffff";
     const intensity = Math.max(0.28, 0.35 + 0.55 * Math.sin(Math.PI * tNorm));
     if (typeof map.setLight === "function") {
       try {
@@ -970,29 +982,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const slabEl = document.getElementById("cutaway-slab");
     const slabLbl = document.getElementById("cutaway-slab-label");
     if (slabEl && slabLbl) {
-      slabEl.setAttribute("fill", isCool ? "#f8fafc" : "#475569");
-      slabLbl.setAttribute("fill", isCool ? "#0f172a" : "#f8fafc");
+      slabEl.setAttribute("fill", isCool ? "#f3f1e9" : "#48484a");
+      slabLbl.setAttribute("fill", isCool ? "#1c1c1e" : "#f3f1e9");
       slabLbl.textContent = `α = ${Number(activeAlb).toFixed(2)} ${isCool ? "COOL COATED ROOF" : "BASELINE ROOF"}`;
     }
 
     const fluxEl = document.getElementById("cutaway-heat-flux");
     if (fluxEl) {
       fluxEl.setAttribute("opacity", isCool ? "0.22" : "0.95");
-      fluxEl.setAttribute("stroke", isCool ? "#38bdf8" : "#f87171");
+      fluxEl.setAttribute("stroke", isCool ? "#8bd0d8" : "#ff7251");
     }
 
     const gTop = document.getElementById("grad-top");
     const gBot = document.getElementById("grad-bot");
     if (gTop && gBot) {
       if (activeTin >= 45.0) {
-        gTop.setAttribute("stop-color", "#ef4444"); gTop.setAttribute("stop-opacity", "0.62");
-        gBot.setAttribute("stop-color", "#f97316"); gBot.setAttribute("stop-opacity", "0.20");
+        gTop.setAttribute("stop-color", "#ff7251"); gTop.setAttribute("stop-opacity", "0.62");
+        gBot.setAttribute("stop-color", "#e3a83b"); gBot.setAttribute("stop-opacity", "0.20");
       } else if (activeTin >= 36.0) {
-        gTop.setAttribute("stop-color", "#f59e0b"); gTop.setAttribute("stop-opacity", "0.45");
-        gBot.setAttribute("stop-color", "#fbbf24"); gBot.setAttribute("stop-opacity", "0.14");
+        gTop.setAttribute("stop-color", "#e3a83b"); gTop.setAttribute("stop-opacity", "0.45");
+        gBot.setAttribute("stop-color", "#e3a83b"); gBot.setAttribute("stop-opacity", "0.14");
       } else {
-        gTop.setAttribute("stop-color", "#10b981"); gTop.setAttribute("stop-opacity", "0.45");
-        gBot.setAttribute("stop-color", "#38bdf8"); gBot.setAttribute("stop-opacity", "0.16");
+        gTop.setAttribute("stop-color", "#8ccf9b"); gTop.setAttribute("stop-opacity", "0.45");
+        gBot.setAttribute("stop-color", "#8bd0d8"); gBot.setAttribute("stop-opacity", "0.16");
       }
     }
 
@@ -1056,9 +1068,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (resetSatPreview) {
-      satPreviewBox.classList.remove("visible");
-      btnCalibrateLive.disabled = false;
-      btnCalibrateLive.textContent = "Calibrate Live from Space (ESRI 30cm + Sentinel-2)";
+      if (satPreviewBox) satPreviewBox.classList.remove("visible");
+      if (btnCalibrateLive) {
+        btnCalibrateLive.disabled = false;
+        btnCalibrateLive.textContent = "Calibrate Live from Space (ESRI 30cm + Sentinel-2)";
+      }
       cutawayViewMode = "base";
       document.querySelectorAll(".cutaway-tab").forEach(t => t.classList.remove("active"));
       const bTab = document.getElementById("btn-cutaway-base");
@@ -1068,72 +1082,66 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    document.getElementById("drawer-building-tag").textContent = props.building_id;
-    document.getElementById("drawer-building-name").textContent = props.name;
-    document.getElementById("drawer-typology").textContent = props.typology;
-    document.getElementById("drawer-material").textContent = props.material;
+    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setTxt("drawer-building-tag", props.building_id || "BLD_UNKNOWN");
+    setTxt("drawer-building-name", props.name || props.building_id || "Unnamed Building");
+    setTxt("drawer-typology", props.typology || "Building");
+    setTxt("drawer-material", props.material || "Reinforced Concrete Slab");
 
-    document.getElementById("drawer-t-in-base").textContent = `${props.t_in_base} °C`;
-    document.getElementById("drawer-t-in-cool").textContent = `${props.t_in_cool} °C (-${props.relief_t_in} °C)`;
-    document.getElementById("drawer-t-wb-base").textContent = `${props.t_wb_base} °C`;
-    document.getElementById("drawer-t-wb-cool").textContent = `${props.t_wb_cool} °C (-${props.relief_t_wb} °C)`;
-    document.getElementById("drawer-svf").textContent = props.svf;
-    document.getElementById("drawer-u-val").textContent = `${props.u_mat} W/m²K`;
+    setTxt("drawer-t-in-base", `${props.t_in_base != null ? props.t_in_base : "--"} °C`);
+    setTxt("drawer-t-in-cool", `${props.t_in_cool != null ? props.t_in_cool : "--"} °C (-${props.relief_t_in != null ? props.relief_t_in : "0.0"} °C)`);
+    setTxt("drawer-t-wb-base", `${props.t_wb_base != null ? props.t_wb_base : "--"} °C`);
+    setTxt("drawer-t-wb-cool", `${props.t_wb_cool != null ? props.t_wb_cool : "--"} °C (-${props.relief_t_wb != null ? props.relief_t_wb : "0.0"} °C)`);
+    setTxt("drawer-svf", props.svf != null ? props.svf : "--");
+    setTxt("drawer-u-val", `${props.u_mat != null ? props.u_mat : "3.2"} W/m²K`);
+    setTxt("drawer-t-night-8pm", `${props.t_night_8pm != null ? props.t_night_8pm : (Number(props.t_in_base || 57.8) - 8.5).toFixed(1)} °C`);
 
-    document.getElementById("drawer-action-type").textContent = props.action_type;
-    document.getElementById("drawer-coating").textContent = props.recommended_intervention;
-    document.getElementById("drawer-rationale").textContent = props.action_rationale;
+    setTxt("drawer-action-type", props.action_type || "Evaluation");
+    setTxt("drawer-coating", props.recommended_intervention || "Standard Cool Coating");
+    setTxt("drawer-rationale", props.action_rationale || "Open sky view permits cool-roof mitigation.");
 
-    // 3-Tiered Actionable Intervention Calculation (Budget / Medium / Premium)
-    const areaM2 = Number(props.area_m2) || 50.0;
-    const tInBase = Number(props.t_in_base) || 57.8;
-
-    const t1Cost = Math.max(15, Math.round(areaM2 * 1.20));
-    const t1Relief = 8.5;
-    const t1Temp = Math.max(28.0, tInBase - t1Relief).toFixed(1);
-    const t1CostEl = document.getElementById("tier-1-cost");
-    const t1ReliefEl = document.getElementById("tier-1-relief");
-    if (t1CostEl) t1CostEl.textContent = `$${t1Cost} Total ($1.20/m²)`;
-    if (t1ReliefEl) t1ReliefEl.textContent = `Indoor Temp Drops to ${t1Temp} °C (-${t1Relief} °C)`;
-
-    const t2Cost = Math.max(45, Math.round(areaM2 * 3.50));
-    const t2Relief = 11.8;
-    const t2Temp = Math.max(26.0, tInBase - t2Relief).toFixed(1);
-    const t2CostEl = document.getElementById("tier-2-cost");
-    const t2ReliefEl = document.getElementById("tier-2-relief");
-    if (t2CostEl) t2CostEl.textContent = `$${t2Cost} Total ($3.50/m²)`;
-    if (t2ReliefEl) t2ReliefEl.textContent = `Indoor Temp Drops to ${t2Temp} °C (-${t2Relief} °C)`;
-
-    const t3Cost = Math.max(150, Math.round(areaM2 * 12.00));
-    const t3Relief = 14.6;
-    const t3Temp = Math.max(24.0, tInBase - t3Relief).toFixed(1);
-    const t3CostEl = document.getElementById("tier-3-cost");
-    const t3ReliefEl = document.getElementById("tier-3-relief");
-    if (t3CostEl) t3CostEl.textContent = `$${t3Cost} Total ($12.00/m²)`;
-    if (t3ReliefEl) t3ReliefEl.textContent = `Indoor Temp Drops to ${t3Temp} °C (-${t3Relief} °C) + Energy`;
+    // 3-Tiered Physics-Calculated CRIMS Scenarios (No Fabricated Pricing)
+    const tiers = computeClientCrimsTiers(props);
+    if (tiers[0]) {
+      setTxt("tier-1-flux", `${tiers[0].fluxRej} W/m² rejected`);
+      setTxt("tier-1-mat", tiers[0].desc);
+      setTxt("tier-1-relief", `Indoor Temp Drops to ${tiers[0].tIn} °C (-${tiers[0].drop} °C)`);
+    }
+    if (tiers[1]) {
+      setTxt("tier-2-flux", `${tiers[1].fluxRej} W/m² rejected`);
+      setTxt("tier-2-mat", tiers[1].desc);
+      setTxt("tier-2-relief", `Indoor Temp Drops to ${tiers[1].tIn} °C (-${tiers[1].drop} °C)`);
+    }
+    if (tiers[2]) {
+      setTxt("tier-3-flux", `${tiers[2].fluxRej} W/m² rejected`);
+      setTxt("tier-3-mat", tiers[2].desc);
+      setTxt("tier-3-relief", `Indoor Temp Drops to ${tiers[2].tIn} °C (-${tiers[2].drop} °C)`);
+    }
 
     renderThermalCutaway(props);
-    drawer.classList.add("open");
+    if (drawer) drawer.classList.add("open");
   }
 
   async function runLiveCalibration(featOverride = null) {
     const targetId = featOverride ? featOverride.properties.building_id : selectedBuildingId;
     if (!targetId) return;
-    const feat = featOverride || buildingsGeoJSON.features.find(f => f.properties.building_id === targetId);
+    const feat = featOverride || buildingsGeoJSON.features.find(f => f.properties.building_id === targetId) || selectedBuildingFeature;
     if (!feat || !feat.geometry) return;
 
-    btnCalibrateLive.disabled = true;
-    btnCalibrateLive.textContent = "Fetching 30cm ESRI + Live Sentinel-2...";
+    if (btnCalibrateLive) {
+      btnCalibrateLive.disabled = true;
+      btnCalibrateLive.textContent = "Fetching 30cm ESRI + Live Sentinel-2...";
+    }
 
     try {
       const resp = await fetch("/api/v1/calibrate/building", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          building_id: feat.properties.building_id,
+          building_id: feat.properties.building_id || targetId,
           geometry: feat.geometry,
-          height_m: feat.properties.height_m || 6.0,
-          street_width_m: feat.properties.street_width_m || 12.0,
+          height_m: (feat.properties && feat.properties.height_m) || 6.0,
+          street_width_m: (feat.properties && feat.properties.street_width_m) || 12.0,
           override_material: null,
           t_amb: simParams.tAmb,
           rh_amb: simParams.rhAmb,
@@ -1150,6 +1158,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const sim = cal.simulation;
 
       // Update building properties in memory & map using live CNN + SH-CC + CRIMS
+      feat.properties = feat.properties || {};
+      feat.properties.building_id = targetId;
       feat.properties.material = sim.material;
       feat.properties.recommended_intervention = sim.recommended_intervention;
       feat.properties.albedo_base = cal.calibrated_albedo;
@@ -1165,41 +1175,46 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       // Render real 30cm satellite crop & calibration diagnostics
-      document.getElementById("drawer-sat-img").src = `data:image/png;base64,${cal.patch_png_base64}`;
-      document.getElementById("drawer-sat-mode").textContent = cal.sentinel2_available ? "S2 L2A + ESRI 30cm" : "ESRI 30cm Linear";
-      document.getElementById("drawer-sat-albedo").textContent = cal.calibrated_albedo.toFixed(3);
-      document.getElementById("drawer-sat-lum").textContent = cal.uncalibrated_rgb_luminance.toFixed(3);
-      document.getElementById("drawer-sat-shadow").textContent = `${(cal.shadow_fraction * 100).toFixed(1)}%`;
-      document.getElementById("drawer-sat-s2").textContent = cal.sentinel2_care_albedo !== null ? cal.sentinel2_care_albedo.toFixed(3) : "Offline/Fallback";
+      const imgEl = document.getElementById("drawer-sat-img");
+      if (imgEl && cal.patch_png_base64) imgEl.src = `data:image/png;base64,${cal.patch_png_base64}`;
+      const setSatTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setSatTxt("drawer-sat-mode", cal.sentinel2_available ? "S2 L2A + ESRI 30cm" : "ESRI 30cm Linear");
+      setSatTxt("drawer-sat-albedo", cal.calibrated_albedo.toFixed(3));
+      setSatTxt("drawer-sat-lum", cal.uncalibrated_rgb_luminance.toFixed(3));
+      setSatTxt("drawer-sat-shadow", `${(cal.shadow_fraction * 100).toFixed(1)}%`);
+      setSatTxt("drawer-sat-s2", cal.sentinel2_care_albedo !== null ? cal.sentinel2_care_albedo.toFixed(3) : "Offline/Fallback");
       const cnnConf = (sim.material_confidence * 100).toFixed(1);
-      document.getElementById("drawer-sat-note").textContent = `CNN: ${sim.material} (${cnnConf}%). ${cal.diagnostic_note}`;
+      setSatTxt("drawer-sat-note", `CNN: ${sim.material} (${cnnConf}%). ${cal.diagnostic_note}`);
 
-      satPreviewBox.classList.add("visible");
+      if (satPreviewBox) satPreviewBox.classList.add("visible");
       selectBuilding(feat.properties, false);
       refreshCityMetrics();
     } catch (err) {
-      document.getElementById("drawer-sat-note").textContent = `Calibration error: ${err.message}`;
-      satPreviewBox.classList.add("visible");
+      const noteEl = document.getElementById("drawer-sat-note");
+      if (noteEl) noteEl.textContent = `Calibration error: ${err.message}`;
+      if (satPreviewBox) satPreviewBox.classList.add("visible");
     } finally {
-      btnCalibrateLive.disabled = false;
-      btnCalibrateLive.textContent = "Re-Calibrate Live from Space";
+      if (btnCalibrateLive) {
+        btnCalibrateLive.disabled = false;
+        btnCalibrateLive.textContent = "Re-Calibrate Live from Space";
+      }
     }
   }
 
-  btnCalibrateLive.addEventListener("click", () => runLiveCalibration());
+  if (btnCalibrateLive) btnCalibrateLive.addEventListener("click", () => runLiveCalibration());
 
-  // --- 6b. Basemap Switcher (Street 3D Map vs Crisp Google-Earth Satellite Hybrid) ---
+  // --- 6b. Basemap Switcher (Street 3D Map vs Satellite Hybrid) ---
   const basemapButtons = document.querySelectorAll(".basemap-btn");
   basemapButtons.forEach(btn => {
     btn.addEventListener("click", () => {
       basemapButtons.forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
-      applyBasemapMode(btn.getAttribute("data-basemap"));
+      applyBasemapMode(btn.getAttribute("data-basemap") || (btn.id === "btn-basemap-sat" ? "sat" : "map"));
     });
   });
 
   // --- 7. Mode & Scenario Filtering ---
-  const modeButtons = document.querySelectorAll(".mode-btn[data-mode]");
+  const modeButtons = document.querySelectorAll("[data-mode]");
   modeButtons.forEach(btn => {
     btn.addEventListener("click", () => {
       modeButtons.forEach(b => b.classList.remove("active"));
@@ -1244,66 +1259,101 @@ document.addEventListener("DOMContentLoaded", () => {
     const term3 = -Math.atan(rh - 1.676331);
     const term4 = 0.00391838 * Math.pow(rh, 1.5) * Math.atan(0.023101 * rh);
     const term5 = -4.686035;
-    return term1 + term2 + term3 + term4 + term5;
+    return Math.min(t, term1 + term2 + term3 + term4 + term5);
   }
 
-  function recalculateCRIMS() {
+  function evalSingleCrims(p, albCoolOverride = null, iSolarScale = 1.0) {
     const tAmb = simParams.tAmb;
     const rhAmb = simParams.rhAmb;
     const hourNorm = Math.max(0.0, Math.min(1.0, (simParams.solarHour - 5.5) / 13.5));
     const diurnalScale = Math.max(0.10, Math.sin(Math.PI * hourNorm) / 0.917);
     const iSolar = simParams.iSolar * diurnalScale;
 
+    const area = Math.max(12.0, Number(p.area_m2) || 50.0);
+    const rawH = Number(p.height_m) || 6.0;
+    const storyH = rawH <= 3.5 ? Math.max(2.4, rawH) : Math.min(4.0, Math.max(2.4, rawH / Math.max(1.0, Math.round(rawH / 3.0))));
+    const cosTheta = p.cos_theta_z || 0.94;
+    const uMat = Number(p.u_mat) || 3.2;
+    const svf = Number(p.svf) || 0.72;
+    const hEffExt = 10.5 + svf * 5.2;
+    const uAssembly = 1.0 / (1.0 / hEffExt + 1.0 / uMat + 1.0 / 8.29);
+
+    const gVent = (1200.0 / 3600.0) * 3.0 * storyH;
+    const gEnv = 2.4 * (4.0 * Math.sqrt(area) * storyH) / Math.max(1.0, area) + 1.2;
+    const gLoss = gEnv + gVent;
+    const piMs = uAssembly / (uAssembly + gLoss);
+
+    const albBase = Number(p.albedo_base) || 0.22;
+    const qAbsBase = (1.0 - albBase) * iSolar * cosTheta;
+    const tInBase = tAmb + piMs * (qAbsBase / hEffExt);
+    const eSatAmb = ardenBuckSatVapor(tAmb);
+    const rhInBase = Math.max(1.0, Math.min(100.0, rhAmb * (eSatAmb / ardenBuckSatVapor(tInBase))));
+    const tWbBase = stullWetBulb(tInBase, rhInBase);
+
+    const isProtected = p.is_canyon_gated || p.material === "High-Albedo / Cool Membrane" || p.material === "Green / Vegetated Roof";
+    const effCool = (albCoolOverride !== null)
+      ? Math.max(albBase, albCoolOverride)
+      : (isProtected ? albBase : simParams.targetAlbedo);
+
+    const qAbsCool = (1.0 - effCool) * (iSolar * iSolarScale) * cosTheta;
+    const tInCool = tAmb + piMs * (qAbsCool / hEffExt);
+    const rhInCool = Math.max(1.0, Math.min(100.0, rhAmb * (eSatAmb / ardenBuckSatVapor(tInCool))));
+    const tWbCool = stullWetBulb(tInCool, rhInCool);
+
+    return {
+      tInBase,
+      tWbBase,
+      tInCool,
+      tWbCool,
+      dropIn: Math.max(0.0, tInBase - tInCool),
+      fluxRej: Math.max(0, Math.round((effCool - albBase) * (iSolar * iSolarScale) * cosTheta + (1.0 - iSolarScale) * iSolar * cosTheta)),
+    };
+  }
+
+  function computeClientCrimsTiers(props) {
+    const albBase = Number(props.albedo_base) || 0.22;
+    const isProtected = Boolean(props.is_canyon_gated) || props.material === "Green / Vegetated Roof";
+    const t1 = evalSingleCrims(props, isProtected ? albBase : Math.max(albBase, 0.72), 1.0);
+    const t2 = evalSingleCrims(props, isProtected ? albBase : Math.max(albBase, 0.80), 1.0);
+    const t3 = evalSingleCrims(props, Math.max(albBase, 0.65), 0.70);
+    return [
+      {
+        desc: isProtected
+          ? "Reflective coating gated in narrow canyon / green roof — evaluate shaded canopy"
+          : "2-Coat Elastomeric Reflective Acrylic (Target α = 0.72)",
+        tIn: t1.tInCool.toFixed(1),
+        drop: t1.dropIn.toFixed(1),
+        fluxRej: t1.fluxRej,
+      },
+      {
+        desc: isProtected
+          ? "Canyon glare-safe matte high-emissivity surface preservation"
+          : "Aliphatic Polyurethane High-SRI Barrier (Target α = 0.80)",
+        tIn: t2.tInCool.toFixed(1),
+        drop: t2.dropIn.toFixed(1),
+        fluxRej: t2.fluxRej,
+      },
+      {
+        desc: "Ventilated Shade Pergola / Vegetated Cool Terrace (30% direct solar block)",
+        tIn: t3.tInCool.toFixed(1),
+        drop: t3.dropIn.toFixed(1),
+        fluxRej: t3.fluxRej,
+      },
+    ];
+  }
+
+  function recalculateCRIMS() {
     buildingsGeoJSON.features.forEach(f => {
       const p = f.properties;
-      const cosTheta = p.cos_theta_z || 0.94;
-      const uMat = p.u_mat;
-      const svf = p.svf;
-      const hEffExt = 10.5 + svf * 5.2;
-      const uAssembly = 1.0 / (1.0 / hEffExt + 1.0 / uMat + 1.0 / 8.29);
-
-      const heightClamped = Math.min(3.5, p.height_m);
-      const gVent = 0.33 * 3.0 * heightClamped;
-      const gEnv = 2.4 * (4.0 * Math.sqrt(p.area_m2) * heightClamped) / Math.max(1.0, p.area_m2) + 1.2;
-      const gLoss = gEnv + gVent;
-      const piMs = uAssembly / (uAssembly + gLoss);
-
-      // Baseline
-      const qAbsBase = (1.0 - p.albedo_base) * iSolar * cosTheta;
-      const deltaTInBase = piMs * (qAbsBase / hEffExt);
-      const tInBase = tAmb + deltaTInBase;
-
-      const eSatAmb = ardenBuckSatVapor(tAmb);
-      const eSatInBase = ardenBuckSatVapor(tInBase);
-      const rhInBase = Math.max(1.0, Math.min(100.0, rhAmb * (eSatAmb / eSatInBase)));
-      const tWbBase = stullWetBulb(tInBase, rhInBase);
-
-      // Cooled (protect living green roofs, pre-cooled membranes, and deep canyon traps)
-      let albCool = simParams.targetAlbedo;
-      if (
-        p.is_canyon_gated ||
-        p.material === "High-Albedo / Cool Membrane" ||
-        p.material === "Green / Vegetated Roof"
-      ) {
-        albCool = p.albedo_base;
-      }
-
-      const qAbsCool = (1.0 - albCool) * iSolar * cosTheta;
-      const deltaTInCool = piMs * (qAbsCool / hEffExt);
-      const tInCool = tAmb + deltaTInCool;
-
-      const eSatInCool = ardenBuckSatVapor(tInCool);
-      const rhInCool = Math.max(1.0, Math.min(100.0, rhAmb * (eSatAmb / eSatInCool)));
-      const tWbCool = stullWetBulb(tInCool, rhInCool);
-
-      p.t_in_base = parseFloat(tInBase.toFixed(1));
-      p.t_in_cool = parseFloat(tInCool.toFixed(1));
-      p.t_wb_base = parseFloat(tWbBase.toFixed(1));
-      p.t_wb_cool = parseFloat(tWbCool.toFixed(1));
-      p.relief_t_in = parseFloat((tInBase - tInCool).toFixed(1));
-      p.relief_t_wb = parseFloat((tWbBase - tWbCool).toFixed(1));
-      p.exceedance_base = tWbBase > 32.0;
-      p.exceedance_cool = tWbCool > 32.0;
+      const res = evalSingleCrims(p, null, 1.0);
+      p.t_in_base = parseFloat(res.tInBase.toFixed(1));
+      p.t_in_cool = parseFloat(res.tInCool.toFixed(1));
+      p.t_wb_base = parseFloat(res.tWbBase.toFixed(1));
+      p.t_wb_cool = parseFloat(res.tWbCool.toFixed(1));
+      p.relief_t_in = parseFloat((res.tInBase - res.tInCool).toFixed(1));
+      p.relief_t_wb = parseFloat((res.tWbBase - res.tWbCool).toFixed(1));
+      p.exceedance_base = res.tWbBase > 32.0;
+      p.exceedance_cool = res.tWbCool > 32.0;
 
       if (selectedBuildingId === p.building_id) {
         selectBuilding(p);
@@ -1323,10 +1373,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const scen2Count = allFeatures.filter(f => f.properties.scenario === 2).length;
     const scen3Count = allFeatures.filter(f => f.properties.scenario === 3).length;
 
-    document.getElementById("count-scen-all").textContent = `${allFeatures.length} Buildings`;
-    document.getElementById("count-scen-1").textContent = `${scen1Count} Parcels`;
-    document.getElementById("count-scen-2").textContent = `${scen2Count} Parcels`;
-    document.getElementById("count-scen-3").textContent = `${scen3Count} Parcels`;
+    const setMetric = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setMetric("count-scen-all", `${allFeatures.length} Buildings`);
+    setMetric("count-scen-1", `${scen1Count}`);
+    setMetric("count-scen-2", `${scen2Count}`);
+    setMetric("count-scen-3", `${scen3Count}`);
 
     let visibleFeatures = allFeatures;
     if (currentScenario !== "all") {
@@ -1335,21 +1386,22 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (visibleFeatures.length === 0) {
-      document.getElementById("metric-buildings-count").textContent = "0 Buildings";
+      setMetric("metric-buildings-count", "0 Buildings");
+      setMetric("metric-relief", "-0.0 °C");
       return;
     }
 
     let sumAlbedo = 0;
     let sumRelief = 0;
     visibleFeatures.forEach(f => {
-      sumAlbedo += f.properties.albedo_base;
-      sumRelief += f.properties.relief_t_in;
+      sumAlbedo += Number(f.properties.albedo_base) || 0.22;
+      sumRelief += Number(f.properties.relief_t_in) || 0;
     });
 
-    document.getElementById("metric-buildings-count").textContent = `${visibleFeatures.length} Buildings`;
-    document.getElementById("metric-mean-albedo").textContent = (sumAlbedo / visibleFeatures.length).toFixed(2);
-    document.getElementById("metric-solar").textContent = `${simParams.iSolar} W/m²`;
-    document.getElementById("metric-relief").textContent = `-${(sumRelief / visibleFeatures.length).toFixed(1)} °C`;
+    setMetric("metric-buildings-count", `${visibleFeatures.length} Buildings`);
+    setMetric("metric-mean-albedo", (sumAlbedo / visibleFeatures.length).toFixed(2));
+    setMetric("metric-solar", `${simParams.iSolar} W/m²`);
+    setMetric("metric-relief", `-${(sumRelief / visibleFeatures.length).toFixed(1)} °C`);
   }
 
   // --- 9. Live Global Vector + Overture Exploration (Zero API Keys Worldwide) ---
@@ -1367,7 +1419,8 @@ document.addEventListener("DOMContentLoaded", () => {
   function applyEvaluatedGeoJSON(geojson, cityLabel) {
     buildingsGeoJSON = geojson;
     selectedBuildingId = null;
-    drawer.classList.remove("open");
+    selectedBuildingFeature = null;
+    if (drawer) drawer.classList.remove("open");
 
     if (map.getSource("bhubaneswar-data")) {
       map.getSource("bhubaneswar-data").setData(buildingsGeoJSON);
@@ -1378,19 +1431,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
     currentScenario = "all";
     scenarioCards.forEach(c => c.classList.remove("active"));
-    document.getElementById("card-scen-all").classList.add("active");
+    const cardAll = document.getElementById("card-scen-all");
+    if (cardAll) cardAll.classList.add("active");
     if (map.getLayer("bhubaneswar-3d-buildings")) {
       map.setFilter("bhubaneswar-3d-buildings", null);
     }
 
-    document.getElementById("active-city-badge").textContent = `Global Engine · ${cityLabel}`;
+    const cityBadge = document.getElementById("active-city-badge");
+    if (cityBadge) cityBadge.textContent = `Global Engine · ${cityLabel}`;
     refreshCityMetrics();
+
+    if (initBid) {
+      const targetFeat = (geojson.features || []).find(f => f.properties && f.properties.building_id === initBid);
+      if (targetFeat) {
+        selectedBuildingFeature = targetFeat;
+        selectBuilding(targetFeat.properties, true);
+      }
+    }
   }
 
   async function loadViewportBuildings(bbox, cityLabel, source = "overture") {
     if (exploreInFlight) return;
     exploreInFlight = true;
-    setStatus(`📡 Calibrating Space Pixels (ESRI 30cm + Sentinel-2) for ${cityLabel}...`, false, true);
+    setStatus(`Calibrating Space Pixels (ESRI 30cm + Sentinel-2) for ${cityLabel}...`, false, true);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
     try {
@@ -1470,7 +1533,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (exploreInFlight) return true;
     exploreInFlight = true;
-    setStatus(`📡 Calibrating ${dedup.size} Parcels from Space for ${cityLabel}...`, false, true);
+    setStatus(`Calibrating ${dedup.size} Parcels from Space for ${cityLabel}...`, false, true);
     try {
       const resp = await fetch("/api/v1/explore/vector-batch", {
         method: "POST",
@@ -1918,7 +1981,6 @@ document.addEventListener("DOMContentLoaded", () => {
           "Target_Cool_Albedo",
           "Approved_Intervention",
           "Coating_Litres_Est",
-          "Est_Budget_USD",
           "Indoor_Temp_Drop_C",
           "WetBulb_Relief_C",
           "Latitude",
@@ -1929,9 +1991,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       features.forEach(f => {
         const p = f.properties || {};
-        const area = p.area_m2 || 100.0;
-        const litres = (area * 0.25).toFixed(1);
-        const cost = (area * 2.50).toFixed(2);
+        const area = Number(p.area_m2) || 100.0;
+        const litres = (p.is_canyon_gated || p.material === "Green / Vegetated Roof") ? "0.0" : (area * 0.25).toFixed(1);
 
         let coords = [0, 0];
         if (f.geometry && f.geometry.coordinates) {
@@ -1947,16 +2008,15 @@ document.addEventListener("DOMContentLoaded", () => {
           p.typology || "",
           `"${(p.material || "").replace(/"/g, '""')}"`,
           area.toFixed(1),
-          (p.albedo_base || 0.22).toFixed(2),
-          (p.albedo_cool || 0.72).toFixed(2),
+          (Number(p.albedo_base) || 0.22).toFixed(2),
+          (Number(p.albedo_cool) || 0.72).toFixed(2),
           `"${(p.recommended_intervention || "").replace(/"/g, '""')}"`,
           litres,
-          cost,
-          (p.relief_t_in || 0.0).toFixed(1),
-          (p.relief_t_wb || 0.0).toFixed(1),
+          (Number(p.relief_t_in) || 0.0).toFixed(1),
+          (Number(p.relief_t_wb) || 0.0).toFixed(1),
           coords[1].toFixed(5),
           coords[0].toFixed(5),
-          `"${(p.action_type || "Coating Approved").replace(/"/g, '""')}"`
+          `"${(p.action_type || "Evaluation").replace(/"/g, '""')}"`
         ]);
       });
 
@@ -1968,46 +2028,95 @@ document.addEventListener("DOMContentLoaded", () => {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setStatus(`Exported ${features.length} Municipal Work Orders to openalbedo_municipal_work_orders.csv.`);
+      setStatus(`Exported ${features.length} Building Work Orders to openalbedo_municipal_work_orders.csv.`);
       setTimeout(clearStatus, 5000);
     });
   }
 
-  // --- Right Drawer Inspector Actions ---
-  const btnDrawerApprove = document.getElementById("btn-drawer-approve");
-  const btnDrawerWorkOrder = document.getElementById("btn-drawer-workorder");
-
-  if (btnDrawerApprove) {
-    btnDrawerApprove.addEventListener("click", () => {
-      if (!selectedBuildingId) return;
-      btnDrawerApprove.style.background = "rgba(16,185,129,0.45)";
-      btnDrawerApprove.textContent = "✓ Subsidy Approved";
-      setStatus(`✓ Approved Municipal Cool Roof Subsidy & Paint Allowance for ${selectedBuildingId}.`);
-      setTimeout(() => {
-        btnDrawerApprove.style.background = "rgba(16,185,129,0.2)";
-        btnDrawerApprove.textContent = "✓ Approve Subsidy";
-      }, 3500);
-    });
+  // --- Right Drawer Inspector Actions (Real Building Profile & Work Order Modal) ---
+  async function openSelectedBuildingProfile() {
+    if (!selectedBuildingId) return;
+    const feat = buildingsGeoJSON.features.find(f => f.properties.building_id === selectedBuildingId) || selectedBuildingFeature;
+    try {
+      // Check if building exists in shared platform index; if external OSM vector, register first
+      const probe = await fetch(`/api/v1/buildings/${encodeURIComponent(selectedBuildingId)}`);
+      if (probe.ok) {
+        window.location.href = `/buildings/${encodeURIComponent(selectedBuildingId)}`;
+        return;
+      }
+      if (feat && feat.geometry) {
+        const p = feat.properties || {};
+        const ringGeom = feat.geometry.type === "MultiPolygon"
+          ? { type: "Polygon", coordinates: feat.geometry.coordinates[0] }
+          : feat.geometry;
+        const upResp = await fetch("/api/v1/buildings/inspect-point", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            building_id: selectedBuildingId,
+            geometry: ringGeom,
+            name: p.name || "",
+            typology: p.typology || "Building",
+            area_m2: Number(p.area_m2) || null,
+            height_m: Number(p.height_m) || 6.0,
+            street_width_m: Number(p.street_width_m) || 14.0,
+            material: p.material || null,
+            albedo_surface: Number(p.albedo_base) || null,
+          }),
+        });
+        if (upResp.ok) {
+          const up = await upResp.json();
+          window.location.href = up.profile_url || `/buildings/${encodeURIComponent(up.building_id)}`;
+          return;
+        }
+      }
+      setStatus(`Could not open profile for ${selectedBuildingId}.`, true);
+    } catch (err) {
+      setStatus(`Failed to open building profile: ${err.message}`, true);
+    }
   }
 
-  if (btnDrawerWorkOrder) {
+  const btnDrawerProfile = document.getElementById("btn-drawer-profile");
+  const btnDrawerWorkOrder = document.getElementById("btn-drawer-workorder");
+  const workOrderModal = document.getElementById("workorder-modal");
+  const workOrderContent = document.getElementById("wo-content");
+
+  if (btnDrawerProfile) {
+    btnDrawerProfile.addEventListener("click", openSelectedBuildingProfile);
+  }
+
+  if (btnDrawerWorkOrder && workOrderModal && workOrderContent) {
     btnDrawerWorkOrder.addEventListener("click", () => {
       if (!selectedBuildingId) return;
-      const feat = buildingsGeoJSON.features.find(f => f.properties.building_id === selectedBuildingId);
+      const feat = buildingsGeoJSON.features.find(f => f.properties.building_id === selectedBuildingId) || selectedBuildingFeature;
       if (!feat) return;
       const p = feat.properties || {};
-      alert(
-        `MUNICIPAL WORK ORDER · ${p.building_id}\n` +
-        `----------------------------------------\n` +
-        `Parcel Name: ${p.name}\n` +
-        `Substrate: ${p.material}\n` +
-        `Roof Area: ${p.area_m2} m²\n` +
-        `Approved Coating: ${p.recommended_intervention}\n` +
-        `Coating Volume Needed: ${(p.area_m2 * 0.25).toFixed(1)} Litres\n` +
-        `Expected Indoor Relief: -${p.relief_t_in} °C Dry-Bulb / -${p.relief_t_wb} °C Wet-Bulb\n` +
-        `Action Rationale: ${p.action_rationale}`
-      );
+      const area = Number(p.area_m2) || 100.0;
+      const isPaintBlocked = Boolean(p.is_canyon_gated) || p.material === "Green / Vegetated Roof";
+      workOrderContent.textContent =
+        `OPENALBEDO FIELD WORK ORDER · ${p.building_id || selectedBuildingId}\n` +
+        `----------------------------------------------------------\n` +
+        `Parcel Name           : ${p.name || "Unnamed Parcel"}\n` +
+        `Substrate Material    : ${p.material || "Unknown"}\n` +
+        `Footprint Roof Area   : ${area.toFixed(1)} m²\n` +
+        `Sky View Factor (SVF) : ${p.svf != null ? p.svf : "--"}\n` +
+        `Recommended Action    : ${p.recommended_intervention || "--"}\n` +
+        `Coating Volume Guide  : ${isPaintBlocked ? "N/A (Coating gated — evaluate shade/vegetated roof)" : `${(area * 0.25).toFixed(1)} Litres (@ 0.25 L/m²)`}\n` +
+        `Projected Dry-Bulb    : ${p.t_in_base} °C -> ${p.t_in_cool} °C (-${p.relief_t_in} °C)\n` +
+        `Projected Wet-Bulb    : ${p.t_wb_base} °C -> ${p.t_wb_cool} °C (-${p.relief_t_wb} °C)\n` +
+        `Engineering Rationale : ${p.action_rationale || "--"}`;
+      workOrderModal.classList.add("open");
     });
+
+    const woClose = document.getElementById("wo-modal-close");
+    if (woClose) woClose.addEventListener("click", () => workOrderModal.classList.remove("open"));
+    workOrderModal.addEventListener("click", (e) => {
+      if (e.target === workOrderModal) workOrderModal.classList.remove("open");
+    });
+    const woPrint = document.getElementById("btn-wo-print");
+    if (woPrint) woPrint.addEventListener("click", () => window.print());
+    const woProf = document.getElementById("btn-wo-profile");
+    if (woProf) woProf.addEventListener("click", openSelectedBuildingProfile);
   }
 
   // --- 12. BYO Google Earth Engine Exporter Modal ---
@@ -2019,6 +2128,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let geeLang = "javascript";
 
   async function refreshGeeScript() {
+    if (!geeOutput) return;
     const b = map.getBounds();
     const url = `/api/v1/gee/script?min_lon=${b.getWest().toFixed(4)}&min_lat=${b.getSouth().toFixed(4)}&max_lon=${b.getEast().toFixed(4)}&max_lat=${b.getNorth().toFixed(4)}&language=${geeLang}`;
     geeOutput.textContent = "Generating Google Earth Engine script for current map viewport...";
@@ -2031,38 +2141,47 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  document.getElementById("btn-gee-modal").addEventListener("click", () => {
-    geeModal.classList.add("open");
-    refreshGeeScript();
-  });
-  document.getElementById("gee-modal-close").addEventListener("click", () => {
-    geeModal.classList.remove("open");
-  });
-  geeModal.addEventListener("click", (e) => {
-    if (e.target === geeModal) geeModal.classList.remove("open");
-  });
-
-  btnGeeJs.addEventListener("click", () => {
-    geeLang = "javascript";
-    btnGeeJs.classList.add("active");
-    btnGeePy.classList.remove("active");
-    refreshGeeScript();
-  });
-  btnGeePy.addEventListener("click", () => {
-    geeLang = "python";
-    btnGeePy.classList.add("active");
-    btnGeeJs.classList.remove("active");
-    refreshGeeScript();
-  });
-  btnGeeCopy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(geeOutput.textContent);
-      btnGeeCopy.textContent = "Copied!";
-      setTimeout(() => { btnGeeCopy.textContent = "Copy Script"; }, 2000);
-    } catch {
-      btnGeeCopy.textContent = "Select & Ctrl+C";
-    }
-  });
+  const btnGeeModal = document.getElementById("btn-gee-modal");
+  const btnGeeClose = document.getElementById("gee-modal-close");
+  if (btnGeeModal && geeModal) {
+    btnGeeModal.addEventListener("click", () => {
+      geeModal.classList.add("open");
+      refreshGeeScript();
+    });
+  }
+  if (btnGeeClose && geeModal) {
+    btnGeeClose.addEventListener("click", () => geeModal.classList.remove("open"));
+  }
+  if (geeModal) {
+    geeModal.addEventListener("click", (e) => {
+      if (e.target === geeModal) geeModal.classList.remove("open");
+    });
+  }
+  if (btnGeeJs && btnGeePy) {
+    btnGeeJs.addEventListener("click", () => {
+      geeLang = "javascript";
+      btnGeeJs.classList.add("active");
+      btnGeePy.classList.remove("active");
+      refreshGeeScript();
+    });
+    btnGeePy.addEventListener("click", () => {
+      geeLang = "python";
+      btnGeePy.classList.add("active");
+      btnGeeJs.classList.remove("active");
+      refreshGeeScript();
+    });
+  }
+  if (btnGeeCopy && geeOutput) {
+    btnGeeCopy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(geeOutput.textContent);
+        btnGeeCopy.textContent = "Copied!";
+        setTimeout(() => { btnGeeCopy.textContent = "Copy Script"; }, 2000);
+      } catch {
+        btnGeeCopy.textContent = "Select & Ctrl+C";
+      }
+    });
+  }
 
   // --- 13. Engine A: OpenAlbedo Dynamic Community Store / Locality Mapper ---
   const commModal = document.getElementById("community-modal");
@@ -2071,10 +2190,14 @@ document.addEventListener("DOMContentLoaded", () => {
   let pendingPinCoords = null;
 
   window._openCommunityModalAt = (lat, lon) => {
+    if (!commModal) return;
     pendingPinCoords = { lat, lon };
-    document.getElementById("comm-coord-label").textContent = `Coordinates: ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-    document.getElementById("comm-name").value = "";
-    document.getElementById("comm-notes").value = "";
+    const lbl = document.getElementById("comm-coord-label");
+    if (lbl) lbl.textContent = `Coordinates: ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    const nm = document.getElementById("comm-name");
+    const nt = document.getElementById("comm-notes");
+    if (nm) nm.value = "";
+    if (nt) nt.value = "";
     commModal.classList.add("open");
   };
 
@@ -2083,53 +2206,60 @@ document.addEventListener("DOMContentLoaded", () => {
       window._openalbedoPinMode = !window._openalbedoPinMode;
       if (window._openalbedoPinMode) {
         map.getCanvas().style.cursor = "crosshair";
-        btnPinComm.textContent = "Click Map to Drop Pin (Cancel)";
-        setStatus("Click anywhere on the map to add a new Store, Colony, School, or Roof to OpenAlbedo Map.");
+        btnPinComm.textContent = "Click Map (Cancel)";
+        setStatus("Click anywhere on the map to submit a Community Pin.");
       } else {
         map.getCanvas().style.cursor = "";
-        btnPinComm.textContent = "+ Pin New Store / Locality";
+        btnPinComm.textContent = "Pin Location";
         clearStatus();
       }
     });
   }
 
-  document.getElementById("comm-modal-close").addEventListener("click", () => commModal.classList.remove("open"));
-  commModal.addEventListener("click", (e) => {
-    if (e.target === commModal) commModal.classList.remove("open");
-  });
+  const commClose = document.getElementById("comm-modal-close");
+  if (commClose && commModal) {
+    commClose.addEventListener("click", () => commModal.classList.remove("open"));
+  }
+  if (commModal) {
+    commModal.addEventListener("click", (e) => {
+      if (e.target === commModal) commModal.classList.remove("open");
+    });
+  }
 
-  btnCommSave.addEventListener("click", async () => {
-    const name = document.getElementById("comm-name").value.trim();
-    const category = document.getElementById("comm-category").value;
-    const notes = document.getElementById("comm-notes").value.trim();
-    if (!name || !pendingPinCoords) return;
+  if (btnCommSave && commModal) {
+    btnCommSave.addEventListener("click", async () => {
+      const name = document.getElementById("comm-name").value.trim();
+      const category = document.getElementById("comm-category").value;
+      const notes = document.getElementById("comm-notes").value.trim();
+      if (!name || !pendingPinCoords) return;
 
-    btnCommSave.disabled = true;
-    btnCommSave.textContent = "Saving...";
-    try {
-      const resp = await fetch("/api/v1/community/places", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name,
-          category,
-          lat: pendingPinCoords.lat,
-          lon: pendingPinCoords.lon,
-          notes
-        })
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      commModal.classList.remove("open");
-      if (window._refreshCommunityPlaces) await window._refreshCommunityPlaces();
-      setStatus(`Added "${name}" (${category}) live to OpenAlbedo Map — now searchable worldwide!`);
-      setTimeout(clearStatus, 5000);
-    } catch (err) {
-      setStatus(`Failed to save place: ${err.message}`, true);
-    } finally {
-      btnCommSave.disabled = false;
-      btnCommSave.textContent = "Save Live to OpenAlbedo Map";
-    }
-  });
+      btnCommSave.disabled = true;
+      btnCommSave.textContent = "Saving...";
+      try {
+        const resp = await fetch("/api/v1/community/places", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            category,
+            lat: pendingPinCoords.lat,
+            lon: pendingPinCoords.lon,
+            notes
+          })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        commModal.classList.remove("open");
+        if (window._refreshCommunityPlaces) await window._refreshCommunityPlaces();
+        setStatus(`Added "${name}" (${category}) live to OpenAlbedo Map.`);
+        setTimeout(clearStatus, 5000);
+      } catch (err) {
+        setStatus(`Failed to save place: ${err.message}`, true);
+      } finally {
+        btnCommSave.disabled = false;
+        btnCommSave.textContent = "Save Live to OpenAlbedo Map";
+      }
+    });
+  }
 
   // Sidebar Panel Collapse Toggle
   const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
@@ -2137,7 +2267,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnToggleSidebar && sidebarPanel) {
     btnToggleSidebar.addEventListener("click", () => {
       sidebarPanel.classList.toggle("collapsed");
-      btnToggleSidebar.textContent = sidebarPanel.classList.contains("collapsed") ? "►" : "─";
+      btnToggleSidebar.textContent = sidebarPanel.classList.contains("collapsed") ? "+" : "-";
     });
   }
 });

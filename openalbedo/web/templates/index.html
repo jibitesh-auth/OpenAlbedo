@@ -3,332 +3,349 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OpenAlbedo — Global Urban Reflection Explorer & Microclimate Simulator</title>
+  <meta name="description" content="OpenAlbedo 3D Explorer — inspect rooftop albedo, substrate and indoor heat stress on a sovereign world map.">
+  <title>OpenAlbedo — 3D Urban Reflection Explorer</title>
   <link rel="icon" type="image/png" href="/static/img/logo-icon.png">
-  
-  <!-- MapLibre GL JS v5.1.0 + PMTiles Protocol for OpenAlbedo Sovereign Tiles -->
-  <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" rel="stylesheet" />
+
+  <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" rel="stylesheet">
   <script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
 
-  <!-- OpenAlbedo Apple / Google Minimalist Stylesheet -->
-  <link rel="stylesheet" href="/static/css/style.css?v=210">
+  <link rel="stylesheet" href="/static/css/style.css?v=221">
 </head>
 <body>
 
-  <!-- Fullscreen 3D WebGL Canvas -->
   <div id="map"></div>
 
-  <!-- Apple / Google Minimalist Floating Top Header -->
+  <!-- Branded letterhead for printed field work-order sheets -->
+  <div class="print-brand" aria-hidden="true">
+    <img src="/static/img/logo-wordmark-light.png" alt="OpenAlbedo">
+  </div>
+
+  <!-- Explorer header -->
   <header class="header-bar glass-panel">
     <div class="brand">
-      <a href="/dashboard" style="display:flex; align-items:center; text-decoration:none;">
-        <img src="/static/img/logo-wordmark-dark.png" alt="OpenAlbedo Logo" class="brand-logo-img">
+      <a href="/" title="Return to OpenAlbedo home" aria-label="OpenAlbedo home">
+        <img src="/static/img/logo-wordmark-dark.png" class="brand-logo" alt="OpenAlbedo">
       </a>
-      <span class="brand-badge" id="active-city-badge">Sovereign Map · Global Engine</span>
+      <span class="brand-badge" id="active-city-badge">Sovereign map &middot; Global engine</span>
     </div>
 
-    <!-- Integrated Search Pill Bar -->
     <div class="search-wrap">
       <div class="search-row">
-        <input type="text" id="city-search-input" class="city-input" autocomplete="off" placeholder="Search any city, landmark, or village (e.g. Paris, Bhubaneswar, Santorini)...">
-        <button class="mode-btn" id="btn-city-search" style="padding:6px 12px; background:rgba(56,189,248,0.18); color:var(--accent-cyan); border-color:var(--accent-cyan);">Search</button>
+        <input type="text" id="city-search-input" class="city-input" autocomplete="off" placeholder="Search any city, locality or parcel">
+        <button type="button" id="btn-city-search" class="mode-btn" style="background:rgba(10,132,255,0.16);color:var(--accent-cyan);border-color:rgba(10,132,255,0.42);">Search</button>
       </div>
       <div class="search-suggestions" id="search-suggestions"></div>
     </div>
 
     <div class="header-actions">
-      <a href="https://huggingface.co/datasets/openalbedo/openalbedo-world-map" target="_blank" rel="noopener" class="nav-pill-btn" id="btn-hf-repo-link" title="Open Public Sovereign Vector Map Dataset on Hugging Face">
-        <span>Hugging Face Dataset</span>
-      </a>
-
-      <button type="button" class="nav-pill-btn" id="btn-gee-modal" title="Generate Bring-Your-Own Google Earth Engine Script for Current Map Viewport" style="cursor:pointer;">
+      <a href="/" class="nav-pill-btn">Platform Home</a>
+      <a href="/portal/homeowner" class="nav-pill-btn">Homeowner</a>
+      <a href="/portal/municipal" class="nav-pill-btn">Municipal</a>
+      <button type="button" class="nav-pill-btn" id="btn-gee-modal" title="Generate Google Earth Engine script for the current viewport">
         <span>GEE Script</span>
       </button>
-
-      <a href="/report" class="nav-pill-btn" title="View Full Citywide Heat Relief Report">
-        <span class="nav-dot"></span>
-        <span>City Report</span>
+      <a href="/report" class="nav-pill-btn" title="View citywide heat relief report">
+        <span class="nav-dot"></span><span>City Report</span>
       </a>
     </div>
   </header>
 
-  <!-- Floating Left Tools Drawer (Apple Maps Style Collapsible Panel) -->
+  <!-- Left control rail -->
   <aside class="sidebar-controls glass-panel" id="sidebar-panel">
-    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-glass); padding-bottom:8px;">
-      <span style="font-size:12px; font-weight:700; color:var(--accent-cyan); text-transform:uppercase; letter-spacing:0.5px;">City & Climate Tools</span>
-      <button id="btn-toggle-sidebar" class="close-btn" style="font-size:14px; padding:2px 6px;">─</button>
+    <div class="rail-head">
+      <span class="panel-title">Explorer controls</span>
+      <button type="button" id="btn-toggle-sidebar" class="close-btn" aria-label="Collapse controls">-</button>
     </div>
 
-    <!-- Quick City Presets -->
-    <div style="margin-top:6px;">
-      <div class="section-title"><span>Global City Explorer</span></div>
+    <div class="metrics-strip">
+      <div class="metric-cell"><span class="metric-lbl">Loaded parcels</span><strong class="metric-val" id="metric-buildings-count">0 Buildings</strong></div>
+      <div class="metric-cell"><span class="metric-lbl">Mean albedo</span><strong class="metric-val" id="metric-mean-albedo">0.22</strong></div>
+      <div class="metric-cell"><span class="metric-lbl">Irradiance</span><strong class="metric-val" id="metric-solar">920 W/m&sup2;</strong></div>
+      <div class="metric-cell"><span class="metric-lbl">Mean relief</span><strong class="metric-val" id="metric-relief">-0.0 &deg;C</strong></div>
+    </div>
+
+    <div class="rail-section">
+      <span class="section-title">Global City Explorer</span>
       <div class="preset-grid">
-        <button class="preset-chip active" data-preset="bhubaneswar">Bhubaneswar</button>
-        <button class="preset-chip" data-preset="phoenix">Phoenix</button>
-        <button class="preset-chip" data-preset="cairo">Cairo</button>
-        <button class="preset-chip" data-preset="paris">Paris</button>
-        <button class="preset-chip" data-preset="jakarta">Jakarta</button>
-        <button class="preset-chip" data-preset="delhi">New Delhi</button>
+        <button type="button" class="preset-chip active" data-preset="bhubaneswar">Bhubaneswar</button>
+        <button type="button" class="preset-chip" data-preset="phoenix">Phoenix</button>
+        <button type="button" class="preset-chip" data-preset="cairo">Cairo</button>
+        <button type="button" class="preset-chip" data-preset="paris">Paris</button>
+        <button type="button" class="preset-chip" data-preset="jakarta">Jakarta</button>
+        <button type="button" class="preset-chip" data-preset="delhi">New Delhi</button>
       </div>
     </div>
 
-    <!-- Triage Filters -->
-    <div style="margin-top:8px;">
-      <div class="section-title"><span>Inspector Quick Triage</span></div>
+    <div class="btn-row">
+      <button type="button" class="mode-btn accent-action" id="btn-analyze-viewport">Scan Viewport</button>
+      <button type="button" class="mode-btn" id="btn-live-weather">Live Weather</button>
+    </div>
+
+    <div class="rail-section">
+      <span class="section-title">Intervention scenario filter</span>
       <div class="preset-grid">
-        <button class="preset-chip" id="btn-triage-risk">High Risk (Twb ≥ 32°C)</button>
-        <button class="preset-chip" id="btn-triage-tin">Corrugated Metal</button>
-        <button class="preset-chip" id="btn-triage-concrete">Concrete Slabs</button>
-        <button class="preset-chip" id="btn-triage-green">Green Roofs</button>
-        <button class="preset-chip active" id="btn-triage-reset">Show All</button>
+        <button type="button" class="preset-chip scenario-card active" data-scenario="all" id="card-scen-all">All &middot; <span id="count-scen-all">0 Buildings</span></button>
+        <button type="button" class="preset-chip scenario-card" data-scenario="1" id="card-scen-1">Acrylic &middot; <span id="count-scen-1">0</span></button>
+        <button type="button" class="preset-chip scenario-card" data-scenario="2" id="card-scen-2">Primer &middot; <span id="count-scen-2">0</span></button>
+        <button type="button" class="preset-chip scenario-card" data-scenario="3" id="card-scen-3">Green / canyon &middot; <span id="count-scen-3">0</span></button>
       </div>
     </div>
 
-    <!-- Microclimate Simulation Sliders -->
-    <div style="margin-top:8px;">
-      <div class="section-title"><span>Microclimate Conditions (CRIMS)</span></div>
+    <div class="rail-section">
+      <span class="section-title">Quick triage</span>
+      <div class="preset-grid">
+        <button type="button" class="preset-chip" id="btn-triage-risk">High risk &middot; Twb &ge; 32&deg;C</button>
+        <button type="button" class="preset-chip" id="btn-triage-tin">Corrugated metal</button>
+        <button type="button" class="preset-chip" id="btn-triage-concrete">Concrete slabs</button>
+        <button type="button" class="preset-chip" id="btn-triage-green">Green roofs</button>
+        <button type="button" class="preset-chip active" id="btn-triage-reset">Show all</button>
+      </div>
+    </div>
 
+    <hr class="hairline">
+
+    <div class="rail-section">
+      <div class="rail-head" style="border:0;padding:0;">
+        <span class="section-title">Microclimate conditions</span>
+        <button type="button" class="preset-chip" id="btn-reset" style="padding:3px 8px;">Reset</button>
+      </div>
       <div class="control-group">
-        <div class="slider-header">
-          <span>Ambient Temp (Tamb)</span>
-          <span class="slider-val" id="val-tamb">41.5 °C</span>
-        </div>
+        <div class="slider-header"><span>Ambient temperature</span><span class="slider-val" id="val-tamb">41.5 &deg;C</span></div>
         <input type="range" id="slider-tamb" min="25.0" max="48.0" step="0.5" value="41.5">
       </div>
-
-      <div class="control-group" style="margin-top:8px;">
-        <div class="slider-header">
-          <span>Relative Humidity (RHamb)</span>
-          <span class="slider-val" id="val-rhamb">55 %</span>
-        </div>
+      <div class="control-group">
+        <div class="slider-header"><span>Relative humidity</span><span class="slider-val" id="val-rhamb">55 %</span></div>
         <input type="range" id="slider-rhamb" min="10" max="90" step="1" value="55">
       </div>
-
-      <div class="control-group" style="margin-top:8px;">
-        <div class="slider-header">
-          <span>Solar Irradiance (Isolar)</span>
-          <span class="slider-val" id="val-isolar">920 W/m²</span>
-        </div>
+      <div class="control-group">
+        <div class="slider-header"><span>Solar irradiance</span><span class="slider-val" id="val-isolar">920 W/m&sup2;</span></div>
         <input type="range" id="slider-isolar" min="500" max="1200" step="20" value="920">
       </div>
-
-      <div class="control-group" style="margin-top:8px;">
+      <div class="control-group">
+        <div class="slider-header"><span>Target cool albedo</span><span class="slider-val" id="val-target-albedo">0.72</span></div>
+        <input type="range" id="slider-target-albedo" min="0.50" max="0.90" step="0.02" value="0.72">
+      </div>
+      <div class="control-group">
         <div class="slider-header">
-          <span>Time of Day (Sun &amp; Shadows)</span>
-          <div style="display:flex; align-items:center; gap:6px;">
+          <span>Time of day</span>
+          <span class="oa-row" style="gap:6px;">
             <span class="slider-val" id="val-hour">14:00</span>
-            <button type="button" class="preset-chip" id="btn-play-day" style="padding:2px 7px; font-size:10px;">Play Day</button>
-          </div>
+            <button type="button" class="preset-chip" id="btn-play-day" style="padding:3px 8px;">Play day</button>
+          </span>
         </div>
         <input type="range" id="slider-hour" min="6" max="19" step="0.5" value="14">
       </div>
     </div>
 
-    <!-- Municipal Actions -->
-    <div style="display:flex; flex-direction:column; gap:6px; margin-top:10px;">
-      <button class="mode-btn" id="btn-export-workorders" style="width:100%; text-align:center; background:linear-gradient(135deg, rgba(16,185,129,0.2), rgba(56,189,248,0.18)); color:#ecfdf5; border-color:var(--accent-emerald);">
-        Export Work Orders (CSV)
-      </button>
-      <div style="display:flex; gap:6px;">
-        <button class="mode-btn" id="btn-pin-community" style="flex:1; text-align:center; background:rgba(16,185,129,0.16); color:#a7f3d0; border-color:rgba(16,185,129,0.45);">
-          Pin Location
-        </button>
-        <button class="mode-btn" id="btn-export" style="flex:1; text-align:center; background:rgba(56,189,248,0.15); color:var(--accent-cyan); border-color:var(--accent-cyan);">
-          Export GeoJSON
-        </button>
+    <hr class="hairline">
+
+    <div class="btn-stack">
+      <button type="button" class="mode-btn" id="btn-drone-overlay">Overlay 5 cm campus / drone photo</button>
+      <input type="file" id="drone-file-input" accept="image/*" style="display:none;">
+      <button type="button" class="mode-btn green-action" id="btn-export-workorders">Export work orders (CSV)</button>
+      <div class="btn-row">
+        <button type="button" class="mode-btn green-action" id="btn-pin-community">Pin location</button>
+        <button type="button" class="mode-btn accent-action" id="btn-export">Export GeoJSON</button>
       </div>
     </div>
 
-    <div class="status-banner" id="explore-status" style="margin-top:8px;">Ready</div>
+    <div class="status-banner" id="explore-status">Ready</div>
   </aside>
 
-  <!-- Apple / Google Floating Bottom Control Bar (Segmented Control) -->
+  <!-- Bottom mode dock -->
   <div class="floating-controls-bar glass-panel">
-    <!-- Visualization Layer Switcher -->
     <div class="mode-grid-pill">
-      <button class="mode-pill-btn active" data-mode="albedo" id="btn-mode-albedo">Optical Albedo</button>
-      <button class="mode-pill-btn" data-mode="material" id="btn-mode-material">Substrate CNN</button>
-      <button class="mode-pill-btn" data-mode="wetbulb" id="btn-mode-wetbulb">Indoor Heat Stress</button>
-      <button class="mode-pill-btn" data-mode="policy" id="btn-mode-policy">Interventions</button>
+      <button type="button" class="mode-pill-btn mode-btn active" data-mode="albedo" id="btn-mode-albedo">Optical Albedo</button>
+      <button type="button" class="mode-pill-btn mode-btn" data-mode="material" id="btn-mode-material">Substrate CNN</button>
+      <button type="button" class="mode-pill-btn mode-btn" data-mode="wetbulb" id="btn-mode-wetbulb">Indoor Heat Stress</button>
+      <button type="button" class="mode-pill-btn mode-btn" data-mode="policy" id="btn-mode-policy">Interventions</button>
     </div>
-
     <div class="divider-v"></div>
-
-    <!-- Basemap Style Switcher -->
     <div class="basemap-pill">
-      <button class="mode-pill-btn active" id="btn-basemap-map">Street 3D</button>
-      <button class="mode-pill-btn" id="btn-basemap-sat">Satellite 30cm</button>
+      <button type="button" class="mode-pill-btn basemap-btn active" data-basemap="map" id="btn-basemap-map">Street 3D</button>
+      <button type="button" class="mode-pill-btn basemap-btn" data-basemap="sat" id="btn-basemap-sat">Satellite 30 cm</button>
     </div>
   </div>
 
-  <!-- Right Slide-Out Inspector Drawer (Apple Maps Sheet Style) -->
+  <!-- Building inspector -->
   <aside class="inspector-drawer glass-panel" id="inspector-drawer">
     <div class="drawer-header">
       <div>
         <span class="building-tag" id="drawer-building-tag">BBSR-001</span>
-        <div id="drawer-building-name" style="font-size:12px; color:var(--text-muted); margin-top:2px;">Building Name</div>
+        <div class="drawer-name" id="drawer-building-name">Building name</div>
       </div>
-      <button class="close-btn" id="drawer-close">&times;</button>
+      <button type="button" class="close-btn" id="drawer-close" aria-label="Close inspector">&times;</button>
     </div>
 
-    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-      <span class="brand-badge" id="drawer-typology">Slum/Informal</span>
-      <span class="brand-badge" id="drawer-material" style="background:rgba(244,63,94,0.15); color:var(--accent-rose); border-color:rgba(244,63,94,0.3);">CORRUGATED_METAL</span>
+    <div class="drawer-badges">
+      <span class="brand-badge" id="drawer-typology">Building</span>
+      <span class="brand-badge material-badge" id="drawer-material">Substrate</span>
     </div>
 
-    <!-- Municipal Inspector Action Triggers -->
-    <div style="display:flex; gap:6px; margin-top:4px;">
-      <button class="mode-btn" id="btn-drawer-approve" style="flex:1; padding:7px; font-size:10.5px; text-align:center; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
-        Approve Subsidy
-      </button>
-      <button class="mode-btn" id="btn-drawer-workorder" style="flex:1; padding:7px; font-size:10.5px; text-align:center; background:rgba(56,189,248,0.2); color:#e0f2fe; border-color:rgba(56,189,248,0.5);">
-        Print Work Order
-      </button>
+    <div class="drawer-actions">
+      <button type="button" class="mode-btn accent-action" id="btn-drawer-profile">Open full profile</button>
+      <button type="button" class="mode-btn green-action" id="btn-drawer-workorder">Work order sheet</button>
     </div>
 
-    <!-- Thermodynamic & Physical Stats -->
     <div class="stat-grid">
-      <div class="stat-card">
-        <div class="stat-title">Baseline Indoor Temp</div>
-        <div class="stat-number danger" id="drawer-t-in-base">57.8 °C</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-title">Cooled Indoor Temp</div>
-        <div class="stat-number relief" id="drawer-t-in-cool">47.1 °C</div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-title">Base Wet-Bulb (Twb)</div>
-        <div class="stat-number danger" id="drawer-t-wb-base">34.8 °C</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-title">Cooled Wet-Bulb</div>
-        <div class="stat-number relief" id="drawer-t-wb-cool">32.9 °C</div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-title">Sky View Factor (SVF)</div>
-        <div class="stat-number info" id="drawer-svf">0.89</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-title">Roof Conductance (U)</div>
-        <div class="stat-number info" id="drawer-u-val">5.8 W/m²K</div>
-      </div>
+      <div class="stat-card"><div class="stat-title">Baseline indoor temp</div><div class="stat-number danger" id="drawer-t-in-base">57.8 &deg;C</div></div>
+      <div class="stat-card"><div class="stat-title">Cooled indoor temp</div><div class="stat-number relief" id="drawer-t-in-cool">47.1 &deg;C</div></div>
+      <div class="stat-card"><div class="stat-title">Base wet-bulb</div><div class="stat-number danger" id="drawer-t-wb-base">34.8 &deg;C</div></div>
+      <div class="stat-card"><div class="stat-title">Cooled wet-bulb</div><div class="stat-number relief" id="drawer-t-wb-cool">32.9 &deg;C</div></div>
+      <div class="stat-card"><div class="stat-title">Sky view factor</div><div class="stat-number info" id="drawer-svf">0.89</div></div>
+      <div class="stat-card"><div class="stat-title">Roof conductance</div><div class="stat-number info" id="drawer-u-val">5.8 W/m&sup2;K</div></div>
+      <div class="stat-card"><div class="stat-title">Night 8 PM Temp</div><div class="stat-number info" id="drawer-t-night-8pm">38.2 &deg;C</div></div>
     </div>
 
-    <!-- Intervention Specification Banner -->
     <div class="intervention-banner">
-      <div style="font-weight:700; color:var(--accent-cyan); text-transform:uppercase; font-size:10px; margin-bottom:4px;" id="drawer-action-type">Coating Approved</div>
-      <div style="font-weight:600; font-size:13px; margin-bottom:6px;" id="drawer-coating">High-Emissivity Aliphatic Polyurethane</div>
-      <div style="color:var(--text-muted); font-size:11px;" id="drawer-rationale">Unobstructed sky view allows direct space thermal dissipation.</div>
+      <div class="intervention-kind" id="drawer-action-type">Policy status</div>
+      <div class="intervention-action" id="drawer-coating">Recommended action</div>
+      <div class="intervention-note" id="drawer-rationale">Rationale</div>
     </div>
 
-    <!-- 3-Tiered Actionable Interventions (Budget / Medium / Premium) -->
-    <div style="margin-top:10px;">
-      <div style="font-size:10.5px; font-weight:700; color:var(--accent-cyan); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px;">
-        Actionable Interventions (3 Tiers)
-      </div>
-      <div style="display:flex; flex-direction:column; gap:6px;">
-        <div class="tier-card" id="tier-1-card" style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(56,189,248,0.3);">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-size:11px; font-weight:700; color:#a7f3d0;">Tier 1: Cheap / Budget</span>
-            <span style="font-size:11px; font-weight:700; color:var(--accent-cyan);" id="tier-1-cost">$60 Total</span>
-          </div>
-          <div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;" id="tier-1-mat">2-Coat High-Reflective Elastomeric Paint (α = 0.72)</div>
-          <div style="font-size:10.5px; font-weight:600; color:#e0f2fe; margin-top:2px;" id="tier-1-relief">Indoor Temp Drops to 49.3 °C (-8.5 °C)</div>
+    <div class="rail-section">
+      <span class="section-title">Physics-calculated retrofit tiers</span>
+      <div class="btn-stack">
+        <div class="tier-card tier-1" id="tier-1-card">
+          <div class="tier-top"><span class="tier-name" style="color:var(--accent-emerald);">Tier 1 &middot; Essential cool coating</span><span class="tier-flux" style="color:var(--accent-cyan);" id="tier-1-flux">-- W/m&sup2;</span></div>
+          <div class="tier-mat" id="tier-1-mat">Elastomeric / reflective acrylic</div>
+          <div class="tier-relief" id="tier-1-relief">Calculated on selection</div>
         </div>
-
-        <div class="tier-card" id="tier-2-card" style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(168,85,247,0.3);">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-size:11px; font-weight:700; color:#e9d5ff;">Tier 2: Medium / Best Value</span>
-            <span style="font-size:11px; font-weight:700; color:#a855f7;" id="tier-2-cost">$175 Total</span>
-          </div>
-          <div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;" id="tier-2-mat">Polyurethane High-SRI Barrier + China Mosaic (α = 0.82)</div>
-          <div style="font-size:10.5px; font-weight:600; color:#e0f2fe; margin-top:2px;" id="tier-2-relief">Indoor Temp Drops to 46.0 °C (-11.8 °C)</div>
+        <div class="tier-card tier-2" id="tier-2-card">
+          <div class="tier-top"><span class="tier-name" style="color:var(--accent-purple);">Tier 2 &middot; High-SRI barrier</span><span class="tier-flux" style="color:var(--accent-purple);" id="tier-2-flux">-- W/m&sup2;</span></div>
+          <div class="tier-mat" id="tier-2-mat">Polyurethane high-SRI barrier</div>
+          <div class="tier-relief" id="tier-2-relief">Calculated on selection</div>
         </div>
-
-        <div class="tier-card" id="tier-3-card" style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(16,185,129,0.3);">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-size:11px; font-weight:700; color:#fef08a;">Tier 3: Premium / Maximum Relief</span>
-            <span style="font-size:11px; font-weight:700; color:var(--accent-emerald);" id="tier-3-cost">$600 Total</span>
-          </div>
-          <div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;" id="tier-3-mat">Bifacial Solar PV Pergola + Sedum Green Roof (α = 0.88)</div>
-          <div style="font-size:10.5px; font-weight:600; color:#e0f2fe; margin-top:2px;" id="tier-3-relief">Indoor Temp Drops to 43.2 °C (-14.6 °C) + Energy</div>
+        <div class="tier-card tier-3" id="tier-3-card">
+          <div class="tier-top"><span class="tier-name" style="color:var(--accent-amber);">Tier 3 &middot; Passive terrace</span><span class="tier-flux" style="color:var(--accent-amber);" id="tier-3-flux">-- W/m&sup2;</span></div>
+          <div class="tier-mat" id="tier-3-mat">Ventilated shade / vegetated terrace</div>
+          <div class="tier-relief" id="tier-3-relief">Calculated on selection</div>
         </div>
       </div>
     </div>
 
-    <!-- Inside-Building Interactive Thermal X-Ray Cutaway Twin -->
-    <div class="cutaway-card" id="thermal-cutaway-box" style="margin-top:10px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <span style="font-size:10px; font-weight:700; letter-spacing:0.6px; text-transform:uppercase; color:var(--accent-cyan);">Inside Building Thermal Twin</span>
+    <div class="cutaway-card" id="thermal-cutaway-box">
+      <div class="cutaway-head">
+        <span class="panel-title">Inside-building thermal twin</span>
         <div class="cutaway-tabs">
-          <button type="button" class="cutaway-tab active" data-cview="base" id="btn-cutaway-base">Current Roof</button>
-          <button type="button" class="cutaway-tab" data-cview="cool" id="btn-cutaway-cool">Cooled Roof</button>
+          <button type="button" class="cutaway-tab active" data-cview="base" id="btn-cutaway-base">Current</button>
+          <button type="button" class="cutaway-tab" data-cview="cool" id="btn-cutaway-cool">Cooled</button>
         </div>
       </div>
-
-      <svg viewBox="0 0 300 135" class="cutaway-svg" id="cutaway-svg" preserveAspectRatio="xMidYMid meet">
+      <svg viewBox="0 0 300 135" class="cutaway-svg" id="cutaway-svg" preserveAspectRatio="xMidYMid meet" aria-label="Building thermal cross-section">
         <defs>
           <linearGradient id="roomHeatGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#ef4444" stop-opacity="0.85" id="grad-stop-top"/>
-            <stop offset="100%" stop-color="#7f1d1d" stop-opacity="0.4" id="grad-stop-bot"/>
+            <stop offset="0%" stop-color="#ff7251" stop-opacity="0.85" id="grad-top"/>
+            <stop offset="100%" stop-color="#8b1c13" stop-opacity="0.42" id="grad-bot"/>
           </linearGradient>
         </defs>
-        <circle id="cutaway-sun" cx="56" cy="20" r="8" fill="#fbbf24"/>
-        <g id="cutaway-sun-rays" stroke="#fbbf24" stroke-width="2" stroke-dasharray="4 3" class="ray-anim">
-          <line x1="64" y1="26" x2="118" y2="54"/>
-          <line x1="76" y1="22" x2="146" y2="54"/>
-          <line x1="88" y1="18" x2="174" y2="54"/>
+        <circle id="cutaway-sun" cx="56" cy="20" r="8" fill="#e3a83b"/>
+        <g id="cutaway-sun-rays" stroke="#e3a83b" stroke-width="2" stroke-dasharray="4 3" class="ray-anim">
+          <line x1="64" y1="26" x2="118" y2="54"/><line x1="76" y1="22" x2="146" y2="54"/><line x1="88" y1="18" x2="174" y2="54"/>
         </g>
-        <g id="cutaway-reflect-rays" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="3 3" opacity="0.35">
-          <line x1="126" y1="54" x2="170" y2="20"/>
-          <line x1="154" y1="54" x2="198" y2="20"/>
-          <line x1="182" y1="54" x2="226" y2="20"/>
+        <g id="cutaway-reflect-rays" stroke="#6fc2b8" stroke-width="1.8" stroke-dasharray="3 3" opacity="0.35">
+          <line x1="126" y1="54" x2="170" y2="20"/><line x1="154" y1="54" x2="198" y2="20"/><line x1="182" y1="54" x2="226" y2="20"/>
         </g>
-        <rect x="65" y="66" width="170" height="58" rx="3" fill="url(#roomHeatGrad)" stroke="rgba(148,163,184,0.35)" stroke-width="1.5" id="cutaway-room"/>
-        <rect x="58" y="54" width="184" height="12" rx="2" fill="#475569" stroke="#94a3b8" stroke-width="1" id="cutaway-slab"/>
-        <g id="cutaway-heat-flux" stroke="#f87171" stroke-width="2" stroke-dasharray="3 3" class="heat-anim">
-          <line x1="115" y1="68" x2="115" y2="88"/>
-          <line x1="150" y1="68" x2="150" y2="88"/>
-          <line x1="185" y1="68" x2="185" y2="88"/>
+        <rect x="65" y="66" width="170" height="58" rx="3" fill="url(#roomHeatGrad)" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" id="cutaway-room"/>
+        <rect x="58" y="54" width="184" height="12" rx="2" fill="#2a3632" stroke="#aeb6b0" stroke-width="1" id="cutaway-slab"/>
+        <g id="cutaway-heat-flux" stroke="#f08a72" stroke-width="2" stroke-dasharray="3 3" class="heat-anim">
+          <line x1="115" y1="68" x2="115" y2="88"/><line x1="150" y1="68" x2="150" y2="88"/><line x1="185" y1="68" x2="185" y2="88"/>
         </g>
-        <text x="150" y="63" text-anchor="middle" fill="#0f172a" font-size="8.5" font-weight="700" id="cutaway-slab-label">α = 0.22 ROOF SLAB</text>
-        <text x="150" y="102" text-anchor="middle" fill="#f8fafc" font-size="14" font-weight="800" font-family="ui-monospace,monospace" id="cutaway-room-temp">54.2 °C</text>
-        <text x="150" y="117" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-weight="600" id="cutaway-room-badge">Twb 34.8 °C · HIGH HEAT STRESS</text>
+        <text x="150" y="63" text-anchor="middle" fill="#f5f5f7" font-size="8.5" font-weight="700" id="cutaway-slab-label">&alpha; = 0.22 ROOF SLAB</text>
+        <text x="150" y="102" text-anchor="middle" fill="#f5f5f7" font-size="14" font-weight="800" font-family="ui-monospace,monospace" id="cutaway-room-temp">54.2 &deg;C</text>
+        <text x="150" y="117" text-anchor="middle" fill="#aeb6b0" font-size="9.5" font-weight="600" id="cutaway-room-badge">Twb 34.8 &deg;C &middot; high heat stress</text>
       </svg>
     </div>
 
-    <!-- Live Satellite Pixel Fusion Action -->
-    <button class="mode-btn" id="btn-calibrate-live" style="width:100%; margin-top:10px; text-align:center; background:linear-gradient(135deg, rgba(56,189,248,0.18), rgba(16,185,129,0.16)); color:#e0f2fe; border-color:rgba(56,189,248,0.45);">
-      Calibrate Live from Space (ESRI 30cm + Sentinel-2)
-    </button>
+    <div class="sat-preview-card" id="drawer-sat-preview">
+      <span class="panel-title" style="color:var(--accent-cyan);">Live space calibration crop</span>
+      <img id="drawer-sat-img" alt="30 cm rooftop crop" style="width:100%;margin:8px 0;border-radius:var(--r-sm);border:1px solid var(--border-glass);">
+      <div class="sat-kv">
+        <div>Mode: <strong id="drawer-sat-mode">--</strong></div>
+        <div>Calibrated: <strong id="drawer-sat-albedo">--</strong></div>
+        <div>RGB proxy: <strong id="drawer-sat-lum">--</strong></div>
+        <div>Shadow: <strong id="drawer-sat-shadow">--</strong></div>
+        <div>S2 CARE: <strong id="drawer-sat-s2">--</strong></div>
+      </div>
+      <div id="drawer-sat-note" class="panel-label" style="margin-top:7px;line-height:1.5;"></div>
+    </div>
+
+    <div class="street-preview-card" id="drawer-street-box">
+      <span class="panel-title">Street context</span>
+      <img id="drawer-street-img" alt="Street context photo" style="display:none;width:100%;margin:8px 0;border-radius:var(--r-sm);">
+      <div id="drawer-street-caption" class="panel-label" style="margin-top:6px;line-height:1.5;">Select a building to check street context.</div>
+    </div>
+
+    <button type="button" class="mode-btn accent-action" id="btn-calibrate-live" style="width:100%;text-align:center;">Calibrate live from space</button>
   </aside>
 
-  <!-- Floating Legend Card (Bottom Right) -->
+  <!-- Map legend and guidance -->
   <div class="legend-card glass-panel" id="legend-card">
-    <div style="font-size:10px; font-weight:700; text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;" id="legend-title">Rooftop albedo (α)</div>
-    <div class="legend-bar" id="legend-gradient" style="height:8px; border-radius:4px; background:linear-gradient(to right, #d90429, #ea580c, #f97316, #f59e0b, #84cc16, #10b981, #06b6d4, #0284c7, #38bdf8, #ffffff);"></div>
-    <div style="display:flex; justify-content:space-between; font-size:9.5px; font-family:var(--font-mono); color:var(--text-muted); margin-top:4px;" id="legend-labels">
-      <span>0.08</span>
-      <span>.18</span>
-      <span>.26</span>
-      <span>.36</span>
-      <span>.45</span>
-      <span>.58</span>
-      <span>.72+</span>
+    <div class="panel-title" style="margin-bottom:6px;" id="legend-title">Rooftop satellite albedo (&alpha;)</div>
+    <div class="legend-bar" id="legend-gradient" style="background:linear-gradient(to right, #e63946 0%, #e63946 15%, #f77f00 25%, #f77f00 40%, #70e000 50%, #70e000 65%, #00b4d8 75%, #00b4d8 90%, #ffffff 100%);"></div>
+    <div class="oa-row oa-between" style="margin-top:5px;font-size:9px;font-family:var(--font-mono);color:var(--text-muted);" id="legend-labels">
+      <span>0.08 (Dark)</span><span>.15 (Weathered)</span><span>.24 (Clean)</span><span>.35 (Commercial)</span><span>.65+ (Cool White)</span>
     </div>
   </div>
 
-  <!-- Map Guidance Pill -->
-  <div class="map-guide-pill glass-panel" id="map-guide-pill">
-    Sovereign World Map · Zoom in to any neighborhood (14.5+) to inspect 3D rooftop albedo
+  <div class="map-guide-pill glass-panel" id="map-guide-pill">Zoom to neighborhood level (14.5+) to inspect 3D rooftop albedo</div>
+
+  <!-- GEE script modal -->
+  <div class="modal-backdrop" id="gee-modal">
+    <div class="modal-card glass-panel">
+      <div class="drawer-header">
+        <strong class="modal-title">Bring-your-own Google Earth Engine script</strong>
+        <button type="button" class="close-btn" id="gee-modal-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-toolbar">
+        <button type="button" class="mode-pill-btn active" id="btn-gee-js">JavaScript</button>
+        <button type="button" class="mode-pill-btn" id="btn-gee-py">Python</button>
+        <button type="button" class="mode-btn" id="btn-gee-copy">Copy script</button>
+      </div>
+      <pre class="code-output" id="gee-code-output"></pre>
+    </div>
   </div>
 
-  <!-- Offline Testbed GeoJSON -->
+  <!-- Community pin modal -->
+  <div class="modal-backdrop" id="community-modal">
+    <div class="modal-card glass-panel" style="max-width:440px;">
+      <div class="drawer-header">
+        <strong class="modal-title">Submit a community building pin</strong>
+        <button type="button" class="close-btn" id="comm-modal-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="comm-coord" id="comm-coord-label"></div>
+      <div class="modal-form">
+        <input type="text" id="comm-name" class="field-dark" placeholder="Place or building name">
+        <select id="comm-category" class="field-dark">
+          <option value="Residential">Residential</option>
+          <option value="School / Clinic">School / Clinic</option>
+          <option value="Store / Market">Store / Market</option>
+          <option value="Government">Government</option>
+        </select>
+        <textarea id="comm-notes" class="field-dark" rows="3" placeholder="Roof surface observation or landmark notes"></textarea>
+        <button type="button" class="mode-btn accent-action" id="btn-comm-save">Save live to OpenAlbedo map</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Work order modal -->
+  <div class="modal-backdrop" id="workorder-modal">
+    <div class="modal-card glass-panel" style="max-width:520px;">
+      <div class="drawer-header">
+        <strong class="modal-title">Field intervention work order</strong>
+        <button type="button" class="close-btn" id="wo-modal-close" aria-label="Close">&times;</button>
+      </div>
+      <pre class="code-output" id="wo-content" style="white-space:pre-wrap;margin:12px 0;"></pre>
+      <div class="modal-actions">
+        <button type="button" class="mode-btn" id="btn-wo-profile">Open full profile</button>
+        <button type="button" class="mode-btn accent-action" id="btn-wo-print">Print sheet</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/static/js/bhubaneswar_data.js"></script>
-  <!-- Dashboard Script -->
-  <script src="/static/js/dashboard.js?v=210"></script>
+  <script src="/static/js/dashboard.js?v=221"></script>
 </body>
 </html>
