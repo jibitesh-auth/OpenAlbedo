@@ -342,7 +342,8 @@ document.addEventListener("DOMContentLoaded", () => {
         map.setLayoutProperty(lid, "visibility", visMap);
       }
     }
-    if (map.getLayer("building")) map.setPaintProperty("building", "fill-opacity", isSat ? 0.0 : 0.75);
+    // Hide background 2D/3D building fills so they don't bleed through underneath OpenAlbedo 3D buildings
+    if (map.getLayer("building")) map.setPaintProperty("building", "fill-opacity", 0.0);
     if (map.getLayer("building-3d")) map.setPaintProperty("building-3d", "fill-extrusion-opacity", 0.0);
 
     if (map.getLayer("esri-satellite-layer")) map.setLayoutProperty("esri-satellite-layer", "visibility", visSat);
@@ -612,8 +613,8 @@ document.addEventListener("DOMContentLoaded", () => {
       minzoom: 14.5,
       paint: {
         "line-color": "#0f172a",
-        "line-width": ["interpolate", ["linear"], ["zoom"], 14.5, 1.0, 18, 2.0],
-        "line-opacity": 0.92
+        "line-width": 1.0,
+        "line-opacity": 0.0
       }
     });
 
