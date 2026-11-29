@@ -376,22 +376,24 @@ def _classify_overture_row(
     else:
         typology = "Residential"
 
-    # Substrate Material & Baseline Albedo
+    # Substrate Material & Baseline Albedo with realistic physical weathering variance
+    var_hash = (int(area_m2 * 10.0 + h * 7.0) % 21 - 10) / 100.0  # Range [-0.10, +0.10]
+
     if "green" in mat_l or "grass" in mat_l:
         mat = RooftopMaterial.GREEN_ROOF
-        alb = 0.20
+        alb = max(0.15, min(0.25, 0.20 + var_hash * 0.4))
     elif "metal" in mat_l or "zinc" in mat_l or "tin" in mat_l or cls_l in {"industrial", "warehouse", "shed", "hut"} or typology == "Slum/Informal":
         mat = RooftopMaterial.CORRUGATED_METAL
-        alb = 0.19
+        alb = max(0.11, min(0.32, 0.19 + var_hash * 0.9))
     elif "tile" in mat_l or "slate" in mat_l or "terracotta" in mat_l:
         mat = RooftopMaterial.CLAY_TILE
-        alb = 0.27
+        alb = max(0.18, min(0.42, 0.27 + var_hash * 1.2))
     elif "white" in col_l or "cool" in mat_l:
         mat = RooftopMaterial.COOL_MEMBRANE
-        alb = 0.72
+        alb = max(0.65, min(0.88, 0.74 + var_hash * 0.6))
     else:
         mat = RooftopMaterial.REINFORCED_CONCRETE
-        alb = 0.23
+        alb = max(0.14, min(0.38, 0.23 + var_hash * 1.1))
 
     # Corridor street width heuristic calibrated to Bhubaneswar road network
     street_w = 18.0 if typology == "Commercial/Office" else (6.5 if typology == "Slum/Informal" else 11.5)

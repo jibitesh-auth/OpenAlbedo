@@ -230,12 +230,14 @@ document.addEventListener("DOMContentLoaded", () => {
       "interpolate",
       ["linear"],
       ["get", "albedo_base"],
-      0.15, "#ef4444",
-      0.22, "#f97316",
-      0.30, "#f59e0b",
-      0.45, "#10b981",
-      0.65, "#38bdf8",
-      0.80, "#ffffff"
+      0.12, "#dc2626",
+      0.17, "#ea580c",
+      0.22, "#f59e0b",
+      0.27, "#eab308",
+      0.33, "#10b981",
+      0.42, "#06b6d4",
+      0.55, "#38bdf8",
+      0.72, "#ffffff"
     ],
     material: [
       "match",
@@ -270,8 +272,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const legendConfigs = {
     albedo: {
       title: "Optical Albedo (α)",
-      gradient: "linear-gradient(to right, #ef4444, #f97316, #f59e0b, #10b981, #38bdf8, #ffffff)",
-      labels: ["0.15 (Dark)", "0.30", "0.50", "0.75+ (Cool)"]
+      gradient: "linear-gradient(to right, #dc2626, #ea580c, #f59e0b, #10b981, #06b6d4, #38bdf8, #ffffff)",
+      labels: ["0.12 (Dark)", "0.22", "0.33", "0.55", "0.72+ (Cool)"]
     },
     material: {
       title: "Substrate CNN Classifier",
@@ -335,7 +337,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (map.getLayer("building")) map.setPaintProperty("building", "fill-opacity", isSat ? 0.0 : 0.75);
     if (map.getLayer("building-3d")) map.setPaintProperty("building-3d", "fill-extrusion-opacity", 0.0);
 
-    if (map.getLayer("google-satellite-layer")) map.setLayoutProperty("google-satellite-layer", "visibility", visSat);
     if (map.getLayer("esri-satellite-layer")) map.setLayoutProperty("esri-satellite-layer", "visibility", visSat);
     if (map.getLayer("eox-s2cloudless-layer")) map.setLayoutProperty("eox-s2cloudless-layer", "visibility", visSat);
     ["ortho-usa-usgs-layer", "ortho-france-ign-layer", "ortho-nl-pdok-layer", "ortho-ch-swisstopo-layer"].forEach(lid => {
@@ -422,34 +423,7 @@ document.addEventListener("DOMContentLoaded", () => {
       );
     }
 
-    // 3. Ultra-HD Google & ESRI 30cm Satellite Floor (Zoom 0..20 crisp sub-meter resolution)
-    if (!map.getSource("google-satellite")) {
-      map.addSource("google-satellite", {
-        type: "raster",
-        tiles: [
-          "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
-        ],
-        tileSize: 256,
-        maxzoom: 20,
-        attribution: "Imagery &copy; Google, Maxar"
-      });
-    }
-    if (!map.getLayer("google-satellite-layer")) {
-      map.addLayer(
-        {
-          id: "google-satellite-layer",
-          type: "raster",
-          source: "google-satellite",
-          minzoom: 0,
-          maxzoom: 22,
-          paint: {
-            "raster-fade-duration": 0
-          }
-        },
-        anchorId
-      );
-    }
-
+    // 3. Sharp Global ESRI World Imagery (Zoom 0..19 Sub-Meter Resolution)
     if (!map.getSource("esri-satellite")) {
       map.addSource("esri-satellite", {
         type: "raster",
@@ -732,8 +706,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (map.getZoom() < 13.0) return;
 
-      // Show sleek Location Inspector Popup with Google Maps deep link
-      const gMapsUrl = `https://www.google.com/maps/@${lat.toFixed(6)},${lng.toFixed(6)},21z/data=!3m1!1e3`;
+      // Show sleek Location Inspector Popup
       const popupHtml = `
         <div style="display:flex; flex-direction:column; gap:6px; min-width:210px;">
           <div style="font-size:10px; font-weight:700; color:var(--accent-cyan); text-transform:uppercase; letter-spacing:0.5px;">Location Inspector</div>
@@ -742,15 +715,12 @@ document.addEventListener("DOMContentLoaded", () => {
             Ambient: <strong style="color:var(--text-main);">${simParams.tAmb} °C</strong> · RH: <strong style="color:var(--text-main);">${simParams.rhAmb}%</strong><br>
             Solar Irradiance: <strong style="color:var(--accent-emerald);">${simParams.iSolar} W/m²</strong>
           </div>
-          <div style="display:flex; gap:5px; margin-top:4px;">
-            <button id="btn-popup-scan" class="mode-btn" style="flex:1; padding:5px; text-align:center; font-size:10.5px; background:rgba(56,189,248,0.2); color:var(--accent-cyan); border-color:var(--accent-cyan);">
-              Scan
+          <div style="display:flex; gap:6px; margin-top:4px;">
+            <button id="btn-popup-scan" class="mode-btn" style="flex:1; padding:6px; text-align:center; font-size:11px; background:rgba(56,189,248,0.2); color:var(--accent-cyan); border-color:var(--accent-cyan);">
+              Scan Viewport
             </button>
-            <a href="${gMapsUrl}" target="_blank" rel="noopener" class="mode-btn" style="flex:1; padding:5px; text-align:center; font-size:10.5px; text-decoration:none; background:rgba(255,255,255,0.05); color:#e2e8f0; border-color:var(--border-glass);">
-              🗺️ Google
-            </a>
-            <button id="btn-popup-pin" class="mode-btn" style="flex:1; padding:5px; text-align:center; font-size:10.5px; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
-              Pin
+            <button id="btn-popup-pin" class="mode-btn" style="flex:1; padding:6px; text-align:center; font-size:11px; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
+              Pin Landmark
             </button>
           </div>
         </div>
@@ -1104,18 +1074,6 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("drawer-action-type").textContent = props.action_type;
     document.getElementById("drawer-coating").textContent = props.recommended_intervention;
     document.getElementById("drawer-rationale").textContent = props.action_rationale;
-
-    // External Google Maps / Google Earth 3D / Street View $0 Deep Links
-    const bLat = (centroidCoords && centroidCoords[1]) || Number(props.centroid_lat) || Number(props.latitude) || 20.29;
-    const bLon = (centroidCoords && centroidCoords[0]) || Number(props.centroid_lon) || Number(props.longitude) || 85.83;
-
-    const gMapsBtn = document.getElementById("btn-google-maps");
-    const gEarthBtn = document.getElementById("btn-google-earth");
-    const gStreetBtn = document.getElementById("btn-google-street");
-
-    if (gMapsBtn) gMapsBtn.href = `https://www.google.com/maps/@${bLat.toFixed(6)},${bLon.toFixed(6)},21z/data=!3m1!1e3`;
-    if (gEarthBtn) gEarthBtn.href = `https://earth.google.com/web/@${bLat.toFixed(6)},${bLon.toFixed(6)},120a,250d,35y,0h,45t,0r`;
-    if (gStreetBtn) gStreetBtn.href = `https://www.google.com/maps?q=&layer=c&cbll=${bLat.toFixed(6)},${bLon.toFixed(6)}`;
 
     renderThermalCutaway(props);
     drawer.classList.add("open");
