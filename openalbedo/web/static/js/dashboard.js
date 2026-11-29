@@ -1420,16 +1420,20 @@ document.addEventListener("DOMContentLoaded", () => {
     moveDebounceTimer = setTimeout(() => {
       if (isOrbitalFlying) return;
       const zoom = map.getZoom();
+      const c = map.getCenter();
       if (zoom < 13.8) {
         if (guidePill) {
           guidePill.textContent = "3D Globe Active · Click any city or zoom into ANY town/village (14+) to inspect houses";
         }
         return;
       }
-      if (guidePill) {
-        guidePill.textContent = "Crisp 3D Map · Click 'Scan Viewport' to compute albedo & heat stress";
-      }
-    }, 250);
+      const key = `${c.lat.toFixed(3)}_${c.lng.toFixed(3)}_${Math.round(zoom)}`;
+      if (key === lastAnalyzedCenterKey) return;
+      lastAnalyzedCenterKey = key;
+      const label = pendingExploreLabel || `Area (${c.lat.toFixed(3)}, ${c.lng.toFixed(3)})`;
+      pendingExploreLabel = null;
+      smartAnalyzeViewport(label);
+    }, 650);
   });
 
   async function flyAndExploreCity(query) {
