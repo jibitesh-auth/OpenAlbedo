@@ -627,3 +627,15 @@ Implemented Zero-Laptop-Storage Cloud Automation ($0/month):
 - Built scripts/cloud_publish_hf.py + .github/workflows/expand_world_map.yml (runs weekly
   and on-demand in GitHub Actions to compile Geofabrik -> Planetiler .pmtiles and global
   GeoNames 12M FTS5 index, publishing straight to Hugging Face Datasets for $0).
+
+
+================================================================================
+2026-11-29 PRODUCTION & DEPLOYMENT HARDENING LOG
+================================================================================
+- Hugging Face Organization & Dataset: Transferred world map dataset to `openalbedo/openalbedo-world-map` with dual-author GitHub Actions token routing (`HF_TOKEN` / `HF_TOKEN_ANKITA`) and Geofabrik mirror fallback hardening.
+- Production Container & Dataset Card: Added `Dockerfile` (GDAL + Uvicorn on port 8050 + `/health` check) and `research_notes/HF_DATASET_README.md`.
+- Security & Reliability Hardening:
+  - Added sliding-window IP rate limiter (`_RATE_LIMIT_MAX_BUCKETS = 10000`, `30 req/60s`) on heavy POST endpoints in `openalbedo/api/app.py`.
+  - Fixed SQLite connection lifecycle in `CommunityMapStore._connect` (`try ... finally: conn.close()`) and verified `GeoNamesStore` connection closing.
+- Cool-Roof ROI Endpoint: Added `POST /api/v1/roi/building` returning before/after albedo, indoor dry-bulb/wet-bulb relief, annual kWh saved, and SVF canyon gate status.
+- Verification: `pytest -q` passing 55/55 tests.
