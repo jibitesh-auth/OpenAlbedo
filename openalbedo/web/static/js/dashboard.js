@@ -703,7 +703,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (map.getZoom() < 13.0) return;
 
-      // Show sleek Location Inspector Popup instead of creating a synthetic game block
+      // Show sleek Location Inspector Popup with Google Maps deep link
+      const gMapsUrl = `https://www.google.com/maps/@${lat.toFixed(6)},${lng.toFixed(6)},21z/data=!3m1!1e3`;
       const popupHtml = `
         <div style="display:flex; flex-direction:column; gap:6px; min-width:210px;">
           <div style="font-size:10px; font-weight:700; color:var(--accent-cyan); text-transform:uppercase; letter-spacing:0.5px;">Location Inspector</div>
@@ -712,12 +713,15 @@ document.addEventListener("DOMContentLoaded", () => {
             Ambient: <strong style="color:var(--text-main);">${simParams.tAmb} °C</strong> · RH: <strong style="color:var(--text-main);">${simParams.rhAmb}%</strong><br>
             Solar Irradiance: <strong style="color:var(--accent-emerald);">${simParams.iSolar} W/m²</strong>
           </div>
-          <div style="display:flex; gap:6px; margin-top:4px;">
-            <button id="btn-popup-scan" class="mode-btn" style="flex:1; padding:6px; text-align:center; font-size:11px; background:rgba(56,189,248,0.2); color:var(--accent-cyan); border-color:var(--accent-cyan);">
-              Scan Buildings Here
+          <div style="display:flex; gap:5px; margin-top:4px;">
+            <button id="btn-popup-scan" class="mode-btn" style="flex:1; padding:5px; text-align:center; font-size:10.5px; background:rgba(56,189,248,0.2); color:var(--accent-cyan); border-color:var(--accent-cyan);">
+              Scan
             </button>
-            <button id="btn-popup-pin" class="mode-btn" style="flex:1; padding:6px; text-align:center; font-size:11px; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
-              Pin Landmark
+            <a href="${gMapsUrl}" target="_blank" rel="noopener" class="mode-btn" style="flex:1; padding:5px; text-align:center; font-size:10.5px; text-decoration:none; background:rgba(255,255,255,0.05); color:#e2e8f0; border-color:var(--border-glass);">
+              🗺️ Google
+            </a>
+            <button id="btn-popup-pin" class="mode-btn" style="flex:1; padding:5px; text-align:center; font-size:10.5px; background:rgba(16,185,129,0.2); color:#a7f3d0; border-color:rgba(16,185,129,0.5);">
+              Pin
             </button>
           </div>
         </div>
@@ -810,6 +814,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const sr = await fetch("/api/v1/map/sovereign-status");
         if (!sr.ok) return;
         const st = await sr.json();
+        if (st.hf_dataset_repo) {
+          const hfRepoLink = document.getElementById("btn-hf-repo-link");
+          if (hfRepoLink) hfRepoLink.href = `https://huggingface.co/datasets/${st.hf_dataset_repo}`;
+        }
         const remoteUrl = (st.remote_pmtiles_url || "").trim();
         const localName = (st.pmtiles_archives && st.pmtiles_archives.length > 0) ? st.pmtiles_archives[0].name : "";
         const hfProxyPath = (st.hf_pmtiles_proxy_url || "").trim();
@@ -1067,6 +1075,18 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("drawer-action-type").textContent = props.action_type;
     document.getElementById("drawer-coating").textContent = props.recommended_intervention;
     document.getElementById("drawer-rationale").textContent = props.action_rationale;
+
+    // External Google Maps / Google Earth 3D / Street View $0 Deep Links
+    const bLat = (centroidCoords && centroidCoords[1]) || Number(props.centroid_lat) || Number(props.latitude) || 20.29;
+    const bLon = (centroidCoords && centroidCoords[0]) || Number(props.centroid_lon) || Number(props.longitude) || 85.83;
+
+    const gMapsBtn = document.getElementById("btn-google-maps");
+    const gEarthBtn = document.getElementById("btn-google-earth");
+    const gStreetBtn = document.getElementById("btn-google-street");
+
+    if (gMapsBtn) gMapsBtn.href = `https://www.google.com/maps/@${bLat.toFixed(6)},${bLon.toFixed(6)},21z/data=!3m1!1e3`;
+    if (gEarthBtn) gEarthBtn.href = `https://earth.google.com/web/@${bLat.toFixed(6)},${bLon.toFixed(6)},120a,250d,35y,0h,45t,0r`;
+    if (gStreetBtn) gStreetBtn.href = `https://www.google.com/maps?q=&layer=c&cbll=${bLat.toFixed(6)},${bLon.toFixed(6)}`;
 
     renderThermalCutaway(props);
     drawer.classList.add("open");
