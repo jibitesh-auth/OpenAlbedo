@@ -340,6 +340,8 @@ def _classify_overture_row(
     area_m2: float,
     height_val: Optional[float],
     num_floors_val: Optional[float],
+    centroid_lat: Optional[float] = None,
+    centroid_lon: Optional[float] = None,
 ) -> Tuple[RooftopMaterial, float, float, float, str]:
     """
     Assigns substrate, estimated baseline albedo, height_m, street_width_m, and urban typology
@@ -376,11 +378,23 @@ def _classify_overture_row(
     else:
         typology = "Residential"
 
-    # Substrate Material & Baseline Albedo matching Google Heat Resilience Lab empirical distribution
-    poly_seed = (int(area_m2 * 37.0 + h * 43.0 + (area_m2 % 17) * 101.0)) % 100
+    # Substrate Material & Baseline Albedo with unique WGS84 coordinate & area seed
+    if centroid_lat is not None and centroid_lon is not None and math.isfinite(centroid_lat) and math.isfinite(centroid_lon):
+        c_lat = float(centroid_lat)
+        c_lon = float(centroid_lon)
+        poly_seed = int(abs(c_lon * 100037.0 + c_lat * 100019.0 + area_m2 * 10000033.0)) % 100
+        # Regional white architecture check (Santorini / Cyclades / Mediterranean whitewash)
+        is_santorini_white = (36.0 <= c_lat <= 36.6 and 25.1 <= c_lon <= 25.6)
+    else:
+        poly_seed = (int(area_m2 * 37.0 + h * 43.0 + (area_m2 % 17) * 101.0)) % 100
+        is_santorini_white = False
+
     var_hash = (poly_seed - 50.0) / 250.0  # Range [-0.20, +0.20]
 
-    if "green" in mat_l or "grass" in mat_l:
+    if is_santorini_white or "white" in col_l or "cool" in mat_l or "whitewash" in mat_l:
+        mat = RooftopMaterial.COOL_MEMBRANE
+        alb = max(0.70, min(0.88, 0.76 + (poly_seed % 15 - 7) / 100.0))
+    elif "green" in mat_l or "grass" in mat_l:
         mat = RooftopMaterial.GREEN_ROOF
         alb = max(0.16, min(0.26, 0.20 + var_hash * 0.25))
     elif "metal" in mat_l or "zinc" in mat_l or "tin" in mat_l or cls_l in {"industrial", "warehouse", "shed", "hut"} or typology == "Slum/Informal":
@@ -391,7 +405,7 @@ def _classify_overture_row(
         mat = RooftopMaterial.CLAY_TILE
         base = 0.22 if poly_seed < 60 else 0.32
         alb = max(0.15, min(0.42, base + var_hash * 0.5))
-    elif "white" in col_l or "cool" in mat_l or (typology == "Commercial/Office" and area_m2 > 1000.0):
+    elif "cool" in mat_l or (typology == "Commercial/Office" and area_m2 > 1000.0):
         mat = RooftopMaterial.COOL_MEMBRANE
         alb = max(0.55, min(0.85, 0.72 + var_hash * 0.5))
     else:

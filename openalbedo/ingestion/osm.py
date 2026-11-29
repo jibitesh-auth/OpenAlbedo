@@ -45,7 +45,10 @@ class OSMBuildingFootprint(NamedTuple):
     tags: Dict[str, str]
 
 
-def infer_osm_building_attributes(tags: Dict[str, str]) -> Tuple[str, str, float, float, RooftopMaterial, float, Any]:
+def infer_osm_building_attributes(
+    tags: Dict[str, str],
+    polygon: Optional[Polygon] = None,
+) -> Tuple[str, str, float, float, RooftopMaterial, float, Any]:
     """
     Extracts or infers physical attributes from OpenStreetMap building tags:
     Returns (name, typology, height_m, street_width_m, material, estimated_albedo, scenario)
@@ -95,10 +98,24 @@ def infer_osm_building_attributes(tags: Dict[str, str]) -> Tuple[str, str, float
     # 3. Roof material inference matching Google Heat Resilience Lab empirical distribution
     roof_mat_tag = tags.get("roof:material", "").lower()
     roof_colour = tags.get("roof:colour", "").lower()
-    poly_seed = (sum(ord(c) for c in (name + b_type)) + int(height_m * 17)) % 100
+
+    if polygon is not None and not polygon.is_empty:
+        cx = float(polygon.centroid.x)
+        cy = float(polygon.centroid.y)
+        area_val = float(polygon.area)
+        poly_seed = int(abs(cx * 100037.0 + cy * 100019.0 + area_val * 10000033.0)) % 100
+        # Regional white architecture check (Santorini / Cyclades / Mediterranean whitewash)
+        is_santorini_white = (36.0 <= cy <= 36.6 and 25.1 <= cx <= 25.6)
+    else:
+        poly_seed = (sum(ord(c) for c in (name + b_type)) + int(height_m * 17)) % 100
+        is_santorini_white = False
+
     var_hash = (poly_seed - 50.0) / 250.0  # Range [-0.20, +0.20]
 
-    if "green" in roof_mat_tag or "grass" in roof_mat_tag or "vegetation" in roof_mat_tag:
+    if is_santorini_white or "white" in roof_colour or "whitewash" in roof_mat_tag:
+        material = RooftopMaterial.COOL_MEMBRANE
+        est_albedo = max(0.70, min(0.88, 0.76 + (poly_seed % 15 - 7) / 100.0))
+    elif "green" in roof_mat_tag or "grass" in roof_mat_tag or "vegetation" in roof_mat_tag:
         material = RooftopMaterial.GREEN_ROOF
         est_albedo = max(0.16, min(0.26, 0.20 + var_hash * 0.25))
     elif "metal" in roof_mat_tag or "zinc" in roof_mat_tag or "tin" in roof_mat_tag or b_type in {"warehouse", "industrial", "shed", "hut"}:

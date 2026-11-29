@@ -1376,6 +1376,8 @@ def explore_vector_batch(request: VectorBatchExploreRequest):
                 area_m2=area_m2,
                 height_val=h_val,
                 num_floors_val=None,
+                centroid_lat=geom.centroid.y,
+                centroid_lon=geom.centroid.x,
             )
             footprints.append(
                 OSMBuildingFootprint(
