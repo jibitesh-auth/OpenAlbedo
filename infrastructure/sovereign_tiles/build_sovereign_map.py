@@ -108,6 +108,15 @@ def region_to_slug(region_path: str) -> str:
 
 def _download_atomic(url: str, dest: Path) -> None:
     tmp = dest.parent / f".tmp_{dest.name}"
+    
+    # Ensure IPv4 resolution is active for urllib3 sockets
+    try:
+        import urllib3.util.connection
+        urllib3.util.connection.HAS_IPV6 = False
+        urllib3.util.connection.allowed_gai_family = lambda: socket.AF_INET
+    except Exception:
+        pass
+
     sess = requests.Session()
     sess.headers.update({"User-Agent": BROWSER_USER_AGENT})
     retry = Retry(total=2, connect=2, read=2, backoff_factor=0.5, status_forcelist=[429, 500, 502, 503, 504])
