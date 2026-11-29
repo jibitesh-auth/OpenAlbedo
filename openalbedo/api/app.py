@@ -14,6 +14,8 @@ import math
 import os
 import re
 import threading
+import time
+from collections import deque
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
@@ -79,10 +81,42 @@ _cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=("*" not in _cors_origins),
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Sliding-window IP rate limiter for heavy compute/write endpoints
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_BUCKETS: Dict[str, deque] = {}
+_RATE_LIMITED_PATHS = {
+    "/api/v1/explore/area",
+    "/api/v1/simulate/batch",
+    "/api/v1/community/places",
+}
+_RATE_LIMIT_MAX_REQ = int(os.environ.get("OPENALBEDO_RATE_LIMIT_MAX", "30"))
+_RATE_LIMIT_WINDOW_S = 60.0
+
+
+@app.middleware("http")
+async def _rate_limit_middleware(request: Request, call_next):
+    if request.method == "POST" and request.url.path in _RATE_LIMITED_PATHS:
+        fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        client_ip = fwd or (request.client.host if request.client else "unknown")
+        key = f"{client_ip}:{request.url.path}"
+        now = time.monotonic()
+        with _RATE_LIMIT_LOCK:
+            bucket = _RATE_LIMIT_BUCKETS.setdefault(key, deque())
+            while bucket and (now - bucket[0]) > _RATE_LIMIT_WINDOW_S:
+                bucket.popleft()
+            if len(bucket) >= _RATE_LIMIT_MAX_REQ:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Rate limit exceeded. Please retry in 60 seconds."},
+                    headers={"Retry-After": "60"},
+                )
+            bucket.append(now)
+    return await call_next(request)
 
 # Mount Web UI static assets and templates
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
