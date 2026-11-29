@@ -18,7 +18,15 @@ from pathlib import Path
 from typing import List, Tuple, Dict, Any, Optional
 import requests
 from requests.adapters import HTTPAdapter
+import urllib3
 from urllib3.util.retry import Retry
+
+# Force IPv4 socket resolution on cloud runners where Geofabrik drops runner IPv6
+try:
+    import urllib3.util.connection
+    urllib3.util.connection.HAS_IPV6 = False
+except Exception:
+    pass
 
 PLANETILER_URL = "https://github.com/onthegomap/planetiler/releases/download/v0.8.4/planetiler.jar"
 GEOFABRIK_BASE = "https://download.geofabrik.de"
@@ -31,21 +39,32 @@ def get_geofabrik_index() -> List[Dict[str, Any]]:
     global _INDEX_CACHE
     if _INDEX_CACHE is not None:
         return _INDEX_CACHE
-    try:
-        sess = requests.Session()
-        sess.headers.update({"User-Agent": BROWSER_USER_AGENT})
-        r = sess.get(f"{GEOFABRIK_BASE}/index-v1-nogeom.json", timeout=12)
-        if r.status_code == 200:
-            _INDEX_CACHE = r.json().get("features", [])
-            return _INDEX_CACHE
-    except Exception:
-        pass
+    urls = [
+        f"{GEOFABRIK_BASE}/index-v1-nogeom.json",
+        "http://download.geofabrik.de/index-v1-nogeom.json",
+    ]
+    for url in urls:
+        try:
+            sess = requests.Session()
+            sess.headers.update({"User-Agent": BROWSER_USER_AGENT})
+            r = sess.get(url, timeout=12)
+            if r.status_code == 200:
+                _INDEX_CACHE = r.json().get("features", [])
+                return _INDEX_CACHE
+        except Exception:
+            pass
     return []
 
 
 def resolve_geofabrik_pbf_url(region: str) -> str:
-    clean_region = region.strip("/")
-    parts = [p for p in clean_region.split("/") if p]
+    raw_clean = region.strip("/")
+    raw_parts = [p for p in raw_clean.split("/") if p]
+    parts = []
+    for p in raw_parts:
+        if not parts or parts[-1] != p:
+            parts.append(p)
+
+    clean_region = "/".join(parts)
     leaf = parts[-1] if parts else clean_region
 
     index = get_geofabrik_index()
@@ -176,8 +195,8 @@ def main():
             pbf_url.replace("https://", "http://"),
             f"http://download.geofabrik.de/{single_rel}",
             f"https://download.geofabrik.de/{single_rel}",
-            f"https://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{rel_path}",
-            f"http://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{rel_path}",
+            f"https://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{single_rel}",
+            f"http://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/{single_rel}",
         ]
         unique_mirrors = []
         for m in mirrors:
