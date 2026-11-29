@@ -224,7 +224,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let droneOverlayActive = false;
 
   // Deep copy of default building data for instant launch
-  let buildingsGeoJSON = JSON.parse(JSON.stringify(BHUBANESWAR_BUILDINGS));
+  let buildingsGeoJSON = { type: "FeatureCollection", features: [] };
 
   // --- 2. Color Expressions for MapLibre ---
   const colorExpressions = {
