@@ -36,8 +36,9 @@ except Exception:
 
 PLANETILER_URL = "https://github.com/onthegomap/planetiler/releases/download/v0.8.4/planetiler.jar"
 GEOFABRIK_BASE = "https://download.geofabrik.de"
-# Independent extract provider used when Geofabrik refuses connections from a runner IP.
+# Independent extract providers used when Geofabrik refuses connections from a runner IP.
 OPENSTREETMAP_FR_BASE = "https://download.openstreetmap.fr/extracts"
+BBBIKE_BASE = "https://download.bbbike.org/osm/bbbike"
 BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
 _INDEX_CACHE = None
@@ -138,6 +139,27 @@ def _direct_osm_fr_urls(region: str) -> List[str]:
             name = _osm_fr_name(leaf, drop_and=drop_and)
             path = "/".join(dirs + [name])
             urls.append(f"{OPENSTREETMAP_FR_BASE}/{path}-latest.osm.pbf")
+    return urls
+
+
+def _bbbike_extract_urls(region: str) -> List[str]:
+    """
+    Best-effort BBBike fallback. BBBike covers cities and some regions, so this
+    only produces candidate URLs; they are tried last and skipped if they 404.
+    """
+    parts = _dedup_region_parts(region)
+    if not parts:
+        return []
+    leaf = parts[-1]
+    city = "".join(t.capitalize() for t in re.split(r"[-_]+", leaf) if t)
+    seen: set[str] = set()
+    urls: List[str] = []
+    for name in {leaf, leaf.replace("-", "_"), leaf.replace("_", "-")}:
+        if name in seen:
+            continue
+        seen.add(name)
+        path = f"{city}/{name}"
+        urls.append(f"{BBBIKE_BASE}/{path}/{name}.osm.pbf")
     return urls
 
 
@@ -332,8 +354,16 @@ def main():
             f"https://download.geofabrik.de/{single_rel}",
             f"http://download.geofabrik.de/{single_rel}",
         ]
-        # Different host: essential when a runner's egress IP is refused by Geofabrik.
-        mirrors.extend(_osm_fr_extract_urls(args.region))
+        # Different hosts: essential when a runner's egress IP is refused by Geofabrik.
+        # Each provider is wrapped in try/ext so one blocked host never breaks the build.
+        try:
+            mirrors.extend(_osm_fr_extract_urls(args.region))
+        except Exception:
+            pass
+        try:
+            mirrors.extend(_bbbike_extract_urls(args.region))
+        except Exception:
+            pass
         unique_mirrors = []
         for m in mirrors:
             if m not in unique_mirrors:
