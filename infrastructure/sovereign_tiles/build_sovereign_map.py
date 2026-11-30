@@ -3,6 +3,7 @@ Zero-Cost Sovereign OpenAlbedo PMTiles Builder (Geofabrik OSM + Planetiler).
 
 Compiles any free Geofabrik state/country OpenStreetMap PBF (roads, lanes, colonies,
 town labels, amenities) into a single standalone `.pmtiles` file owned 100% locally.
+Falls back to an independent OpenStreetMap.fr extract when Geofabrik is unreachable.
 
 Example (Eastern India ~140 MB PBF -> sovereign vector basemap):
     python infrastructure/sovereign_tiles/build_sovereign_map.py --region asia/india/eastern-zone --execute
@@ -11,11 +12,13 @@ Example (Eastern India ~140 MB PBF -> sovereign vector basemap):
 import argparse
 import os
 import random
+import re
 import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import List, Tuple, Dict, Any, Optional
+from urllib.parse import urljoin
 import requests
 from requests.adapters import HTTPAdapter
 import socket
@@ -33,6 +36,8 @@ except Exception:
 
 PLANETILER_URL = "https://github.com/onthegomap/planetiler/releases/download/v0.8.4/planetiler.jar"
 GEOFABRIK_BASE = "https://download.geofabrik.de"
+# Independent extract provider used when Geofabrik refuses connections from a runner IP.
+OPENSTREETMAP_FR_BASE = "https://download.openstreetmap.fr/extracts"
 BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
 _INDEX_CACHE = None
@@ -96,6 +101,113 @@ def resolve_geofabrik_pbf_url(region: str) -> str:
 
     # Fallback to direct construction
     return f"{GEOFABRIK_BASE}/{clean_region}-latest.osm.pbf"
+
+
+def _dedup_region_parts(region_path: str) -> List[str]:
+    parts = [p for p in region_path.strip("/").split("/") if p]
+    dedup: List[str] = []
+    for p in parts:
+        if not dedup or dedup[-1] != p:
+            dedup.append(p)
+    return dedup
+
+
+def _extract_name_key(name: str) -> str:
+    """Normalize provider-specific names so 'a-and-b', 'a_b' and 'ab' compare equal."""
+    tokens = [t for t in re.split(r"[^a-z0-9]+", name.lower()) if t and t != "and"]
+    return "".join(tokens)
+
+
+def _osm_fr_name(part: str, drop_and: bool = False) -> str:
+    tokens = [t for t in re.split(r"[-_]+", part.lower()) if t]
+    if drop_and:
+        tokens = [t for t in tokens if t != "and"]
+    return "_".join(tokens)
+
+
+def _direct_osm_fr_urls(region: str) -> List[str]:
+    """Construct likely OpenStreetMap.fr URLs without needing their index page."""
+    parts = _dedup_region_parts(region)
+    if not parts:
+        return []
+    leaf = parts[-1]
+    urls: List[str] = []
+    for depth in range(len(parts), 0, -1):
+        dirs = [_osm_fr_name(p) for p in parts[: depth - 1]]
+        for drop_and in (False, True):
+            name = _osm_fr_name(leaf, drop_and=drop_and)
+            path = "/".join(dirs + [name])
+            urls.append(f"{OPENSTREETMAP_FR_BASE}/{path}-latest.osm.pbf")
+    return urls
+
+
+def _osm_fr_extract_urls(region: str) -> List[str]:
+    """
+    Find the equivalent extract on OpenStreetMap.fr.
+
+    The index is only consulted on fallback, and the search stays inside the
+    requested continent (plus one nested directory level) to avoid crawling.
+    """
+    parts = _dedup_region_parts(region)
+    if not parts:
+        return []
+    leaf_key = _extract_name_key(parts[-1])
+    part_keys = {_extract_name_key(p) for p in parts}
+    continent = _osm_fr_name(parts[0])
+
+    sess = requests.Session()
+    sess.headers.update({"User-Agent": BROWSER_USER_AGENT})
+    found: List[str] = []
+    try:
+        queue = [(f"{OPENSTREETMAP_FR_BASE}/{continent}/", 0)]
+        seen = set()
+        while queue and len(found) < 4:
+            url, depth = queue.pop(0)
+            if url in seen or depth > 2:
+                continue
+            seen.add(url)
+            try:
+                r = sess.get(url, timeout=12)
+                if r.status_code != 200:
+                    continue
+            except Exception:
+                continue
+
+            for href in re.findall(r'href=["\']([^"\']+)["\']', r.text, flags=re.I):
+                href = href.split("?", 1)[0]
+                if not href or href.startswith("/") or href.startswith(".."):
+                    continue
+                if href.endswith(".osm.pbf"):
+                    name = href.rsplit("/", 1)[-1]
+                    name = re.sub(r"-latest\.osm\.pbf$|\.osm\.pbf$", "", name)
+                    if _extract_name_key(name) == leaf_key:
+                        found.append(urljoin(url, href))
+                elif href.endswith("/"):
+                    dir_key = _extract_name_key(href.strip("/").rsplit("/", 1)[-1])
+                    if dir_key in part_keys or depth == 0:
+                        queue.append((urljoin(url, href), depth + 1))
+    finally:
+        sess.close()
+
+    # Prefer dated '-latest' files, then keep provider order stable.
+    found.sort(key=lambda u: (not u.endswith("-latest.osm.pbf"), u))
+    deduped: List[str] = []
+    for url in found + _direct_osm_fr_urls(region):
+        if url not in deduped:
+            deduped.append(url)
+    return deduped
+
+
+def _looks_like_osm_pbf(path: Path) -> bool:
+    """OSM PBF blobs start with a small 4-byte big-endian header length then 0x0a."""
+    try:
+        with open(path, "rb") as f:
+            header = f.read(5)
+        if len(header) < 5 or header[4] != 0x0A:
+            return False
+        return 0 < int.from_bytes(header[:4], "big") < 1024 * 1024
+    except Exception:
+        return False
 
 
 def region_to_slug(region_path: str) -> str:
@@ -220,6 +332,8 @@ def main():
             f"https://download.geofabrik.de/{single_rel}",
             f"http://download.geofabrik.de/{single_rel}",
         ]
+        # Different host: essential when a runner's egress IP is refused by Geofabrik.
+        mirrors.extend(_osm_fr_extract_urls(args.region))
         unique_mirrors = []
         for m in mirrors:
             if m not in unique_mirrors:
@@ -236,6 +350,8 @@ def main():
                 print(f"[WARN] Mirror {m_url} failed ({exc}); trying next mirror...")
         if last_err is not None:
             raise last_err
+        if not _looks_like_osm_pbf(pbf_path):
+            raise RuntimeError(f"Downloaded file is not a valid OSM PBF: {pbf_path}")
 
     subprocess.run(cmd, check=True)
     if not pmtiles_path.exists() or pmtiles_path.stat().st_size < 1024:
