@@ -1,8 +1,5 @@
 # OpenAlbedo
 
-<p align="center">
-  <img src="openalbedo/web/static/img/logo-tagline-light.png" alt="OpenAlbedo — Building Intelligence for Cooler Cities" width="540">
-</p>
 
 **OpenAlbedo** is an open-source, planetary-scale Urban Reflection Explorer and Space-to-Indoor Microclimate Simulator founded by **Ankita Singh** and **Jibitesh Kumar Mishra** (with AI Co-Founder Antigravity).
 
