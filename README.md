@@ -1,7 +1,7 @@
 # OpenAlbedo
 
 
-**OpenAlbedo** is an open-source, planetary-scale Urban Reflection Explorer and Space-to-Indoor Microclimate Simulator founded by **Ankita Singh** and **Jibitesh Kumar Mishra** (with AI Co-Founder Antigravity).
+**OpenAlbedo** is an open-source, planetary-scale Urban Reflection Explorer and Space-to-Indoor Microclimate Simulator founded by **Ankita Singh** and **Jibitesh Kumar Mishra**.
 
 It replaces expensive commercial high-resolution satellite tasking ($20-$35+/km2) with open Earth observation (`ESRI World Imagery` + `Copernicus Sentinel-2 L2A` + `Overture Maps GeoParquet`), eliminates false cool-roof signals from midday metallic sun glint, gates urban street canyons to prevent pedestrian heat entrapment, and models indoor human wet-bulb survivability via **CRIMS (Coupled Rooftop-to-Indoor Microclimate Simulator)**.
 
