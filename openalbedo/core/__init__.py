@@ -13,6 +13,8 @@ from .crims import (
     calc_saturation_vapor_pressure,
     calc_indoor_relative_humidity,
     calc_stull_wet_bulb,
+    calc_psychrometric_wet_bulb,
+    calc_wet_bulb,
     simulate_building_thermodynamics,
 )
 from .radiometry import (
@@ -58,6 +60,8 @@ __all__ = [
     "calc_saturation_vapor_pressure",
     "calc_indoor_relative_humidity",
     "calc_stull_wet_bulb",
+    "calc_psychrometric_wet_bulb",
+    "calc_wet_bulb",
     "simulate_building_thermodynamics",
     "inverse_srgb_linearization",
     "rgb_to_relative_luminance",

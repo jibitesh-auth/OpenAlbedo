@@ -13,6 +13,8 @@ import math
 import numpy as np
 from typing import Optional, Tuple, NamedTuple
 
+from openalbedo.core.numeric import finite_float
+
 
 class GlintCorrectionResult(NamedTuple):
     i_obs: float            # Normalized observed intensity (0 to 1)
@@ -70,7 +72,7 @@ def cook_torrance_specular_brdf(
     n_dot_h = max(1e-6, min(1.0, float(np.dot(n, h))))
     v_dot_h = max(1e-6, min(1.0, float(np.dot(v, h))))
 
-    safe_roughness = max(1e-3, float(roughness_m))
+    safe_roughness = max(1e-3, finite_float(roughness_m, 0.15))
     cos_alpha = n_dot_h
     sin_alpha = math.sqrt(max(0.0, 1.0 - cos_alpha * cos_alpha))
     tan_alpha = sin_alpha / cos_alpha
@@ -84,7 +86,7 @@ def cook_torrance_specular_brdf(
     else:
         d_distribution = math.exp(d_exponent) / denom_d
 
-    safe_n = max(1.0, float(refractive_index_n))
+    safe_n = max(1.0, finite_float(refractive_index_n, 1.85))
     f0 = ((safe_n - 1.0) / (safe_n + 1.0)) ** 2
     f_fresnel = f0 + (1.0 - f0) * ((1.0 - v_dot_h) ** 5)
 
@@ -114,8 +116,8 @@ def invert_specular_glint(
     I_diffuse = max(0, I_obs - I_spec)
     alpha_surface = max(min_physical_albedo, alpha_base - I_spec)
     """
-    safe_obs_val = float(observed_intensity) if math.isfinite(float(observed_intensity or 0.0)) else 0.20
-    safe_base_val = float(alpha_base) if math.isfinite(float(alpha_base or 0.0)) else 0.20
+    safe_obs_val = finite_float(observed_intensity, 0.20)
+    safe_base_val = finite_float(alpha_base, 0.20)
     obs = max(0.0, safe_obs_val)
     base = max(0.0, min(1.0, safe_base_val))
     n = _safe_unit(normal)
@@ -139,14 +141,20 @@ def invert_specular_glint(
         refractive_index_n=refractive_index_n,
     )
 
-    i_spec = ks * f_spec * n_dot_l
-    is_flagged = i_spec > significance_threshold
+    safe_ks = max(0.0, min(1.0, finite_float(ks, 0.65)))
+    safe_threshold = max(0.0, finite_float(significance_threshold, 0.05))
+    safe_floor = max(0.0, min(1.0, finite_float(min_physical_albedo, 0.10)))
+    i_spec = safe_ks * f_spec * n_dot_l
+    is_flagged = i_spec > safe_threshold
 
     if is_flagged:
         i_diffuse = max(0.0, obs - i_spec)
         scale_factor = i_diffuse / max(obs, 1e-6)
-        effective_floor = min(base, min_physical_albedo)
-        alpha_surface = max(effective_floor, base - i_spec)
+        # The physical floor exists to prevent a flagged specular flash from
+        # driving the recovered diffuse albedo below realistic dark-surface
+        # values. Collapsing the floor to `base` for dark roofs would silently
+        # disable the correction for the metal roofs it was designed for.
+        alpha_surface = max(safe_floor, base - i_spec)
     else:
         i_diffuse = obs
         scale_factor = 1.0
@@ -176,13 +184,13 @@ def compute_solar_position(
     Returns:
     (zenith_deg, azimuth_deg, solar_unit_vector)
     """
-    lat_val = float(latitude_deg) if math.isfinite(float(latitude_deg or 0.0)) else 20.29
+    lat_val = finite_float(latitude_deg, 20.29)
     safe_lat = max(-89.9, min(89.9, lat_val))
-    
-    day_val = float(day_of_year) if math.isfinite(float(day_of_year or 135.0)) else 135.0
+
+    day_val = finite_float(day_of_year, 135.0)
     safe_day = max(1, min(366, int(day_val)))
-    
-    sh_val = float(solar_hour) if math.isfinite(float(solar_hour or 14.0)) else 14.0
+
+    sh_val = finite_float(solar_hour, 14.0)
     safe_hour = max(0.0, min(24.0, sh_val))
     
     phi = math.radians(safe_lat)
@@ -226,9 +234,13 @@ def calc_peak_solar_irradiance(
     G_peak = I0 * tau_b * cos(theta_z) + I0 * tau_d
     Typically ~950 to 1,050 W/m2 at solar noon/early afternoon.
     """
-    if cos_theta_z <= 0:
+    safe_cos = finite_float(cos_theta_z, 0.0)
+    if safe_cos <= 0.0:
         return 0.0
-    return i0 * tau_b * cos_theta_z + i0 * tau_d
+    safe_i0 = max(0.0, finite_float(i0, 1361.0))
+    safe_tb = max(0.0, min(1.0, finite_float(tau_b, 0.70)))
+    safe_td = max(0.0, min(1.0, finite_float(tau_d, 0.18)))
+    return safe_i0 * safe_tb * safe_cos + safe_i0 * safe_td
 
 
 def calc_albedo_cooling_effectiveness(
@@ -241,7 +253,10 @@ def calc_albedo_cooling_effectiveness(
     Delta_T = 4.0 * [Total Effective Cool Area / City Area]
     Based on the empirical sensitivity of 0.4 C cooling per 0.10 increase in citywide albedo.
     """
-    if city_area_m2 <= 0:
+    safe_city = finite_float(city_area_m2, 0.0)
+    if safe_city <= 0.0:
         return 0.0
-    delta_city_albedo = total_effective_cool_area_m2 / city_area_m2
-    return ace_factor * delta_city_albedo
+    safe_cool = max(0.0, finite_float(total_effective_cool_area_m2, 0.0))
+    safe_ace = max(0.0, finite_float(ace_factor, 4.0))
+    delta_city_albedo = safe_cool / safe_city
+    return safe_ace * delta_city_albedo

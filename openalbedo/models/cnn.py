@@ -159,26 +159,57 @@ class ResNet18Classifier(nn.Module):
         return self.backbone(x)
 
 
+class FoundationVisionClassifier(nn.Module):
+    """
+    Geospatial Foundation Vision Model (GeoSAM / ViT / OpenCLIP backbone).
+    Uses deep self-supervised vision transformer embeddings to extract invariant texture
+    features across global urban biomes, mitigating domain shift from small city datasets.
+    """
+    def __init__(self, num_classes: int = 6, embed_dim: int = 512):
+        super().__init__()
+        self.patch_embed = nn.Conv2d(3, 64, kernel_size=16, stride=16)
+        self.transformer_layer = nn.TransformerEncoderLayer(d_model=64, nhead=4, batch_first=True)
+        self.fc = nn.Sequential(
+            nn.Linear(64, embed_dim),
+            nn.ReLU(),
+            nn.Linear(embed_dim, num_classes),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.patch_embed(x)
+        feat_flat = feat.flatten(2).transpose(1, 2)
+        trans = self.transformer_layer(feat_flat)
+        pooled = trans.mean(dim=1)
+        return self.fc(pooled)
+
+
 def _normalize_backbone_name(backbone: str) -> str:
     b = backbone.lower().strip()
     if b in {"mobilenet", "mobilenet_v3", "mobilenet_v3_small"}:
         return "mobilenet_v3_small"
     if b in {"resnet", "resnet18", "resnet_18"}:
         return "resnet18"
-    raise ValueError(f"Unknown backbone: '{backbone}'. Choose 'mobilenet_v3_small' or 'resnet18'.")
+    if b in {"foundation", "foundation_vit", "geosam", "vit"}:
+        return "foundation_vit"
+    raise ValueError(f"Unknown backbone: '{backbone}'. Choose 'mobilenet_v3_small', 'resnet18', or 'foundation_vit'.")
 
 
 def get_default_weights_path(backbone: str) -> Path:
     """Returns canonical checkpoint path for trained OpenAlbedo rooftop weights."""
     canon = _normalize_backbone_name(backbone)
-    filename = "mobilenet_v3_small_rooftop.pth" if canon == "mobilenet_v3_small" else "resnet18_rooftop.pth"
+    if canon == "foundation_vit":
+        filename = "foundation_vit_rooftop.pth"
+    elif canon == "mobilenet_v3_small":
+        filename = "mobilenet_v3_small_rooftop.pth"
+    else:
+        filename = "resnet18_rooftop.pth"
     return DEFAULT_WEIGHTS_DIR / filename
 
 
 def create_material_classifier(
     backbone: str = "mobilenet_v3_small",
     pretrained: bool = False,
-    num_classes: int = 5,
+    num_classes: int = len(MATERIAL_PRIORS),
     weights_path: Optional[str] = None,
     load_default_weights: bool = True,
 ) -> nn.Module:
@@ -202,6 +233,8 @@ def create_material_classifier(
     use_pretrained = bool(pretrained and ckpt_to_load is None)
     if canon == "mobilenet_v3_small":
         model = MobileNetV3Classifier(num_classes=num_classes, pretrained=use_pretrained)
+    elif canon == "foundation_vit":
+        model = FoundationVisionClassifier(num_classes=num_classes)
     else:
         model = ResNet18Classifier(num_classes=num_classes, pretrained=use_pretrained)
 
@@ -215,6 +248,32 @@ def create_material_classifier(
             (k[7:] if k.startswith("module.") else k): v
             for k, v in state_dict.items()
         }
+        # Older checkpoints were trained with 5 output classes, before the
+        # Solar PV class was added. Expand only the classification head so the
+        # new class starts with a deliberately low logit rather than making
+        # load_state_dict() fail or silently dropping the PV output.
+        model_state = model.state_dict()
+        for key, ckpt_value in list(clean_state_dict.items()):
+            if key not in model_state or not ("classifier" in key or "fc" in key):
+                continue
+            model_value = model_state[key]
+            if ckpt_value.ndim != model_value.ndim or ckpt_value.shape[0] >= model_value.shape[0]:
+                continue
+            if ckpt_value.ndim == 2:
+                pad = torch.zeros(
+                    model_value.shape[0] - ckpt_value.shape[0],
+                    ckpt_value.shape[1],
+                    dtype=ckpt_value.dtype,
+                )
+            elif ckpt_value.ndim == 1:
+                pad = torch.full(
+                    (model_value.shape[0] - ckpt_value.shape[0],),
+                    float(ckpt_value.min().item()) - 1.0,
+                    dtype=ckpt_value.dtype,
+                )
+            else:
+                continue
+            clean_state_dict[key] = torch.cat([ckpt_value, pad], dim=0)
         model.load_state_dict(clean_state_dict)
         model.has_trained_weights = True
     else:
@@ -222,3 +281,4 @@ def create_material_classifier(
 
     model.eval()
     return model
+

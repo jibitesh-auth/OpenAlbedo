@@ -9,12 +9,15 @@ derived in Research Update #14:
 4. Optical Z-Score Normalization with ImageNet Population Constants
 """
 
+import math
+
 import numpy as np
 from typing import Tuple, Optional, NamedTuple
 from shapely.geometry import Polygon
 from PIL import Image
 
 from openalbedo.core.geometry import (
+    _wgs84_meters_per_degree,
     erode_building_core,
     get_pole_of_inaccessibility,
     is_wgs84_polygon,
@@ -95,11 +98,21 @@ def extract_standardized_patch(
     # 2. Centering via Pole of Inaccessibility (PIA)
     pia_x, pia_y = get_pole_of_inaccessibility(target_poly)
 
-    # 3. Metric bounding box
+    # 3. Metric bounding box. The requested pixel resolution determines the
+    #    physical footprint (256 px × GSD); WGS84 PIAs are projected into a
+    #    local metric frame so distinct parcels do not share bbox (0, 0).
+    safe_gsd = float(pixel_resolution_meters)
+    if not math.isfinite(safe_gsd) or safe_gsd <= 0:
+        safe_gsd = STANDARD_GSD_METERS
+    patch_size_m = TARGET_PIXELS * safe_gsd
+
     if is_wgs84_polygon(target_poly):
-        bbox = compute_standardized_bounding_box(0.0, 0.0, STANDARD_PATCH_METERS)
+        m_per_deg_lon, m_per_deg_lat = _wgs84_meters_per_degree(pia_y)
+        center_x = pia_x * m_per_deg_lon
+        center_y = pia_y * m_per_deg_lat
     else:
-        bbox = compute_standardized_bounding_box(pia_x, pia_y, STANDARD_PATCH_METERS)
+        center_x, center_y = pia_x, pia_y
+    bbox = compute_standardized_bounding_box(center_x, center_y, patch_size_m)
 
     # 4. Extract or sample imagery
     if image_source is not None:
@@ -111,9 +124,10 @@ def extract_standardized_patch(
                 img_arr = np.full((TARGET_PIXELS, TARGET_PIXELS, 3), 128, dtype=np.uint8)
             else:
                 if np.issubdtype(arr.dtype, np.floating):
-                    max_val = float(np.nanmax(arr)) if arr.size else 0.0
+                    clean_arr = np.nan_to_num(arr, nan=0.0, posinf=255.0, neginf=0.0)
+                    max_val = float(np.max(clean_arr)) if clean_arr.size else 0.0
                     scale = 255.0 if max_val <= 1.0 else 1.0
-                    arr = np.clip(np.nan_to_num(arr, nan=0.0) * scale, 0.0, 255.0).astype(np.uint8)
+                    arr = np.clip(clean_arr * scale, 0.0, 255.0).astype(np.uint8)
                 elif np.issubdtype(arr.dtype, np.integer) and arr.dtype != np.uint8:
                     max_val = int(np.max(arr)) if arr.size else 0
                     if max_val > 255:
