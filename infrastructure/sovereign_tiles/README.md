@@ -18,3 +18,24 @@ OpenAlbedo fuses scattered open-source global datasets cleanly on consumer hardw
 
 3. **Optional 100% Offline / Self-Hosted Vector `.pmtiles` Builder (`Planetiler + Geofabrik`)**
    - Run `python infrastructure/sovereign_tiles/build_sovereign_map.py --region asia/india/eastern-zone` (requires Java 21+ and free Geofabrik `.osm.pbf`) to compile every road, colony, lane, and town label in your region into a single sovereign `.pmtiles` archive you own completely.
+
+## Keeping the world map up to date
+
+`.github/workflows/expand_world_map.yml` builds and refreshes every region on the Hugging Face
+dataset (`openalbedo/openalbedo-world-map`). Each region is written over its old file under the
+same name, so the map's address never changes.
+
+| How it runs | What it builds |
+|---|---|
+| Daily, 04:23 UTC | `update`: missing regions first, then the 40 published longest ago (older than 7 days). The whole world is renewed about every two weeks. |
+| By hand, `full` | Every region in one run: about 510 regions, 8 at a time, roughly a day. |
+| By hand, `single-region` | One Geofabrik path, for example `asia/india/eastern-zone`. |
+| Monthly, and by hand with *search data* ticked | GeoNames, and Overture places in 10-degree squares (`places/places_n20e080.db.gz`). |
+
+A region Geofabrik refuses today is left as it is; it stays the oldest, so tomorrow's run takes
+it first. The run itself stays green. When Geofabrik cannot be reached at all, the region list
+comes from `data/geofabrik_regions.json`; refresh it with
+`python scripts/discover_geofabrik_regions.py --save-list`.
+
+The app downloads a places square the first time someone searches inside it, so a server only
+keeps the parts of the world people use. Set `OPENALBEDO_PLACES_FROM_HF=0` to turn that off.

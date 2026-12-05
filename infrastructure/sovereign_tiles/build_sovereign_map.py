@@ -39,7 +39,7 @@ GEOFABRIK_BASE = "https://download.geofabrik.de"
 # Independent extract providers used when Geofabrik refuses connections from a runner IP.
 OPENSTREETMAP_FR_BASE = "https://download.openstreetmap.fr/extracts"
 BBBIKE_BASE = "https://download.bbbike.org/osm/bbbike"
-BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+BROWSER_USER_AGENT = "OpenAlbedoMaps/1.0 (+https://github.com/jibitesh-auth/OpenAlbedo)"  # say who we are
 
 _INDEX_CACHE = None
 
@@ -289,6 +289,8 @@ def _download_atomic(url: str, dest: Path) -> None:
             if tmp.exists() and tmp.stat().st_size > 100_000:
                 os.replace(tmp, dest)
                 return
+    except FileNotFoundError:
+        raise
     except Exception as exc:
         last_exc = exc
         tmp.unlink(missing_ok=True)
@@ -355,29 +357,32 @@ def main():
             f"http://download.geofabrik.de/{single_rel}",
         ]
         # Different hosts: essential when a runner's egress IP is refused by Geofabrik.
-        # Each provider is wrapped in try/ext so one blocked host never breaks the build.
-        try:
-            mirrors.extend(_osm_fr_extract_urls(args.region))
-        except Exception:
-            pass
-        try:
-            mirrors.extend(_bbbike_extract_urls(args.region))
-        except Exception:
-            pass
+        mirrors.extend(_osm_fr_extract_urls(args.region))
+        mirrors.extend(_bbbike_extract_urls(args.region))
         unique_mirrors = []
         for m in mirrors:
             if m not in unique_mirrors:
                 unique_mirrors.append(m)
 
+        # Geofabrik sometimes refuses a runner for a few minutes. Go through every source,
+        # wait, and go through them again before giving up; the next run retries anyway.
         last_err = None
-        for m_url in unique_mirrors:
-            try:
-                _download_atomic(m_url, pbf_path)
-                last_err = None
+        for wait_s in (0, 90, 300):
+            if wait_s:
+                print(f"[WARN] No source answered; waiting {wait_s} s before trying again...")
+                time.sleep(wait_s)
+            for m_url in unique_mirrors:
+                try:
+                    _download_atomic(m_url, pbf_path)
+                    last_err = None
+                    break
+                except FileNotFoundError as exc:
+                    last_err = exc  # this source does not carry the region
+                except Exception as exc:
+                    last_err = exc
+                    print(f"[WARN] {m_url} failed ({exc}); trying the next source...")
+            if last_err is None:
                 break
-            except Exception as exc:
-                last_err = exc
-                print(f"[WARN] Mirror {m_url} failed ({exc}); trying next mirror...")
         if last_err is not None:
             raise last_err
         if not _looks_like_osm_pbf(pbf_path):
