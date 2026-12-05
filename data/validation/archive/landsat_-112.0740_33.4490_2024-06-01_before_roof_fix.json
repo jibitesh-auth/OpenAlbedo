@@ -1,0 +1,127 @@
+{
+  "area": {
+    "lon": -112.074,
+    "lat": 33.449,
+    "half_deg": 0.004
+  },
+  "passes": [
+    {
+      "scene": "LC09_L2SP_037037_20240710_02_T1",
+      "time_utc": "2024-07-10T18:03:23.708137+00:00",
+      "solar_hour": 10.58,
+      "cloud_percent": 0.0,
+      "air_c": 40.0,
+      "rh": 18.0,
+      "ghi_w_m2": 830.0,
+      "buildings": 161,
+      "afternoon_model": {
+        "roof_observed_fit_c": 55.6,
+        "roof_modelled_mean_c": 78.1,
+        "roof_difference_c": 22.6,
+        "blocks_scored": 69,
+        "ground_c": 59.5,
+        "bias_c": 12.28,
+        "rmse_c": 13.18,
+        "mae_c": 12.28,
+        "correlation": -0.337,
+        "observed_mean_c": 56.5,
+        "modelled_mean_c": 68.8
+      },
+      "day_night_model": {
+        "roof_observed_fit_c": 55.6,
+        "roof_modelled_mean_c": 49.4,
+        "roof_difference_c": -6.2,
+        "blocks_scored": 69,
+        "ground_c": 59.5,
+        "bias_c": -1.95,
+        "rmse_c": 3.42,
+        "mae_c": 2.53,
+        "correlation": -0.194,
+        "observed_mean_c": 56.5,
+        "modelled_mean_c": 54.5
+      }
+    },
+    {
+      "scene": "LC08_L2SP_037037_20240616_02_T1",
+      "time_utc": "2024-06-16T18:03:09.774456+00:00",
+      "solar_hour": 10.58,
+      "cloud_percent": 0.0,
+      "air_c": 38.5,
+      "rh": 10.0,
+      "ghi_w_m2": 872.0,
+      "buildings": 161,
+      "afternoon_model": {
+        "roof_observed_fit_c": 54.2,
+        "roof_modelled_mean_c": 78.6,
+        "roof_difference_c": 24.3,
+        "blocks_scored": 69,
+        "ground_c": 57.6,
+        "bias_c": 13.06,
+        "rmse_c": 13.99,
+        "mae_c": 13.06,
+        "correlation": -0.306,
+        "observed_mean_c": 55.0,
+        "modelled_mean_c": 68.0
+      },
+      "day_night_model": {
+        "roof_observed_fit_c": 54.2,
+        "roof_modelled_mean_c": 46.7,
+        "roof_difference_c": -7.5,
+        "blocks_scored": 69,
+        "ground_c": 57.6,
+        "bias_c": -2.75,
+        "rmse_c": 4.02,
+        "mae_c": 3.04,
+        "correlation": -0.197,
+        "observed_mean_c": 55.0,
+        "modelled_mean_c": 52.2
+      }
+    },
+    {
+      "scene": "LC08_L2SP_037037_20240819_02_T1",
+      "time_utc": "2024-08-19T18:03:45.199924+00:00",
+      "solar_hour": 10.58,
+      "cloud_percent": 0.06,
+      "air_c": 38.1,
+      "rh": 26.0,
+      "ghi_w_m2": 775.0,
+      "buildings": 161,
+      "afternoon_model": {
+        "roof_observed_fit_c": 51.5,
+        "roof_modelled_mean_c": 73.7,
+        "roof_difference_c": 22.2,
+        "blocks_scored": 69,
+        "ground_c": 56.5,
+        "bias_c": 12.59,
+        "rmse_c": 13.47,
+        "mae_c": 12.59,
+        "correlation": -0.343,
+        "observed_mean_c": 52.4,
+        "modelled_mean_c": 65.0
+      },
+      "day_night_model": {
+        "roof_observed_fit_c": 51.5,
+        "roof_modelled_mean_c": 45.6,
+        "roof_difference_c": -6.0,
+        "blocks_scored": 69,
+        "ground_c": 56.5,
+        "bias_c": -1.34,
+        "rmse_c": 3.42,
+        "mae_c": 2.47,
+        "correlation": -0.273,
+        "observed_mean_c": 52.4,
+        "modelled_mean_c": 51.1
+      }
+    }
+  ],
+  "afternoon_model": {
+    "mean_bias_c": 12.64,
+    "mean_rmse_c": 13.55,
+    "mean_roof_difference_c": 23.0
+  },
+  "day_night_model": {
+    "mean_bias_c": -2.01,
+    "mean_rmse_c": 3.62,
+    "mean_roof_difference_c": -6.6
+  }
+}

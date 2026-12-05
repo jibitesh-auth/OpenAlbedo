@@ -1,0 +1,32 @@
+{
+  "study": "10.4103/ijoem.IJOEM_120_19",
+  "outdoor_mean_c": 35.66,
+  "rows": [
+    {
+      "roof": "tin",
+      "measured_c": 35.24,
+      "modelled_c": 35.89,
+      "error_c": 0.65
+    },
+    {
+      "roof": "fibre_cement",
+      "measured_c": 35.13,
+      "modelled_c": 36.25,
+      "error_c": 1.12
+    },
+    {
+      "roof": "concrete",
+      "measured_c": 32.91,
+      "modelled_c": 34.38,
+      "error_c": 1.47
+    },
+    {
+      "roof": "tin_white_paint",
+      "measured_c": 33.5,
+      "modelled_c": 32.9,
+      "error_c": -0.6
+    }
+  ],
+  "rmse_c": 1.02,
+  "bias_c": 0.66
+}

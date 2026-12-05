@@ -1,0 +1,16 @@
+{
+  "source": "Vellingiri S, Dutta P, Singh S, Sathish LM, Pingle S, Brahmbhatt B. Combating climate change-induced heat stress: assessing cool roofs and its impact on the indoor ambient temperature of the households in the urban slums of Ahmedabad. Indian J Occup Environ Med. 2020;24(1):25-29.",
+  "doi": "10.4103/ijoem.IJOEM_120_19",
+  "place": {"name": "Ahmedabad, India", "lat": 23.03, "lon": 72.58},
+  "period": {"start": "2017-10-04", "end": "2017-10-10", "note": "post-monsoon; loggers hung on a wall, out of the sun, 1-minute readings"},
+  "window_hours": [10, 17],
+  "what": "mean indoor temperature 10:00-17:00, per roof type, averaged over the paper's four comparison days",
+  "homes": 16,
+  "measured_mean_c": {
+    "tin": {"values": [34.6, 35.8, 35.14, 35.44], "material": "Corrugated Industrial Metal", "albedo": 0.30},
+    "fibre_cement": {"values": [32.5, 36.83, 35.3, 35.88], "material": "Fibre Cement Sheet", "albedo": 0.30},
+    "concrete": {"values": [31.6, 33.75, 33.06, 33.25], "material": "Reinforced Concrete Slab", "albedo": 0.25},
+    "tin_white_paint": {"values": [33.5], "material": "Corrugated Industrial Metal", "albedo": 0.70, "coated": true}
+  },
+  "albedo_note": "Roof reflectance was not measured in the study; the values are typical for weathered tin, grey fibre cement, grey concrete and solar-reflective white paint."
+}

@@ -9,9 +9,34 @@ Required environment variables:
 """
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import time
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _remote_matches_sha256(api, repo_id: str, dest: str, local_sha256: str) -> bool:
+    """Returns True if the destination path already exists on Hugging Face with the same SHA-256."""
+    try:
+        infos = api.get_paths_info(repo_id=repo_id, paths=[dest], repo_type="dataset")
+        if not infos:
+            return False
+        info = infos[0]
+        lfs = getattr(info, "lfs", None)
+        remote_oid = getattr(lfs, "sha256", None) if lfs is not None else None
+        if not remote_oid and isinstance(lfs, dict):
+            remote_oid = lfs.get("sha256")
+        return bool(remote_oid and remote_oid == local_sha256)
+    except Exception:
+        return False
 
 
 def _validate_artifact(local_path: Path) -> None:
@@ -47,12 +72,16 @@ def main():
     api = HfApi(token=token)
     dest = args.path_in_repo.strip() or local_path.name
     size_mb = local_path.stat().st_size / (1024 * 1024)
+    local_sha256 = _sha256_file(local_path)
 
     max_attempts = 6
     last_exc = None
     for attempt in range(1, max_attempts + 1):
         try:
             api.create_repo(repo_id=repo_id, repo_type="dataset", exist_ok=True)
+            if _remote_matches_sha256(api, repo_id, dest, local_sha256):
+                print(f"[SKIP] {dest} is already up-to-date on Hugging Face (sha256={local_sha256[:12]}...).")
+                return
             print(f"[{attempt}/{max_attempts}] Uploading {local_path} ({size_mb:.2f} MB) -> huggingface.co/datasets/{repo_id}/{dest} ...")
             api.upload_file(
                 path_or_fileobj=str(local_path),

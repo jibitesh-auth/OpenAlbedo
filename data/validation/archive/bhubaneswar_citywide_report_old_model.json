@@ -1,0 +1,61 @@
+{
+  "city": "Bhubaneswar",
+  "total_buildings": 232140,
+  "total_roof_area_km2": 23.274,
+  "city_boundary_area_km2": 135.0,
+  "meteorological_conditions": {
+    "t_amb_c": 41.5,
+    "rh_amb_percent": 55.0,
+    "t_wb_amb_c": 32.75,
+    "i_solar_w_m2": 920.0,
+    "cos_theta_z": 0.881
+  },
+  "substrate_distribution": {
+    "Reinforced Concrete Slab": 232140
+  },
+  "typology_distribution": {
+    "Residential": 232002,
+    "Commercial/Office": 82,
+    "School/Hospital": 56
+  },
+  "safety_and_vulnerability": {
+    "canyon_gated_buildings": 4,
+    "green_roofs_protected": 0,
+    "buildings_exceeding_32c_twb": 232140,
+    "buildings_exceeding_34c_twb": 166852,
+    "mean_baseline_t_in_c": 49.32,
+    "mean_cooled_t_in_c": 44.34,
+    "mean_indoor_dry_bulb_relief_c": 4.98,
+    "mean_indoor_wet_bulb_relief_c": 0.89,
+    "metal_roof_mean_base_t_in_c": 0.0,
+    "metal_roof_mean_base_twb_c": 0.0,
+    "metal_roof_mean_dry_bulb_relief_c": 0.0,
+    "metal_roof_mean_wet_bulb_relief_c": 0.0
+  },
+  "scenarios": {
+    "Scenario_I_Universal_Adoption": {
+      "buildings_retrofitted": 232136,
+      "effective_cool_area_km2": 11.403,
+      "citywide_ambient_cooling_c": 0.338
+    },
+    "Scenario_II_Top10_Largest_Roofs": {
+      "buildings_retrofitted": 23214,
+      "effective_cool_area_km2": 4.461,
+      "citywide_ambient_cooling_c": 0.132,
+      "share_of_total_cooling_percent": 39.1
+    },
+    "Scenario_III_Top10_WetBulb_Equity": {
+      "buildings_retrofitted": 23214,
+      "effective_cool_area_km2": 4.457,
+      "citywide_ambient_cooling_c": 0.132,
+      "mean_target_twb_relief_c": 1.14,
+      "mean_target_t_in_relief_c": 6.43
+    }
+  },
+  "performance": {
+    "processing_seconds": 6.66,
+    "throughput_buildings_per_sec": 34867.2,
+    "enriched_parquet_path": "data\\bhubaneswar_overture_enriched.parquet"
+  },
+  "overture_release": "2026-11-18.0"
+}

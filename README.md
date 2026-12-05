@@ -1,13 +1,22 @@
 # OpenAlbedo
 
 
-**OpenAlbedo** is an open-source, planetary-scale Urban Reflection Explorer and Space-to-Indoor Microclimate Simulator founded by **Ankita Singh** and **Jibitesh Kumar Mishra**.
+**OpenAlbedo** shows how a roof shapes the heat around it, for any building on Earth, free.
+It was founded by **Ankita Singh** and **Jibitesh Kumar Mishra**.
 
-It replaces expensive commercial high-resolution satellite tasking ($20-$35+/km2) with open Earth observation (`ESRI World Imagery` + `Copernicus Sentinel-2 L2A` + `Overture Maps GeoParquet`), eliminates false cool-roof signals from midday metallic sun glint, gates urban street canyons to prevent pedestrian heat entrapment, and models indoor human wet-bulb survivability via **CRIMS (Coupled Rooftop-to-Indoor Microclimate Simulator)**.
+- **Inside the roof**: how hot the room below gets on a hot afternoon, and its wet-bulb temperature.
+- **Outside the roof**: how hot the roof surface gets, how much heat it gives to the street air, and
+  whether a bright roof would glare into taller neighbours.
+- **OpenAlbedo Maps**: a free map of the whole world with satellite view, search and an open API.
+  The map files are on [Hugging Face](https://huggingface.co/datasets/openalbedo/openalbedo-world-map).
+- **Contributions**: people fix the map and correct roofs, and earn points and credit for it.
+
+Everything is built from free and open data (Sentinel-2, Overture Maps, OpenStreetMap, GeoNames, Esri World
+Imagery for display) and costs nothing to use or to run.
 
 ---
 
-## Core Scientific Breakthroughs
+## How the model works
 
 1. **Radiometric Democratization & CARE (`openalbedo/core/radiometry.py`)**
    - Inverse-sRGB linearization (`(DN / 255)^2.2`) + ITU-R BT.601 spatial luminance decoupling paired with Bonafoni & Sekertekin (2020) Sentinel-2 broadband albedo truth.
@@ -20,43 +29,85 @@ It replaces expensive commercial high-resolution satellite tasking ($20-$35+/km2
 3. **Sub-Meter Texture CNN & Specular Glint Inversion (`openalbedo/models/`, `openalbedo/core/glint.py`)**
    - 5-class rooftop substrate classifier (`MobileNetV3-Small` and `ResNet-18`) centered on each building's Pole of Inaccessibility (`76.8m x 76.8m` at `30 cm` GSD).
    - **Cook-Torrance Microfacet BRDF** removes solar specular glint from corrugated galvanized metal roofs *before* policy screening, eliminating the "Shiny Metal Roof Illusion."
-4. **CRIMS Space-to-Indoor Thermodynamics (`openalbedo/core/crims.py`)**
+4. **Outside the roof (`openalbedo/core/outdoor.py`)**
+   - Roof surface temperature from the sol-air balance, `T_s = T_air + (1 - albedo) I cos(z) / h_eff`.
+   - Heat given to the street air, `H = h_conv (T_s - T_air)`, reported in kW per building and summed per area.
+5. **CRIMS Space-to-Indoor Thermodynamics (`openalbedo/core/crims.py`)**
    - Translates orbital albedo into indoor dry-bulb temperature (`T_in`) via the dimensionless **Mishra-Singh Number (`Pi_MS`)**.
-   - Solves indoor relative humidity suppression via **Arden Buck** saturation vapor pressure and computes physiological **Indoor Wet-Bulb Temperature (`T_wb,in`)** via Stull (2011).
+   - Solves indoor relative humidity suppression via **Arden Buck** saturation vapor pressure and computes physiological **Indoor Wet-Bulb Temperature (`T_wb,in`)** exactly from the psychrometric equation (ASHRAE Fundamentals ch. 1; Stull 2011 is used only as the solver's starting value).
+   - Screens coatings and sets roof longwave loss with the **roof** sky view factor, from neighbouring building heights (see `research_notes/EQUATION_REVIEW.md`).
 
 ---
 
 ## Full-City Empirical Benchmark: Bhubaneswar (232,140 Buildings)
 
-Run directly against Overture Maps GeoParquet Release `2026-11-18.0` (`85.755, 20.205, 85.895, 20.365`) under a May peak heatwave (`41.5 C`, `55% RH`, `920 W/m2`):
+Run against Overture Maps GeoParquet Release `2026-11-18.0` (`85.755, 20.205, 85.895, 20.365`), through the city's hottest recorded heatwave (3 days from 2024-05-28, peak `37.9 C` at `57% RH`, ERA5):
 
-- **Throughput**: `232,140` building footprints simulated in `3.30 seconds` (`70,257.1 buildings/sec`).
-- **Vulnerable Tin / Corrugated Metal Dwellings (`88,337` homes)**:
-  - Baseline indoor air peak: `56.85 C` (`T_wb,in = 36.77 C`).
-  - Cool-roof retrofit relief: `-10.04 C` dry-bulb, `-2.17 C` wet-bulb.
-- **Scenario I (Universal Safe Rollout)**: `232,104` retrofitted (`36` canyons safely gated) -> `11.466 km2` effective cool area -> `-0.340 C` citywide air cooling.
-- **Scenario II (Top 10% Largest Roofs)**: `23,184` buildings capture `38.7%` of maximum possible outdoor citywide cooling.
-- **Scenario III (Top 10% Wet-Bulb Equity)**: `23,214` vulnerable dwellings receive `-10.90 C` indoor dry-bulb relief and `-2.31 C` wet-bulb relief despite contributing only `-0.013 C` outdoors.
+- **Rooms**: every top-floor room run hour by hour with the room model checked against indoor loggers. Mean peak `40.54 C`, night low `32.24 C`.
+- **Cool roofs**: mean room peak falls to `35.94 C` (`-4.6 C`), wet-bulb `-0.34 C`; heat dose over the spell falls from `36.22` to `27.83` million C-hours.
+- **Roof type**: concrete unless mapped or reported by a contributor; if every roof were metal sheet the mean peak would be `40.06 C`.
+- **Scenario I (Universal Safe Rollout)**: `232,136` retrofitted -> `0.338 C` citywide air cooling.
+- **Scenario III (Top 10% Wet-Bulb Equity)**: `23,214` homes, `-4.72 C` room relief.
+
+All values are modeled, not measured. Figures were revised in December 2026 after the equation review; earlier versions used Stull (2011) wet-bulb and the street-level sky view factor.
 
 See full details in [reports/BHUBANESWAR_HEAT_RELIEF_REPORT.md](reports/BHUBANESWAR_HEAT_RELIEF_REPORT.md).
 
 ---
 
-## Repository Architecture
+## Repository layout
 
 ```text
 openalbedo/
-├── core/        # CRIMS thermodynamics, CARE radiometry, Cook-Torrance glint, SVF geometry
-├── models/      # PIA patch extraction, MobileNetV3 / ResNet-18 substrate classifiers
-├── engine/      # Policy compatibility router & unified Tier 1-4 evaluation pipeline
-├── ingestion/   # Dual-Engine GEE, Open STAC, ESRI World Imagery, Live Global OSM, Overture GeoParquet
-├── api/         # Production FastAPI REST service & schemas
-└── web/         # 3D WebGL MapLibre Explorer (/dashboard) & Citywide Heat Relief Report (/report)
-scripts/         # Citywide Overture ingestion & municipal batch runners
-tests/           # 38-test automated verification suite (pytest)
-reports/         # Generated citywide climate impact reports
-research_notes/  # Founding research log, tech stack & multi-paper publication roadmap
+├── core/        # physics: indoor model (CRIMS), outdoor roof heat, radiometry, glint, geometry
+├── models/      # roof-type classifiers
+├── engine/      # area pipeline, coating policy, world map index, exports
+├── ingestion/   # Sentinel-2 (STAC), Overture, OpenStreetMap, Esri imagery, GeoNames
+├── learning/    # non-personal training signals, map and roof reports, contributor points
+├── api/         # FastAPI app and routers
+└── web/         # pages, styles and scripts
+scripts/         # city runs, training export, Hugging Face dataset card
+tests/           # pytest suite
+research_notes/  # ENGINEERING.md (read first), RESEARCH_PROGRAMME.md, equation review, research log
 ```
+
+> **Free for everyone, for good.** OpenAlbedo has no paid plans and never will. The code is MIT licensed, the city results are open data (ODbL), every input is open or free to read, and you can run your own copy with no API keys or paid services.
+
+---
+
+## Free and open
+
+| What | Licence | Where |
+|---|---|---|
+| Code | MIT | this repository |
+| Bhubaneswar results (232,140 buildings) | ODbL 1.0 | `/open-data` on any running copy: CSV, Parquet, JSON |
+| Building outlines | ODbL (© OpenStreetMap contributors, Overture Maps Foundation) | fetched on demand |
+| Sentinel-2 L2A | Copernicus open licence | Microsoft Planetary Computer / AWS Earth Search |
+| Esri World Imagery | Esri terms | read on demand during an analysis; only per-building numbers are kept, imagery is never redistributed |
+
+### How roof reflectance is measured
+
+When you analyse an area, every roof is read from 30 cm imagery calibrated against Sentinel-2 (Shadow-Harmonised Convolutional Calibration):
+
+1. Esri tiles are linearised from sRGB. This is relative brightness, not albedo.
+2. A Sentinel-2 anchor is built at its native 10 m from up to three recent low-cloud passes, weighted by recency (CARE, w = exp(-0.05 dt)), as Bonafoni-Sekertekin broadband albedo.
+3. Inside each 10 m circular kernel the lit part of the fine image is scaled to the Sentinel-2 mean; Rayleigh shadow pixels ((B-R)/(B+R) > 0.15) are left out.
+4. A roof's value is the median of lit, calibrated pixels in its footprint eroded by 1 m (0.5 m under 40 m², none under 15 m²).
+
+Each roof gets a confidence score (high / medium / low) from its data source, clean pixel count, shadow share, how even it is, and whether its height is mapped. Without Sentinel-2 the roof keeps a typical value for its material and is marked low confidence. Code: `openalbedo/engine/batch_calibration.py`.
+
+---
+
+## Run your own copy
+
+With Docker:
+```bash
+git clone https://github.com/jibitesh-auth/OpenAlbedo.git
+cd OpenAlbedo
+docker build -t openalbedo .
+docker run -p 8050:8050 -v openalbedo-data:/app/data openalbedo
+```
+Then open `http://localhost:8050`. Settings are in `.env.example`; none are required.
 
 ---
 
@@ -73,14 +124,18 @@ pip install -e .
 python -m pytest -v tests/
 ```
 
-### 3. Launch the 3D Global Microclimate Explorer & API
+### 3. Run the website and API
 ```bash
 python -m uvicorn openalbedo.api.app:app --host 127.0.0.1 --port 8050
 ```
 Open in your browser:
-- **3D Global Explorer**: `http://127.0.0.1:8050/dashboard`
-- **Bhubaneswar Citywide Report**: `http://127.0.0.1:8050/report`
-- **Swagger REST API Docs**: `http://127.0.0.1:8050/docs`
+- **Open Explorer** (no account): `http://127.0.0.1:8050/explorer`
+- **Deep Explorer** (free account): `http://127.0.0.1:8050/explorer/deep`
+- **Bhubaneswar report**: `http://127.0.0.1:8050/reports/bhubaneswar`
+- **Maps**: `http://127.0.0.1:8050/maps`
+- **Developers** (free API guide): `http://127.0.0.1:8050/developers`
+- **Contribute**: `http://127.0.0.1:8050/contribute`
+- **API reference**: `http://127.0.0.1:8050/docs`
 
 ### 4. Re-Run Full Overture Maps Citywide Ingestion
 ```bash
@@ -89,7 +144,14 @@ python -u scripts/ingest_overture_bhubaneswar.py
 
 ---
 
+## Deployment Notes
+
+- The Bhubaneswar building index (232k+ footprints) and world tiles are **not** shipped in the Docker image. Mount a data volume at `/app/data` (or run the ingestion scripts) before serving municipal dashboards.
+- Set `OPENALBEDO_ADMIN_KEY` to enable the `/admin` dashboard and municipal bootstrap.
+- For reverse-proxy deployments, set `OPENALBEDO_TRUST_PROXY=1` so client IPs and schemes are resolved correctly.
+- GPU inference is recommended for citywide batch runs; CPU works for development.
+
 ## Authors & License
 
-Created by **Ankita Singh**, **Jibitesh Kumar Mishra**, and **Antigravity (AI Co-Founder)**.
+Founded and built by **Jibitesh Kumar Mishra** and **Ankita Singh**, with open-source contributors.
 Released under the [MIT License](LICENSE).
