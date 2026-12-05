@@ -12,9 +12,10 @@ derived by Ankita Singh and Jibitesh Kumar Mishra in Research Update #14:
   - Scenario III: Equity implementation (Top 10% highest wet-bulb stress)
 """
 
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 from openalbedo.models.cnn import RooftopMaterial
-from openalbedo.core.geometry import calculate_sky_view_factor
+from openalbedo.core.geometry import calculate_roof_sky_view_factor
+from openalbedo.core.numeric import finite_float
 
 
 class InterventionRecommendation(NamedTuple):
@@ -36,13 +37,24 @@ def screen_municipal_intervention(
     street_width_m: float,
     current_albedo: float,
     canyon_svf_threshold: float = 0.35,
+    allow_retroreflective_in_canyon: bool = False,
+    neighbour_height_m: Optional[float] = None,
 ) -> InterventionRecommendation:
     """
     Evaluates whether a building parcel is chemically, structurally,
     and geometrically safe for high-albedo coatings.
+    Where SVF < 0.35 in deep urban canyons, diffuse white paint is blocked.
+    When allow_retroreflective_in_canyon is enabled, directional retroreflective micro-prisms
+    (which bounce rays skyward along the incident vector) are approved.
+
+    `svf` is the ROOF sky view factor (equation review, Dec 2026): what the roof itself
+    sees, from its height, the facing buildings' height and the street width. It feeds
+    both the canyon gate and the roof's longwave loss in CRIMS. When neighbour heights
+    are unknown the neighbours are taken as level with the roof, so svf = 1.
     """
-    svf = calculate_sky_view_factor(building_height_m, street_width_m)
-    safe_albedo = max(0.0, min(1.0, float(current_albedo)))
+    neighbour = building_height_m if neighbour_height_m is None else neighbour_height_m
+    svf = calculate_roof_sky_view_factor(building_height_m, neighbour, street_width_m)
+    safe_albedo = max(0.0, min(1.0, finite_float(current_albedo, 0.20)))
     is_canyon = svf < canyon_svf_threshold
 
     # Rule 1: Living Green Roofs / Existing Gardens
@@ -59,23 +71,56 @@ def screen_municipal_intervention(
             rationale="Substrate is living vegetation. White paint strictly blocked to prevent destroying plant canopy.",
         )
 
-    # Rule 2: Deep Urban Canyon Heat Trap (SVF < 0.35)
-    # Gated before cool coatings because diffuse reflections trap heat in narrow corridors
-    if is_canyon:
+    # Rule 1b: Solar PV arrays generate electricity and must never be coated/painted,
+    # including under the canyon retroreflective exception.
+    if material == RooftopMaterial.SOLAR_PV_ARRAY:
         return InterventionRecommendation(
             building_id=building_id,
             material=material,
             svf=svf,
-            is_canyon_trap=True,
-            approved_coating="Terrace Garden / Solar PV Pergola / Retroreflective Micro-Prisms",
+            is_canyon_trap=is_canyon,
+            approved_coating="None (Preserve Solar PV Array)",
             target_albedo=safe_albedo,
             is_paint_blocked=True,
-            policy_action="Redirect to Non-Scattering Heat Mitigation",
-            rationale=(
-                f"SVF ({svf:.2f}) < {canyon_svf_threshold:.2f}: Diffuse white paint would bounce "
-                "shortwave solar rays into opposing facades, overheating pedestrians at street level."
-            ),
+            policy_action="Credit Existing Renewable Generation",
+            rationale="Surface is a photovoltaic array. Coating would damage generation capacity; preserve the asset.",
         )
+
+    # Rule 2: Deep Urban Canyon Heat Trap (SVF < 0.35)
+    if is_canyon:
+        if allow_retroreflective_in_canyon:
+            target_a = max(safe_albedo, 0.68)
+            return InterventionRecommendation(
+                building_id=building_id,
+                material=material,
+                svf=svf,
+                is_canyon_trap=True,
+                approved_coating="Retroreflective Micro-Prism Coating (Directional Sky Bounce)",
+                target_albedo=target_a,
+                is_paint_blocked=False,
+                policy_action="Deploy Directional Retroreflective Coating",
+                rationale=(
+                    f"Roof sky view {svf:.2f} < {canyon_svf_threshold:.2f}: diffuse white paint blocked, "
+                    "retroreflective micro-prisms approved to send sunlight back toward the sky."
+                ),
+            )
+        else:
+            return InterventionRecommendation(
+                building_id=building_id,
+                material=material,
+                svf=svf,
+                is_canyon_trap=True,
+                approved_coating="Terrace Garden / Solar PV Pergola / Retroreflective Micro-Prisms",
+                target_albedo=safe_albedo,
+                is_paint_blocked=True,
+                policy_action="Redirect to Non-Scattering Heat Mitigation",
+                rationale=(
+                    f"Roof sky view {svf:.2f} < {canyon_svf_threshold:.2f}: taller buildings across the "
+                    "street would receive sunlight reflected by white paint."
+                ),
+            )
+
+
 
     # Rule 3a: Already High-Albedo Roof (>= 0.65)
     if safe_albedo >= 0.65:
@@ -143,5 +188,5 @@ def screen_municipal_intervention(
         target_albedo=max(safe_albedo, 0.75),
         is_paint_blocked=False,
         policy_action="Priority Cool Roof Intervention",
-        rationale=f"Flat concrete slab under open sky (SVF={svf:.2f}). Highly cost-effective cool-roof candidate.",
+        rationale=f"Flat concrete roof with open sky view ({svf:.2f}). Cost-effective cool-roof candidate.",
     )
