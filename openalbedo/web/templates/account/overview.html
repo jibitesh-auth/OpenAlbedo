@@ -1,0 +1,31 @@
+{% extends "account/base.html" %}
+
+{% block account_content %}
+<div class="account-content">
+  <p class="eyebrow">Profile</p>
+  <h1>Your profile</h1>
+  <p class="muted-small">Your OpenAlbedo identity and access level.</p>
+
+  <div class="identity-card" style="margin-top:24px;">
+    <div class="identity-avatar" aria-hidden="true">{{ (user.full_name or user.email)[:1]|upper }}</div>
+    <div>
+      <h2 style="margin:0 0 4px;font-size:18px;">{{ user.full_name or user.email }}</h2>
+      <p class="muted-small" style="margin:0;">{{ user.email }}</p>
+    </div>
+    <span class="status-badge">{{ user.role.replace('_', ' ')|title }}</span>
+  </div>
+
+  <dl class="detail-grid">
+    <div><dt>User ID</dt><dd>{{ user.user_id }}</dd></div>
+    <div><dt>Role</dt><dd>{{ user.role.replace('_', ' ')|title }}</dd></div>
+    <div><dt>Jurisdiction</dt><dd>{{ user.jurisdiction }}</dd></div>
+    <div><dt>Department</dt><dd>{{ user.department or 'Not assigned' }}</dd></div>
+  </dl>
+
+  <div class="form-actions" style="margin-top:28px;">
+    <a class="button button-secondary" href="/account/settings">Account settings</a>
+    <a class="button button-secondary" href="/account/saved">Saved items</a>
+    {% if user.is_municipal %}<a class="button button-primary" href="/portal/municipal">Municipal workspace</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

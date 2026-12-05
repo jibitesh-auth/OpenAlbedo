@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+
+{% block title %}Deep Explorer — OpenAlbedo{% endblock %}
+{% block body_class %}oa-app dx-body{% endblock %}
+
+{% block head %}
+<link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd" crossorigin="anonymous" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js" integrity="sha384-TVqWxbDHWILsUUzJNOvfZ9KwUw3sPdYRiGed9YeAkFlxMjTG8vRl2HDuYAsTh11I" crossorigin="anonymous" defer></script>
+<script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js" integrity="sha384-QfbOCebHNw8pQiPAOd2IFee2v2A5VYZxBk0+JGZ5H+3mfzVIp6zsQNkTsfGJot93" crossorigin="anonymous" defer></script>
+<link rel="stylesheet" href="{{ asset('css/deep.css') }}">
+{% endblock %}
+
+{% block header %}
+<header class="dx-bar">
+  <a class="dx-brand" href="/" aria-label="OpenAlbedo home"><img src="/static/img/logo-icon.png" alt="" width="26" height="26"><span>Deep Explorer</span></a>
+  <div class="dx-project">
+    <label class="visually-hidden" for="dx-name">Project name</label>
+    <input id="dx-name" data-dx-name value="Untitled project" maxlength="120" spellcheck="false">
+    <span class="dx-saved" data-dx-saved role="status" aria-live="polite">Not saved</span>
+  </div>
+  <div class="dx-bar-actions">
+    <button type="button" class="dx-btn" data-dx-projects>Projects</button>
+    <button type="button" class="dx-btn" data-dx-save>Save</button>
+    <div class="dx-menu" data-dx-menu>
+      <button type="button" class="dx-btn dx-btn-dark" data-dx-export-btn aria-haspopup="menu" aria-expanded="false">Export</button>
+      <div class="dx-menu-panel" role="menu" data-dx-export-menu hidden>
+        <button type="button" role="menuitem" data-dx-export="csv">Buildings (CSV)</button>
+        <button type="button" role="menuitem" data-dx-export="plan">Budget plan (CSV)</button>
+        <button type="button" role="menuitem" data-dx-export="geojson">Map layer (GeoJSON)</button>
+        <button type="button" role="menuitem" data-dx-export="report">Printable report</button>
+      </div>
+    </div>
+    {% if user.is_municipal %}<a class="dx-link" href="/portal/municipal">Municipal workspace</a>{% endif %}
+    <a class="dx-avatar" href="/account" title="{{ user.full_name or user.email }}" aria-label="Account">{{ (user.full_name or user.email)[:1]|upper }}</a>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+<div class="dx-app" data-deep-app>
+  <aside class="dx-panel" aria-label="Workspace">
+    <nav class="dx-tabs" role="tablist" aria-label="Steps">
+      <button type="button" role="tab" class="is-on" aria-selected="true" data-dx-tab="area"><b>1</b>Area</button>
+      <button type="button" role="tab" aria-selected="false" data-dx-tab="buildings" disabled><b>2</b>Buildings</button>
+      <button type="button" role="tab" aria-selected="false" data-dx-tab="plan" disabled><b>3</b>Plan</button>
+    </nav>
+
+    <!-- 1 · Area -->
+    <section class="dx-pane" data-dx-pane="area" role="tabpanel">
+      <form class="dx-search" role="search" data-dx-search autocomplete="off">
+        <label class="visually-hidden" for="dx-q">Search for a place</label>
+        <input id="dx-q" type="search" placeholder="Search a city, area or address" data-dx-q aria-autocomplete="list" aria-controls="dx-suggest">
+        <ul class="dx-suggest" id="dx-suggest" role="listbox" data-dx-suggest hidden></ul>
+      </form>
+
+      <h2 class="dx-h">Heatwave to plan for</h2>
+      <div class="dx-fields">
+        <label>Afternoon<span><select data-dx-climate>
+          <option value="humid" selected>Most humid afternoons</option>
+          <option value="hottest">Hottest here</option>
+          <option value="custom">My own values</option>
+        </select></span></label>
+        <label>Air temperature<span><input type="number" data-dx-tamb value="41.5" min="25" max="50" step="0.5"> °C</span></label>
+        <label>Humidity<span><input type="number" data-dx-rh value="55" min="10" max="95" step="5"> %</span></label>
+        <p class="oa-fine" data-dx-climate-note>From five years of local weather (ERA5): the top 2% of afternoons.</p>
+        <label>Coating reflectance<span><select data-dx-alb>
+          <option value="0.60">0.60 · basic white, or any cool coat after about 3 years outdoors</option>
+          <option value="0.72" selected>0.72 · elastomeric</option>
+          <option value="0.85">0.85 · high-grade cool coat</option>
+        </select></span></label>
+        <label>Buildings per run<span><select data-dx-max>
+          <option value="600">600</option>
+          <option value="1200">1,200</option>
+          <option value="2000" selected>2,000</option>
+        </select></span></label>
+      </div>
+      <button type="button" class="dx-run" data-dx-run>Analyse the visible area</button>
+      <p class="dx-status" data-dx-status role="status" aria-live="polite"></p>
+
+      <div class="dx-summary" data-dx-summary hidden>
+        <h2 class="dx-h">This area</h2>
+        <div class="dx-kpis">
+          <div><strong data-k="buildings">—</strong><span>Buildings</span></div>
+          <div><strong data-k="people_under_roofs">—</strong><span>People in top-floor rooms (est.)</span></div>
+          <div class="is-hot"><strong data-k="people_at_risk">—</strong><span>Of them above 32 °C wet-bulb</span></div>
+          <div><strong data-k="mean_t_in_base_c">—</strong><span>Average room temperature</span></div>
+          <div class="is-cool"><strong data-k="mean_relief_t_in_c">—</strong><span>Average cooling, coated roofs</span></div>
+          <div><strong data-k="excluded_buildings">—</strong><span>Roofs not suitable for coating</span></div>
+        </div>
+        <canvas class="dx-hist" data-dx-hist width="320" height="90" aria-label="Distribution of indoor wet-bulb temperature"></canvas>
+        <p class="dx-fine" data-dx-hist-cap></p>
+        <button type="button" class="dx-next" data-dx-goto="buildings">Review the buildings</button>
+      </div>
+      <p class="dx-fine dx-meta" data-dx-meta></p>
+    </section>
+
+    <!-- 2 · Buildings -->
+    <section class="dx-pane" data-dx-pane="buildings" role="tabpanel" hidden>
+      <div class="dx-filters">
+        <input type="search" placeholder="Filter by name or ID" data-dx-filter-q aria-label="Filter by name or ID">
+        <select data-dx-filter-show aria-label="Show">
+          <option value="all">All roofs</option>
+          <option value="eligible">Suitable for coating</option>
+          <option value="risk">Above 32 °C wet-bulb</option>
+          <option value="excluded">Not suitable</option>
+          <option value="noted">With my notes</option>
+          <option value="plan">In the plan</option>
+        </select>
+        <select data-dx-filter-mat aria-label="Roof material"><option value="">Any roof</option></select>
+        <select data-dx-filter-conf aria-label="Confidence">
+          <option value="">Any confidence</option>
+          <option value="high">High confidence</option>
+          <option value="medium">Medium or high</option>
+          <option value="low">Low confidence only</option>
+        </select>
+        <select data-dx-sort aria-label="Sort by">
+          <option value="t_wb_base">Wet-bulb, highest</option>
+          <option value="t_in_base">Room temperature, highest</option>
+          <option value="relief_t_in">Cooling from coating</option>
+          <option value="area_m2">Roof area, largest</option>
+          <option value="occupants">People, most</option>
+        </select>
+      </div>
+      <div class="dx-table-wrap">
+        <table class="dx-table">
+          <thead><tr><th scope="col">#</th><th scope="col">Building</th><th scope="col" class="n">Room</th><th scope="col" class="n">Wet-bulb</th><th scope="col" class="n">Cooling</th></tr></thead>
+          <tbody data-dx-rows></tbody>
+        </table>
+      </div>
+      <p class="dx-fine" data-dx-count></p>
+      <button type="button" class="dx-next" data-dx-goto="plan">Plan a budget</button>
+    </section>
+
+    <!-- 3 · Plan -->
+    <section class="dx-pane" data-dx-pane="plan" role="tabpanel" hidden>
+      <h2 class="dx-h">Budget</h2>
+      <div class="dx-fields">
+        <label class="dx-span2">Which roofs<span><select data-dx-strategy>
+          <option value="people" selected>Most people helped for the budget</option>
+          <option value="all">Scenario I · every suitable roof</option>
+          <option value="largest">Scenario II · largest 10% of roofs</option>
+          <option value="darkest">Scenario III · darkest 10% of roofs</option>
+        </select></span></label>
+        <label>Currency<span><select data-dx-cur>
+          <option value="INR" selected>₹ INR</option>
+          <option value="USD">$ USD</option>
+        </select></span></label>
+        <label>Budget<span><input type="number" data-dx-budget value="2500000" min="0" step="50000"></span></label>
+        <label>Coating cost per m²<span><input type="number" data-dx-cost value="210" min="1" step="10"></span></label>
+      </div>
+      <p class="dx-fine" data-dx-strategy-note>Roofs are chosen by wet-bulb relief × people under the roof ÷ cost, weighted towards the hottest rooms. Roofs you exclude are skipped.</p>
+      <button type="button" class="dx-run" data-dx-plan>Make the plan</button>
+
+      <div data-dx-plan-out hidden>
+        <div class="dx-kpis">
+          <div><strong data-p="buildings_selected">—</strong><span>Roofs to coat</span></div>
+          <div><strong data-p="spend">—</strong><span>Spend</span></div>
+          <div class="is-cool"><strong data-p="people_protected">—</strong><span>People in cooler rooms (est.)</span></div>
+          <div class="is-cool"><strong data-p="mean_relief_t_wb_c">—</strong><span>Average wet-bulb relief</span></div>
+          <div><strong data-p="cost_per_person">—</strong><span>Cost per person</span></div>
+          <div><strong data-p="outdoor_cooling_c">—</strong><span>Outdoor air cooling (area mean)</span></div>
+        </div>
+        <h2 class="dx-h">Spend and benefit</h2>
+        <svg class="dx-curve" data-dx-curve viewBox="0 0 320 150" role="img" aria-label="Cumulative people-degrees of relief against spend"></svg>
+        <p class="dx-fine" data-dx-curve-cap></p>
+        <button type="button" class="dx-btn dx-wide" data-dx-export="plan">Download the plan (CSV)</button>
+        <button type="button" class="dx-btn dx-wide" data-dx-export="report">Open printable report</button>
+      </div>
+    </section>
+  </aside>
+
+  <div class="dx-stage">
+    <div class="dx-map" id="dx-map" aria-label="Map"></div>
+    <div class="dx-layers" aria-label="Map layers">
+      <div class="dx-seg" role="group" aria-label="Colour roofs by">
+        <button type="button" class="is-on" data-dx-mode="t_in_base">Room temp.</button>
+        <button type="button" data-dx-mode="t_wb_base">Wet-bulb</button>
+        <button type="button" data-dx-mode="albedo_base">Reflectance</button>
+        <button type="button" data-dx-mode="advice">Advice</button>
+        <button type="button" data-dx-mode="plan">Plan</button>
+      </div>
+      <div class="dx-seg" role="group" aria-label="Base map">
+        <button type="button" class="is-on" data-dx-base="map">Map</button>
+        <button type="button" data-dx-base="sat">Satellite</button>
+      </div>
+      <button type="button" class="dx-seg-btn" data-dx-scenario aria-pressed="false" title="Show the area as if every suitable roof were coated">With coating</button>
+    </div>
+    <div class="dx-legend" data-dx-legend hidden></div>
+    <div class="dx-empty" data-dx-empty>
+      <h1>Start a project</h1>
+      <p>Find a neighbourhood, zoom in until streets are clear, then press <b>Analyse the visible area</b>. Each building is modeled for the heatwave you set.</p>
+    </div>
+  </div>
+
+  <aside class="dx-drawer" data-dx-drawer aria-label="Building" hidden>
+    <button type="button" class="dx-close" data-dx-close aria-label="Close">×</button>
+    <span class="dx-kick" data-d="kind"></span>
+    <h2 data-d="name"></h2>
+    <p class="dx-fine" data-d="sub"></p>
+    <div class="dx-compare">
+      <div><span>Today</span><strong data-d="t_in"></strong><small data-d="t_wb"></small></div>
+      <div class="is-cool"><span>Coated roof</span><strong data-d="t_in2"></strong><small data-d="t_wb2"></small></div>
+    </div>
+    <dl class="dx-facts" data-d="facts"></dl>
+    <div class="dx-advice"><span class="dx-kick">Advice</span><p data-d="advice"></p><p class="dx-fine" data-d="why"></p></div>
+    <div class="dx-note">
+      <span class="dx-kick">Your decision</span>
+      <div class="dx-seg dx-seg-full" role="group" aria-label="Status" data-d="status">
+        <button type="button" data-st="">None</button>
+        <button type="button" data-st="include">Shortlist</button>
+        <button type="button" data-st="exclude">Exclude</button>
+        <button type="button" data-st="visited">Surveyed</button>
+        <button type="button" data-st="done">Coated</button>
+      </div>
+      <label class="visually-hidden" for="dx-note">Note</label>
+      <textarea id="dx-note" data-d="note" rows="3" maxlength="1000" placeholder="Site notes, owner contact, roof condition…"></textarea>
+    </div>
+    <p class="dx-fine">Modeled for the conditions in step 1. Not a measurement. <a href="/science">Method</a></p>
+  </aside>
+
+  <div class="dx-modal" data-dx-modal hidden>
+    <div class="dx-modal-card" role="dialog" aria-modal="true" aria-labelledby="dx-modal-title">
+      <div class="dx-modal-head"><h2 id="dx-modal-title">Your projects</h2><button type="button" class="dx-close" data-dx-modal-close aria-label="Close">×</button></div>
+      <ul class="dx-projects" data-dx-project-list></ul>
+      <button type="button" class="dx-run" data-dx-new>New project</button>
+    </div>
+  </div>
+  <div class="dx-toast" data-dx-toast hidden></div>
+</div>
+{% endblock %}
+
+{% block footer %}{% endblock %}
+
+{% block scripts %}<script src="{{ asset('js/oa_think.js') }}" defer></script><script src="{{ asset('js/openalbedo-maps.js') }}" defer></script><script src="{{ asset('js/deep_explorer.js') }}" defer></script>{% endblock %}

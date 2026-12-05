@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}{{ "Privacy" if section == "privacy" else "Terms" }} — OpenAlbedo{% endblock %}
+
+{% block content %}
+<header class="oa-phero">
+  <div class="oa-wrap">
+    <h1 class="oa-d1">{{ "Privacy" if section == "privacy" else "Terms of use" }}</h1>
+    <p class="oa-lede">Plain language, no surprises. Last updated 4 December 2026.</p>
+    <nav class="oa-subnav ae-legal-nav" aria-label="Legal"><a href="/privacy"{% if section == "privacy" %} aria-current="page"{% endif %}>Privacy</a><a href="/terms"{% if section == "terms" %} aria-current="page"{% endif %}>Terms</a></nav>
+  </div>
+</header>
+
+<section class="oa-sec-tight">
+  <div class="oa-wrap ae-legal">
+  {% if section == "privacy" %}
+    <h2>The short version</h2>
+    <ul>
+      <li>You can use the map, the Explorer and the open data without an account. We do not track you, and we use no advertising or analytics cookies.</li>
+      <li>If you create an account, we keep only what is needed to run it, and we never sell personal data.</li>
+      <li>Every area anyone analyses helps improve the world roof map. That learning uses roof estimates and map locations, never who asked.</li>
+    </ul>
+
+    <h2>What we collect</h2>
+    <h3>When you browse or call the map API without an account</h3>
+    <p>Our servers briefly process your IP address to deliver pages, stop abuse (rate limits) and keep the service secure. It is not stored with any analysis, and is not used to build a profile of you.</p>
+    <h3>When you create an account</h3>
+    <p>Your name, email address, a one-way hash of your password and, if you set one, of your recovery phrase; your saved projects, notes and decisions; and a security log of sign-ins (time and IP address) and of actions on municipal records. Municipal accounts also hold the department and role your administrator assigned.</p>
+    <h3>When you contact us</h3>
+    <p>The message you send and the contact details you give.</p>
+
+    <h2>How OpenAlbedo learns</h2>
+    <p>OpenAlbedo improves its world roof map from use. When anyone analyses an area, we keep:</p>
+    <ul>
+      <li><b>Roof estimates</b>: for each building, its location, estimated roof reflectance, roof type and confidence. These come from open satellite and map data, not from you.</li>
+      <li><b>Area counts</b>: how many times each map square of about 10 km was analysed each day, so we know where to improve accuracy first.</li>
+      <li><b>Roof reports you choose to send</b>: if you tell us a roof is different from our estimate, we keep the location, the roof type you chose and your note, with an anonymous code instead of your name or email. Reports are reviewed before they are used.</li>
+      <li><b>Map edits you choose to send</b>: the map location, what is wrong, and your note, with the same anonymous code.</li>
+      <li><b>Points</b>: if you are signed in, your points are kept under that anonymous code. Your name appears on the public leaderboard only if you type one in on the Contribute page, and you can remove it at any time.</li>
+    </ul>
+    <p>None of this is linked to your account, IP address or API key, and none of it is shown on the website. It may be published as open data to help others improve heat research. A server you run yourself can switch this off with <code>OPENALBEDO_LEARNING=0</code>.</p>
+
+    <h2>Cookies</h2>
+    <p>One cookie, <code>openalbedo_session</code>, keeps you signed in. It is set only when you sign in, cannot be read by scripts, and expires after 7 days (12 hours for municipal accounts). There are no other cookies.</p>
+
+    <h2>Services we rely on</h2>
+    <p>To show maps, search places and fetch weather, your browser or our server contacts: Hugging Face (map files), OpenFreeMap (world overview map), Open-Meteo (weather), Nominatim and Photon (place search), the Copernicus and Microsoft Planetary Computer catalogues (satellite imagery), and unpkg and jsDelivr (map software, each pinned by an integrity hash). They receive the request, including your IP address, and are covered by their own privacy policies.</p>
+
+    <h2>How long we keep it</h2>
+    <ul>
+      <li>Account data: while your account is open, and deleted within 30 days after you ask us to close it.</li>
+      <li>Security logs: 12 months, to investigate misuse.</li>
+      <li>Messages to us: 24 months.</li>
+      <li>Learning data: kept, because it holds no personal data.</li>
+    </ul>
+
+    <h2>Your rights</h2>
+    <p>Under India's Digital Personal Data Protection Act 2023, the EU and UK GDPR and similar laws, you can ask to see, correct or delete your personal data, or withdraw consent. Write to us through the <a href="/about#contact">contact form</a>. We reply within 30 days. You can also complain to your data protection authority.</p>
+
+    <h2>Security</h2>
+    <p>How we protect accounts is set out in our <a href="https://github.com/jibitesh-auth/OpenAlbedo/blob/main/SECURITY.md" rel="noopener">security policy</a>. To report a vulnerability, see <a href="/.well-known/security.txt">security.txt</a>.</p>
+
+    <h2>Who is responsible</h2>
+    <p>OpenAlbedo, founded by Jibitesh Kumar Mishra and Ankita Singh, Bhubaneswar, India. If a city runs its own copy of OpenAlbedo, that city is responsible for the data on its copy.</p>
+  {% else %}
+    <h2>Using OpenAlbedo</h2>
+    <p>OpenAlbedo is free for everyone, including commercial use. The software is open source under the MIT licence. You may use the website, the map, the map API and the data within these terms.</p>
+    <p>The public API is the world map: tiles, styles, regions and place search. The roof and heat model is offered through this website only, in Explorer and Deep Explorer. Please do not call it from other websites or automated tools, or copy its results in bulk; councils and partners who need more can <a href="/about#contact">talk to us</a>.</p>
+
+    <h2>Model estimates, not measurements</h2>
+    <p>Roof reflectance, room temperatures and wet-bulb values are estimates from a published model. They are not measurements and not professional engineering, medical or safety advice. Check a sample of roofs on site before you spend money or make decisions that affect health.</p>
+
+    <h2>Fair use of the free service</h2>
+    <ul>
+      <li>Do not try to break, overload or bypass the limits of the service, or access accounts or data that are not yours.</li>
+      <li>Automated use is welcome within the rate limits. For heavy use, download the data or run your own copy.</li>
+      <li>We may limit or block traffic that harms the service for others.</li>
+    </ul>
+
+    <h2>Data and credit</h2>
+    <p>OpenAlbedo Maps and the building results are open data under the Open Database License (ODbL 1.0). When you show them, credit “OpenAlbedo” and “© OpenStreetMap contributors”. Satellite inputs are from the Copernicus programme; building outlines also come from the Overture Maps Foundation.</p>
+
+    <h2>Accounts</h2>
+    <p>Keep your password and recovery phrase secret. You are responsible for activity on your account. Municipal accounts are issued by a city administrator and may be closed by them.</p>
+
+    <h2>No warranty</h2>
+    <p>The service is provided as is, without warranty. To the extent the law allows, OpenAlbedo is not liable for losses from using it.</p>
+
+    <h2>Changes</h2>
+    <p>We will post changes here with a new date. Questions: use the <a href="/about#contact">contact form</a>.</p>
+  {% endif %}
+  </div>
+</section>
+{% endblock %}

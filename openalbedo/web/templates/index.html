@@ -4,17 +4,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="OpenAlbedo 3D Explorer — inspect rooftop albedo, substrate and indoor heat stress on a sovereign world map.">
+  <meta name="theme-color" content="#030712">
   <title>OpenAlbedo — 3D Urban Reflection Explorer</title>
   <link rel="icon" type="image/png" href="/static/img/logo-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
 
-  <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" rel="stylesheet">
-  <script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js"></script>
-  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+  <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd" crossorigin="anonymous" rel="stylesheet">
+  <script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js" integrity="sha384-TVqWxbDHWILsUUzJNOvfZ9KwUw3sPdYRiGed9YeAkFlxMjTG8vRl2HDuYAsTh11I" crossorigin="anonymous" defer></script>
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js" integrity="sha384-QfbOCebHNw8pQiPAOd2IFee2v2A5VYZxBk0+JGZ5H+3mfzVIp6zsQNkTsfGJot93" crossorigin="anonymous" defer></script>
 
-  <link rel="stylesheet" href="/static/css/style.css?v=221">
+  <link rel="stylesheet" href="{{ asset('css/style.css') }}">
 </head>
 <body>
+  <a class="skip-link" href="#sidebar-panel">Skip to explorer controls</a>
 
+  <main id="main-content" tabindex="-1">
+  <h1 class="visually-hidden">OpenAlbedo 3D Urban Reflection Explorer</h1>
   <div id="map"></div>
 
   <!-- Branded letterhead for printed field work-order sheets -->
@@ -33,10 +38,12 @@
 
     <div class="search-wrap">
       <div class="search-row">
-        <input type="text" id="city-search-input" class="city-input" autocomplete="off" placeholder="Search any city, locality or parcel">
+        <label class="visually-hidden" for="city-search-input">Search city, locality or parcel</label>
+        <input type="text" id="city-search-input" class="city-input" autocomplete="off" placeholder="Search any city, locality or parcel" role="combobox" aria-expanded="false" aria-controls="search-suggestions" aria-autocomplete="list">
         <button type="button" id="btn-city-search" class="mode-btn" style="background:rgba(10,132,255,0.16);color:var(--accent-cyan);border-color:rgba(10,132,255,0.42);">Search</button>
       </div>
-      <div class="search-suggestions" id="search-suggestions"></div>
+      <div class="search-suggestions" id="search-suggestions" role="listbox" aria-label="Location suggestions"></div>
+      <p class="visually-hidden" id="suggestion-announcement" role="status" aria-live="polite"></p>
     </div>
 
     <div class="header-actions">
@@ -53,10 +60,11 @@
   </header>
 
   <!-- Left control rail -->
-  <aside class="sidebar-controls glass-panel" id="sidebar-panel">
+  <button type="button" class="sidebar-expand-handle" id="btn-expand-sidebar" aria-label="Expand explorer controls" aria-expanded="false" aria-controls="sidebar-panel">Controls</button>
+  <aside class="sidebar-controls glass-panel" id="sidebar-panel" tabindex="-1">
     <div class="rail-head">
       <span class="panel-title">Explorer controls</span>
-      <button type="button" id="btn-toggle-sidebar" class="close-btn" aria-label="Collapse controls">-</button>
+      <button type="button" id="btn-toggle-sidebar" class="close-btn" aria-label="Collapse controls" aria-expanded="true" aria-controls="sidebar-panel">-</button>
     </div>
 
     <div class="metrics-strip">
@@ -75,6 +83,11 @@
         <button type="button" class="preset-chip" data-preset="paris">Paris</button>
         <button type="button" class="preset-chip" data-preset="jakarta">Jakarta</button>
         <button type="button" class="preset-chip" data-preset="delhi">New Delhi</button>
+      </div>
+      <div class="keyboard-location-wrap">
+        <span class="section-title">Keyboard destinations</span>
+        <div class="keyboard-location-list" id="keyboard-location-list"></div>
+        <p class="visually-hidden" id="keyboard-location-status" role="status" aria-live="polite"></p>
       </div>
     </div>
 
@@ -112,46 +125,53 @@
         <button type="button" class="preset-chip" id="btn-reset" style="padding:3px 8px;">Reset</button>
       </div>
       <div class="control-group">
-        <div class="slider-header"><span>Ambient temperature</span><span class="slider-val" id="val-tamb">41.5 &deg;C</span></div>
-        <input type="range" id="slider-tamb" min="25.0" max="48.0" step="0.5" value="41.5">
+        <div class="slider-header"><span id="label-tamb">Ambient temperature</span><span class="slider-val" id="val-tamb">41.5 &deg;C</span></div>
+        <input type="range" id="slider-tamb" aria-labelledby="label-tamb" min="25.0" max="48.0" step="0.5" value="41.5">
       </div>
       <div class="control-group">
-        <div class="slider-header"><span>Relative humidity</span><span class="slider-val" id="val-rhamb">55 %</span></div>
-        <input type="range" id="slider-rhamb" min="10" max="90" step="1" value="55">
+        <div class="slider-header"><span id="label-rhamb">Relative humidity</span><span class="slider-val" id="val-rhamb">55 %</span></div>
+        <input type="range" id="slider-rhamb" aria-labelledby="label-rhamb" min="10" max="90" step="1" value="55">
       </div>
       <div class="control-group">
-        <div class="slider-header"><span>Solar irradiance</span><span class="slider-val" id="val-isolar">920 W/m&sup2;</span></div>
-        <input type="range" id="slider-isolar" min="500" max="1200" step="20" value="920">
+        <div class="slider-header"><span id="label-isolar">Solar irradiance</span><span class="slider-val" id="val-isolar">920 W/m&sup2;</span></div>
+        <input type="range" id="slider-isolar" aria-labelledby="label-isolar" min="500" max="1200" step="20" value="920">
       </div>
       <div class="control-group">
-        <div class="slider-header"><span>Target cool albedo</span><span class="slider-val" id="val-target-albedo">0.72</span></div>
-        <input type="range" id="slider-target-albedo" min="0.50" max="0.90" step="0.02" value="0.72">
+        <div class="slider-header"><span id="label-target-albedo">Target cool albedo</span><span class="slider-val" id="val-target-albedo">0.72</span></div>
+        <input type="range" id="slider-target-albedo" aria-labelledby="label-target-albedo" min="0.50" max="0.90" step="0.02" value="0.72">
       </div>
       <div class="control-group">
         <div class="slider-header">
-          <span>Time of day</span>
+          <span id="label-hour">Time of day</span>
           <span class="oa-row" style="gap:6px;">
             <span class="slider-val" id="val-hour">14:00</span>
-            <button type="button" class="preset-chip" id="btn-play-day" style="padding:3px 8px;">Play day</button>
+            <button type="button" class="preset-chip" id="btn-play-day" aria-pressed="false" style="padding:3px 8px;">Play day</button>
           </span>
         </div>
-        <input type="range" id="slider-hour" min="6" max="19" step="0.5" value="14">
+        <input type="range" id="slider-hour" aria-labelledby="label-hour" min="6" max="19" step="0.5" value="14">
       </div>
     </div>
 
     <hr class="hairline">
 
     <div class="btn-stack">
-      <button type="button" class="mode-btn" id="btn-drone-overlay">Overlay 5 cm campus / drone photo</button>
-      <input type="file" id="drone-file-input" accept="image/*" style="display:none;">
+      <button type="button" class="mode-btn" id="btn-drone-overlay" aria-pressed="false">Overlay 5 cm campus / drone photo</button>
+      <input type="file" id="drone-file-input" accept="image/*" aria-label="Drone orthomosaic image" style="display:none;">
       <button type="button" class="mode-btn green-action" id="btn-export-workorders">Export work orders (CSV)</button>
       <div class="btn-row">
         <button type="button" class="mode-btn green-action" id="btn-pin-community">Pin location</button>
         <button type="button" class="mode-btn accent-action" id="btn-export">Export GeoJSON</button>
       </div>
+      <button type="button" class="mode-btn" id="btn-grid-shaving">Compute Viewport Grid MW</button>
     </div>
 
-    <div class="status-banner" id="explore-status">Ready</div>
+    <div class="rail-section" style="margin-top:10px;padding:10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);font-size:11.5px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:var(--text-muted);">Physics Engine</span><strong id="exp-hw-backend">—</strong></div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:var(--text-muted);">Avoided AC Load</span><strong id="exp-grid-mwe">— MWe</strong></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-muted);">Daily Grid Value</span><strong id="exp-grid-usd">$—/day</strong></div>
+    </div>
+
+    <div class="status-banner" id="explore-status" role="status" aria-live="polite">Ready</div>
   </aside>
 
   <!-- Bottom mode dock -->
@@ -170,11 +190,11 @@
   </div>
 
   <!-- Building inspector -->
-  <aside class="inspector-drawer glass-panel" id="inspector-drawer">
+  <aside class="inspector-drawer glass-panel" id="inspector-drawer" role="region" aria-label="Building inspector">
     <div class="drawer-header">
       <div>
         <span class="building-tag" id="drawer-building-tag">BBSR-001</span>
-        <div class="drawer-name" id="drawer-building-name">Building name</div>
+        <div class="drawer-name" id="drawer-building-name" tabindex="-1">Building name</div>
       </div>
       <button type="button" class="close-btn" id="drawer-close" aria-label="Close inspector">&times;</button>
     </div>
@@ -204,6 +224,7 @@
       <div class="intervention-action" id="drawer-coating">Recommended action</div>
       <div class="intervention-note" id="drawer-rationale">Rationale</div>
     </div>
+    <div id="drawer-economic-savings"></div>
 
     <div class="rail-section">
       <span class="section-title">Physics-calculated retrofit tiers</span>
@@ -293,10 +314,10 @@
   <div class="map-guide-pill glass-panel" id="map-guide-pill">Zoom to neighborhood level (14.5+) to inspect 3D rooftop albedo</div>
 
   <!-- GEE script modal -->
-  <div class="modal-backdrop" id="gee-modal">
+  <div class="modal-backdrop" id="gee-modal" role="dialog" aria-modal="true" aria-labelledby="gee-modal-title">
     <div class="modal-card glass-panel">
       <div class="drawer-header">
-        <strong class="modal-title">Bring-your-own Google Earth Engine script</strong>
+        <strong class="modal-title" id="gee-modal-title">Bring-your-own Google Earth Engine script</strong>
         <button type="button" class="close-btn" id="gee-modal-close" aria-label="Close">&times;</button>
       </div>
       <div class="modal-toolbar">
@@ -309,43 +330,60 @@
   </div>
 
   <!-- Community pin modal -->
-  <div class="modal-backdrop" id="community-modal">
+  <div class="modal-backdrop" id="community-modal" role="dialog" aria-modal="true" aria-labelledby="community-modal-title">
     <div class="modal-card glass-panel" style="max-width:440px;">
       <div class="drawer-header">
-        <strong class="modal-title">Submit a community building pin</strong>
+        <strong class="modal-title" id="community-modal-title">Submit a community building pin</strong>
         <button type="button" class="close-btn" id="comm-modal-close" aria-label="Close">&times;</button>
       </div>
       <div class="comm-coord" id="comm-coord-label"></div>
       <div class="modal-form">
-        <input type="text" id="comm-name" class="field-dark" placeholder="Place or building name">
-        <select id="comm-category" class="field-dark">
+        <label class="visually-hidden" for="comm-name">Place or building name</label>
+        <input type="text" id="comm-name" class="field-dark" placeholder="Place or building name" required aria-describedby="comm-status">
+        <label class="visually-hidden" for="comm-category">Place category</label>
+        <select id="comm-category" class="field-dark" aria-label="Place category" required>
           <option value="Residential">Residential</option>
           <option value="School / Clinic">School / Clinic</option>
           <option value="Store / Market">Store / Market</option>
           <option value="Government">Government</option>
         </select>
-        <textarea id="comm-notes" class="field-dark" rows="3" placeholder="Roof surface observation or landmark notes"></textarea>
+        <label class="visually-hidden" for="comm-notes">Roof surface observation or landmark notes</label>
+        <textarea id="comm-notes" class="field-dark" rows="3" placeholder="Roof surface observation or landmark notes" required minlength="3" aria-describedby="comm-status"></textarea>
+        <p class="form-message" id="comm-status" role="status" aria-live="polite"></p>
         <button type="button" class="mode-btn accent-action" id="btn-comm-save">Save live to OpenAlbedo map</button>
       </div>
     </div>
   </div>
 
   <!-- Work order modal -->
-  <div class="modal-backdrop" id="workorder-modal">
+  <div class="modal-backdrop" id="workorder-modal" role="dialog" aria-modal="true" aria-labelledby="workorder-modal-title">
     <div class="modal-card glass-panel" style="max-width:520px;">
       <div class="drawer-header">
-        <strong class="modal-title">Field intervention work order</strong>
+        <strong class="modal-title" id="workorder-modal-title">Field intervention work order</strong>
         <button type="button" class="close-btn" id="wo-modal-close" aria-label="Close">&times;</button>
       </div>
       <pre class="code-output" id="wo-content" style="white-space:pre-wrap;margin:12px 0;"></pre>
+      <div class="control-group" style="margin:12px 0;">
+        <label for="wo-sensor-tin">Observed indoor temperature from ground sensor (&deg;C)</label>
+        <input type="number" id="wo-sensor-tin" min="-20" max="80" step="0.1" value="38.2">
+      </div>
+      <pre class="code-output" id="wo-api-output" style="white-space:pre-wrap;margin:12px 0;display:none;" aria-live="polite"></pre>
       <div class="modal-actions">
         <button type="button" class="mode-btn" id="btn-wo-profile">Open full profile</button>
-        <button type="button" class="mode-btn accent-action" id="btn-wo-print">Print sheet</button>
+        <button type="button" class="mode-btn" id="btn-wo-ingest">Ingest IoT telemetry</button>
+        <button type="button" class="mode-btn" id="btn-wo-simulate">Run engine simulation</button>
+        <button type="button" class="mode-btn" id="btn-wo-roi">Compute ROI</button>
+        <button type="button" class="mode-btn" id="btn-wo-materials">Material priors</button>
+        <button type="button" class="mode-btn" id="btn-wo-batch">Batch portfolio</button>
+        <button type="button" class="mode-btn accent-action" id="btn-wo-dispatch">Dispatch via municipal API</button>
+        <button type="button" class="mode-btn" id="btn-wo-print">Print sheet</button>
       </div>
     </div>
   </div>
 
-  <script src="/static/js/bhubaneswar_data.js"></script>
-  <script src="/static/js/dashboard.js?v=221"></script>
+  </main>
+
+  <script src="/static/js/bhubaneswar_data.js" defer></script>
+  <script src="{{ asset('js/dashboard.js') }}" defer></script>
 </body>
 </html>

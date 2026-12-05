@@ -1,0 +1,132 @@
+{
+  "_how_to_edit": "Add an entry to any list below and reload /lab. Put PDFs, videos and images in openalbedo/web/static/lab/ and link them as /static/lab/<file>. Status values for papers: draft, in-review, published. Video 'src' is a file path; use 'youtube' with a video id instead for YouTube.",
+
+  "papers": [
+    {
+      "id": "M-01",
+      "title": "Sub-meter urban albedo from open Earth observation, with causal calibration and street-canyon gating",
+      "authors": "OpenAlbedo team",
+      "status": "draft",
+      "venue": "Target: Remote Sensing of Environment",
+      "date": "2026",
+      "summary": "How public high-resolution imagery and Sentinel-2 can replace paid satellite tasking for roof reflectance, and a sky-view test that stops bright coatings being recommended in narrow streets.",
+      "pdf": ""
+    },
+    {
+      "id": "M-02",
+      "title": "From orbit to indoor heat stress: modelling wet-bulb temperature in unconditioned homes",
+      "authors": "OpenAlbedo team",
+      "status": "draft",
+      "venue": "Target: Building and Environment",
+      "date": "2026",
+      "summary": "A steady-state heat balance that links roof reflectance to indoor air and wet-bulb temperature, and a Bhubaneswar case study ranking roofs by indoor heat stress rather than reflectance alone.",
+      "pdf": ""
+    },
+    {
+      "id": "M-03",
+      "title": "Rooftop material classification and glare removal for urban albedo mapping",
+      "authors": "OpenAlbedo team",
+      "status": "draft",
+      "venue": "Target: IEEE TGRS",
+      "date": "2026",
+      "summary": "A lightweight image classifier for five roof materials, and a correction for the specular flash of metal roofs that otherwise makes them look cooler than they are.",
+      "pdf": ""
+    }
+  ],
+
+  "reports": [
+    {
+      "title": "Bhubaneswar citywide heat relief",
+      "date": "November 2026",
+      "summary": "232,140 buildings modeled under a 41.5 °C, 55% humidity heatwave, with three cool-roof budgets compared.",
+      "href": "/reports/bhubaneswar"
+    }
+  ],
+
+  "videos": [
+    {
+      "title": "OpenAlbedo in one minute",
+      "summary": "From satellite pass to rooftop: what the platform measures.",
+      "src": "/static/video/hero.mp4?v=11",
+      "poster": "/static/video/hero_poster.jpg?v=4",
+      "duration": ""
+    }
+  ],
+
+  "guides": [
+    {
+      "title": "Find your building",
+      "steps": [
+        "Open the Explorer and type an address, a neighbourhood or a city in the search box.",
+        "Zoom in until building outlines appear, then click your building.",
+        "The panel on the right shows the roof material, its reflectance and the modeled room temperature below it."
+      ]
+    },
+    {
+      "title": "Analyse an area and download the results",
+      "steps": [
+        "In the Explorer, move the map to the area you want and press Analyse this area.",
+        "Every building in view is modeled. The list is sorted by indoor heat, hottest first.",
+        "Use Download to save the list as CSV or GeoJSON for Excel, QGIS or ArcGIS."
+      ]
+    },
+    {
+      "title": "Read a building result",
+      "steps": [
+        "Reflectance (albedo) runs from 0 to 1. Higher means the roof absorbs less sunlight.",
+        "Room temperature is a model estimate for a hot afternoon, not a measurement.",
+        "If a roof is marked as excluded, a reflective coating is not recommended there; the reason is shown."
+      ]
+    }
+  ],
+
+  "notes": [
+    {
+      "title": "Why a brighter roof is not always better",
+      "date": "November 2026",
+      "body": [
+        "A white roof reflects sunlight upward. In an open area that light leaves the city. In a narrow street lined with tall buildings, part of it lands on the walls and windows opposite.",
+        "We estimate how open each roof is to the sky from building height and street width. Below a threshold, we do not recommend a diffuse white coating and suggest shade, planting or directional coatings instead."
+      ]
+    },
+    {
+      "title": "Air temperature and wet-bulb temperature",
+      "date": "November 2026",
+      "body": [
+        "Air temperature alone does not say how dangerous heat is. The body cools by sweating, and sweat evaporates less when the air is humid.",
+        "Wet-bulb temperature combines heat and humidity. We report both for every building, and we rank buildings for public programmes by wet-bulb temperature."
+      ]
+    },
+    {
+      "title": "Modeled, not measured",
+      "date": "November 2026",
+      "body": [
+        "Every indoor number on this site comes from a model driven by satellite data and building geometry. We have not yet compared these numbers with sensors inside homes.",
+        "Field measurements are the next step. Until then, use the results to compare buildings and prioritise, not as exact temperatures."
+      ]
+    }
+  ],
+
+  "journey": [
+    {
+      "date": "2026",
+      "title": "The question",
+      "text": "How hot does it get inside homes with metal and concrete roofs in Indian cities, and which roofs should be fixed first?"
+    },
+    {
+      "date": "November 2026",
+      "title": "First citywide run",
+      "text": "All 232,140 mapped buildings in Bhubaneswar modeled on one computer. Re-run in December 2026 with the exact wet-bulb equation and roof-level sky view: about 7 seconds for the whole city."
+    },
+    {
+      "date": "November 2026",
+      "title": "Open source",
+      "text": "Engine, models and website published under the MIT licence."
+    },
+    {
+      "date": "Next",
+      "title": "Field measurements",
+      "text": "Indoor temperature sensors and roof reflectance readings to check the model against real homes."
+    }
+  ]
+}

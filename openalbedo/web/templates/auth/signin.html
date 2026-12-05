@@ -1,0 +1,27 @@
+{% extends "auth_base.html" %}
+
+{% block title %}Sign in — OpenAlbedo{% endblock %}
+
+{% block auth_content %}
+<div class="auth-card">
+  <p class="eyebrow">Sign in</p>
+  <h1>Welcome back</h1>
+  <p class="auth-subtitle">Access your saved buildings and municipal intelligence workspace.</p>
+
+  <form class="ui-form" data-api-form="signin" novalidate>
+    <label class="field">
+      <span>Email address</span>
+      <input type="email" name="email" autocomplete="email" placeholder="you@example.com" required>
+    </label>
+    <label class="field">
+      <span>Password</span>
+      <input type="password" name="password" autocomplete="current-password" placeholder="Your password" required>
+    </label>
+    <button class="button button-primary button-full" type="submit">Sign in <span aria-hidden="true">&rarr;</span></button>
+    <p class="form-message" data-form-note role="status"></p>
+  </form>
+
+  <p class="auth-footer"><a href="/forgot-password">Forgot your password?</a></p>
+  <p class="auth-footer">New to OpenAlbedo? <a href="/signup">Create an account</a>.</p>
+</div>
+{% endblock %}

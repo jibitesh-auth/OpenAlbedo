@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+
+{% block title %}OpenAlbedo Maps — a free map of the world{% endblock %}
+
+{% block head %}
+<meta name="description" content="OpenAlbedo Maps: a free map of the whole world with satellite view, search and an open API. No key, no fees.">
+<link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd" crossorigin="anonymous" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js" integrity="sha384-TVqWxbDHWILsUUzJNOvfZ9KwUw3sPdYRiGed9YeAkFlxMjTG8vRl2HDuYAsTh11I" crossorigin="anonymous" defer></script>
+<script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js" integrity="sha384-QfbOCebHNw8pQiPAOd2IFee2v2A5VYZxBk0+JGZ5H+3mfzVIp6zsQNkTsfGJot93" crossorigin="anonymous" defer></script>
+<link rel="stylesheet" href="{{ asset('css/maps.css') }}">
+<link rel="stylesheet" href="{{ asset('css/developers.css') }}">
+{% endblock %}
+
+{% block content %}
+<section class="mp-stage" aria-label="OpenAlbedo Maps">
+  <div class="mp-map" id="mp-map"></div>
+  <div class="mp-panel">
+    <div class="mp-search">
+      <input type="search" placeholder="Search OpenAlbedo Maps" aria-label="Search for a place" autocomplete="off" data-mp-q>
+      <ul class="mp-sugs" data-mp-sugs hidden></ul>
+    </div>
+    <div class="mp-actions" role="group" aria-label="Map view">
+      <button type="button" class="mp-btn" data-mp-view="map" aria-pressed="true">Map</button>
+      <button type="button" class="mp-btn" data-mp-view="satellite" aria-pressed="false">Satellite</button>
+      <button type="button" class="mp-btn" data-mp-theme aria-pressed="false">Dark</button>
+      <a class="mp-btn mp-btn-link" href="#developers">Map API</a>
+    </div>
+  </div>
+  <button type="button" class="mp-fix" data-mp-fix-open>Suggest an edit</button>
+  <form class="mp-fix-form" data-mp-fix hidden>
+    <h2>Suggest an edit</h2>
+    <p>Centre the map on the spot, then tell us what is wrong.</p>
+    <label>What is wrong?
+      <select data-mp-fix-kind required>
+        <option value="missing_road">A road or path is missing</option>
+        <option value="missing_building">A building is missing</option>
+        <option value="missing_place">A shop, school or place is missing</option>
+        <option value="wrong_name">A name is wrong</option>
+        <option value="closed_or_gone">Something here is gone</option>
+        <option value="other">Something else</option>
+      </select>
+    </label>
+    <label>Name, if there is one <input type="text" maxlength="120" data-mp-fix-name></label>
+    <label>Details <textarea maxlength="280" rows="3" data-mp-fix-note></textarea></label>
+    <p class="mp-fix-status" data-mp-fix-status aria-live="polite"></p>
+    <div class="mp-fix-actions">
+      <button type="button" class="oa-btn oa-btn-sm oa-btn-line" data-mp-fix-close>Cancel</button>
+      <button type="submit" class="oa-btn oa-btn-sm">Send</button>
+    </div>
+    <p class="oa-fine">{% if user %}You earn a point for each edit, and five more when it is accepted.{% else %}<a href="/signin?next=/maps">Sign in</a> to earn points and credit for your edits.{% endif %}</p>
+  </form>
+  <p class="mp-status" data-mp-status aria-live="polite">Loading the map…</p>
+</section>
+
+<section class="oa-sec mp-intro">
+  <div class="oa-wrap">
+    <h2 class="oa-d2">The whole world. Free, for good.</h2>
+    <p class="oa-lede">{{ "{:,}".format(regions) if regions else "Hundreds of" }} map regions covering every country, with streets, buildings, places and satellite view. No account, no key, no bill. Fixed by the people who use it.</p>
+    <div class="mp-facts">
+      <div><b>{{ "{:,}".format(regions) if regions else "—" }}</b><span>regions, every continent</span></div>
+      <div><b>{{ size_gb }} GB</b><span>of open map data</span></div>
+      <div><b>₹0</b><span>for every app, at any scale</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper" id="developers">
+  <div class="oa-wrap dv">
+    <nav class="dv-toc" aria-label="Map API">
+      <b>Map API</b>
+      <a href="#embed">Embed</a><a href="#search">Search</a><a href="#limits">Limits</a><a href="#credit">Credit</a><a href="#data">Data</a>
+    </nav>
+    <div class="dv-body">
+      <h2 id="embed">Add the map to your app</h2>
+      <p>Add MapLibre GL, the PMTiles plugin and our script. The whole world works from that one map: as people pan and zoom, the regions in view load by themselves.</p>
+<pre><code>&lt;link href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" rel="stylesheet"&gt;
+&lt;script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/pmtiles@3/dist/pmtiles.js"&gt;&lt;/script&gt;
+&lt;script src="{{ origin }}/sdk/maps.js"&gt;&lt;/script&gt;
+&lt;div id="map" style="height:480px"&gt;&lt;/div&gt;
+&lt;script&gt;
+  const map = OpenAlbedoMaps.map({ container: "map", center: [85.82, 20.29], zoom: 12 });
+&lt;/script&gt;</code></pre>
+      <p>Map tiles come straight from Hugging Face, so your map keeps working even if this website is down. Already have a MapLibre map? Call <code>OpenAlbedoMaps.attach(map)</code> on it. Pass <code>theme: "dark"</code> for the dark map.</p>
+      <p>For a single place, or for MapLibre Native on Android and iOS, use a style instead: <code>{{ origin }}/api/v1/map/style.json?lon=&amp;lat=</code> gives the map region for that place.</p>
+
+      <table class="dv-table">
+        <thead><tr><th scope="col">Request</th><th scope="col">Returns</th></tr></thead>
+        <tbody>
+          <tr><td><code>GET /sdk/maps.js</code></td><td>The script above: the whole world in one map.</td></tr>
+          <tr><td><code>GET /api/v1/map/style.json?lon=&amp;lat=&amp;theme=light|dark</code></td><td>A MapLibre style for the region at that place.</td></tr>
+          <tr><td><code>GET /api/v1/map/regions</code></td><td>Every region: name, bounds, zoom range and file URL.</td></tr>
+          <tr><td><code>GET /api/v1/map/regions/at?lon=&amp;lat=</code></td><td>The regions that cover a point, most detailed first.</td></tr>
+          <tr><td><code>GET /api/v1/map/layers?source=&amp;theme=</code></td><td>Our map layers, to add to a style of your own.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="search">Search places</h2>
+<pre><code>GET {{ origin }}/api/v1/map/search?q=Lingaraj%20Temple&amp;lat=20.29&amp;lon=85.82
+
+{ "query": "Lingaraj Temple",
+  "places": [ { "name": "Lingaraj Temple", "label": "Lingaraj Temple, Bhubaneswar, India",
+                "lat": 20.2382, "lon": 85.8338, "country": "India" } ] }</code></pre>
+      <p>Pass <code>lat</code> and <code>lon</code> to rank nearby places first. Up to 20 results with <code>limit</code>.</p>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>No key. Map tiles have no limit, because they come from Hugging Face.</li>
+        <li>Search: 120 requests a minute per IP address.</li>
+        <li>The full reference is at <a href="/docs">/docs</a>.</li>
+        <li>If you get <code>429</code>, wait for the number of seconds in <code>Retry-After</code>.</li>
+        <li>Need more? Host the map yourself: every region is a single file on Hugging Face (below).</li>
+        <li>The API covers the map only. Roof and heat results are available in Explorer and Deep Explorer on this website.</li>
+      </ul>
+
+      <h2 id="credit">Credit</h2>
+      <p>Wherever the map or the data appears, show:</p>
+      <p class="dv-credit">OpenAlbedo Maps · © OpenStreetMap contributors</p>
+      <p>The map is open data under the Open Database License. Satellite view in our own apps uses Esri World Imagery, which has its own <a href="https://www.esri.com/en-us/legal/terms/full-master-agreement" rel="noopener">terms</a>; it is not part of the free map files.</p>
+
+      <h2 id="data">Take the whole dataset</h2>
+      <p>Every region is one <code>.pmtiles</code> file on Hugging Face, with an index of names, bounds and sizes. Host it on any web server or object storage, or open it in QGIS.</p>
+      <p><a class="oa-btn oa-btn-sm" href="{{ dataset_url }}" rel="noopener">Open on Hugging Face</a></p>
+      <p>Found a mistake on the map? Use <b>Suggest an edit</b> above. Accepted edits earn points and credit: <a href="/contribute">how contributing works</a>.</p>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}<script src="{{ asset('js/openalbedo-maps.js') }}" defer></script><script src="{{ asset('js/maps.js') }}" defer></script>{% endblock %}

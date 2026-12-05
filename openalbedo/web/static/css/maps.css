@@ -1,0 +1,46 @@
+/* OpenAlbedo Maps page */
+.mp-stage { position: relative; height: calc(100vh - var(--nav-h) - 72px); height: calc(100svh - var(--nav-h) - 72px); min-height: 480px; background: #f6f4ef; }
+/* The map stops short of the fold so the page below always shows and the wheel can reach it. */
+.mp-stage .mp-map.maplibregl-map, .mp-map { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.mp-panel { position: absolute; top: 16px; left: 16px; z-index: 2; width: min(380px, calc(100% - 32px)); }
+.mp-search { position: relative; }
+.mp-search input { width: 100%; height: 48px; padding: 0 18px; border: 0; border-radius: 24px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 4px 16px rgba(0, 0, 0, .08); }
+.mp-search input:focus { outline: 2px solid var(--link); outline-offset: 2px; }
+.mp-sugs { position: absolute; left: 0; right: 0; top: 54px; margin: 0; padding: 6px; list-style: none; background: #fff; border-radius: 14px; box-shadow: 0 8px 28px rgba(0, 0, 0, .14); max-height: 340px; overflow: auto; }
+.mp-sugs button { display: grid; gap: 2px; width: 100%; padding: 10px 12px; border: 0; background: none; text-align: left; border-radius: 8px; cursor: pointer; font: inherit; color: var(--ink); }
+.mp-sugs button:hover, .mp-sugs button:focus { background: var(--paper-2); outline: none; }
+.mp-sugs small { color: var(--mute); font-size: 13px; }
+
+.mp-actions { display: flex; gap: 8px; margin-top: 10px; }
+.mp-btn { height: 34px; padding: 0 14px; border: 0; border-radius: 17px; background: #fff; font: 500 13.5px var(--f-sans); color: var(--ink); cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .06); }
+.mp-btn:hover { background: var(--paper-2); }
+.mp-btn[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.mp-btn-link { display: inline-flex; align-items: center; text-decoration: none; }
+
+.mp-fix { position: absolute; right: 16px; bottom: 56px; z-index: 2; height: 40px; padding: 0 18px; border: 0; border-radius: 20px; background: #fff; font: 500 14px var(--f-sans); color: var(--ink); cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 4px 14px rgba(0, 0, 0, .1); }
+.mp-fix:hover { background: var(--paper-2); }
+.mp-fix-form { position: absolute; right: 16px; bottom: 56px; z-index: 3; width: min(360px, calc(100% - 32px)); padding: 20px; background: #fff; border-radius: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, .18); display: grid; gap: 12px; }
+.mp-fix-form[hidden] { display: none; }
+.mp-fix-form h2 { font-size: 19px; font-weight: 600; letter-spacing: -.01em; margin: 0; }
+.mp-fix-form > p { margin: 0; color: var(--mute); font-size: 14px; }
+.mp-fix-form label { display: grid; gap: 6px; font-size: 13.5px; font-weight: 500; }
+.mp-fix-form select, .mp-fix-form input, .mp-fix-form textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--rule-2); border-radius: 8px; font: inherit; font-size: 15px; font-weight: 400; background: #fff; }
+.mp-fix-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.mp-fix-status { min-height: 1em; font-size: 14px; color: var(--ink-2); }
+
+.mp-status { position: absolute; left: 16px; bottom: 16px; z-index: 2; margin: 0; padding: 6px 12px; border-radius: 14px; background: rgba(255, 255, 255, .92); font-size: 13px; color: var(--ink-2); box-shadow: 0 1px 2px rgba(0, 0, 0, .1); pointer-events: none; }
+.mp-stage .maplibregl-ctrl-bottom-right { bottom: 100px; }
+
+.mp-intro .oa-wrap { max-width: 900px; text-align: center; }
+.mp-intro .oa-lede { margin: 18px auto 0; }
+.mp-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: clamp(40px, 5vw, 64px); }
+.mp-facts b { display: block; font-size: clamp(34px, 4vw, 52px); font-weight: 600; letter-spacing: -.04em; line-height: 1; }
+.mp-facts span { display: block; margin-top: 8px; color: var(--mute); font-size: 15px; }
+
+@media (max-width: 900px) {
+  .mp-facts { grid-template-columns: 1fr; }
+  .mp-stage { height: 72vh; }
+}
+.mp-sug-note { padding: 8px 12px; font-size: 13px; color: var(--mute); }
+.mp-sugs .mp-sug-add { color: var(--blue, #1252cf); font-weight: 500; }

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block body_class %}oa-auth-page{% endblock %}
+
+{% block content %}
+<div class="oa-auth">
+  <aside class="oa-auth-visual" aria-hidden="true">
+    <img src="{{ asset('img/city-aerial.webp') }}" alt="" width="1376" height="768" decoding="async" fetchpriority="high">
+    <div>
+      <blockquote>See how hot it gets under every roof.</blockquote>
+      <p class="oa-auth-place">Rooftops in Bhubaneswar, where OpenAlbedo began</p>
+    </div>
+  </aside>
+
+  <section class="oa-auth-panel">
+    {% block auth_content %}{% endblock %}
+  </section>
+</div>
+{% endblock %}
+
+{% block footer %}{% endblock %}

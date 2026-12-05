@@ -1,0 +1,144 @@
+/* =====================================================================
+   OpenAlbedo · Aerospace design layer (v1)
+   Formal, quiet, instrument-grade. Loaded after oa.css on every page.
+   - Section intros are centred and stacked: kicker, title, one line of text.
+   - Tighter vertical rhythm; no empty bands above headings.
+   - Telemetry details (mono labels, hairline grids, coordinates) used sparingly.
+   ===================================================================== */
+:root {
+  --night: #04070d;
+  --night-2: #0a1120;
+  --night-3: #111a2c;
+  --on-night: #eef1f6;
+  --on-night-2: #96a0b2;
+  --rule-night: rgba(170, 190, 230, 0.14);
+  --signal: #ff6b1a;
+  --ice: #8cc8ff;
+  --grid-ink: rgba(13, 15, 18, 0.045);
+  --grid-night: rgba(150, 180, 230, 0.07);
+  --max: 1200px;
+}
+
+/* ---------- Type ---------- */
+.oa-site .oa-kicker {
+  display: inline-flex; align-items: center; gap: 10px;
+  font: 600 15px/1.4 var(--f-sans); letter-spacing: -0.005em;
+  color: var(--mute); margin: 0 0 12px;
+}
+.oa-site .oa-night .oa-kicker, .oa-site .oa-kicker.on-night { color: var(--on-night-2); }
+.oa-site .oa-d1 { font-size: clamp(40px, 5.4vw, 76px); line-height: 1.02; letter-spacing: -0.038em; font-weight: 500; }
+.oa-site .oa-d2 { font-size: clamp(30px, 3.4vw, 48px); line-height: 1.08; letter-spacing: -0.032em; }
+.oa-site .oa-d3 { font-size: clamp(26px, 2.6vw, 38px); line-height: 1.1; letter-spacing: -0.028em; }
+.oa-site .oa-lede { font-size: clamp(17.5px, 1.35vw, 20px); }
+
+/* Balanced line breaks: no single orphan word on a heading's last line. */
+.oa-site h1, .oa-site h2, .oa-site h3, .oa-site .oa-d1, .oa-site .oa-d2 { text-wrap: balance; }
+.oa-site .oa-sec-head p, .oa-site .oa-phero .oa-lede { text-wrap: pretty; }
+
+/* ---------- Rhythm ---------- */
+.oa-site .oa-sec { padding: clamp(60px, 7vw, 104px) 0; }
+.oa-site .oa-sec-tight { padding: clamp(44px, 5vw, 72px) 0; }
+
+/* ---------- Section intro: centred, stacked (replaces the left/right split) ---------- */
+.oa-site .oa-sec-head {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 14px; max-width: 780px; margin: 0 auto clamp(32px, 4vw, 52px);
+}
+.oa-site .oa-sec-head > div { display: contents; }
+.oa-site .oa-sec-head .oa-kicker { margin: 0; }
+.oa-site .oa-sec-head .oa-body, .oa-site .oa-sec-head .oa-lede {
+  justify-self: auto; margin: 0 auto; max-width: 40em; color: var(--mute);
+  font-size: clamp(16.5px, 1.25vw, 18.5px); line-height: 1.55;
+}
+.oa-site .oa-night .oa-sec-head .oa-body { color: var(--on-night-2); }
+
+/* ---------- Interior page hero ---------- */
+.oa-site .oa-phero {
+  padding: clamp(48px, 6vw, 84px) 0 clamp(40px, 5vw, 64px);
+  text-align: center; isolation: isolate;
+}
+.oa-site .oa-phero::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: linear-gradient(var(--grid-ink) 1px, transparent 1px), linear-gradient(90deg, var(--grid-ink) 1px, transparent 1px);
+  background-size: 48px 48px; background-position: center top;
+  -webkit-mask-image: radial-gradient(70% 90% at 50% 0%, #000 30%, transparent 80%);
+  mask-image: radial-gradient(70% 90% at 50% 0%, #000 30%, transparent 80%);
+}
+.oa-site .oa-phero-grid { display: block; }
+.oa-site .oa-phero .oa-d1 { max-width: 15em; margin: 0 auto; }
+.oa-site .oa-phero .oa-lede { margin: 20px auto 0 !important; max-width: 38em; }
+.oa-site .oa-phero .oa-actions { justify-content: center; margin-top: 28px; }
+.oa-site .oa-phero .oa-subnav { justify-content: center; }
+.oa-site .oa-about-lede { display: block; margin-top: 0; }
+.oa-site .oa-phero-meta {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 0;
+  margin: 36px auto 0; max-width: 980px; border: 1px solid var(--rule-2); border-top: 1px solid var(--rule-2); background: rgba(255,255,255,.7);
+}
+.oa-site .oa-phero-meta div {
+  flex: 1 1 180px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px;
+  padding: 14px 18px; border: 0; border-right: 1px solid var(--rule);
+}
+.oa-site .oa-phero-meta div:last-child { border-right: 0; }
+.oa-site .oa-phero-meta span { font: 400 13px var(--f-sans); color: var(--mute); }
+.oa-site .oa-phero-meta b { font: 500 14.5px var(--f-sans); color: var(--ink); text-align: center; letter-spacing: -0.005em; }
+
+/* ---------- Buttons ---------- */
+.oa-site .oa-btn { border-radius: 3px; height: 46px; letter-spacing: 0; }
+.oa-site .oa-btn-sm { height: 34px; }
+
+/* ---------- Telemetry strip (figures in a ruled row) ---------- */
+.ae-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--rule-2); border-bottom: 1px solid var(--rule-2); }
+.ae-strip > div { padding: 22px 20px; border-right: 1px solid var(--rule); display: grid; gap: 6px; text-align: center; }
+.ae-strip > div:last-child { border-right: 0; }
+.ae-strip b { font-size: clamp(26px, 2.6vw, 38px); font-weight: 500; letter-spacing: -0.035em; line-height: 1; font-variant-numeric: tabular-nums; }
+.ae-strip span { font: 400 14px/1.4 var(--f-sans); color: var(--mute); }
+.oa-night .ae-strip, .ae-strip.on-night { border-color: var(--rule-night); }
+.oa-night .ae-strip > div { border-color: var(--rule-night); }
+.oa-night .ae-strip span { color: var(--on-night-2); }
+
+/* ---------- Night surfaces with a faint instrument grid ---------- */
+.oa-site .oa-night { background: var(--night); }
+.ae-gridnight { position: relative; isolation: isolate; }
+.ae-gridnight::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: linear-gradient(var(--grid-night) 1px, transparent 1px), linear-gradient(90deg, var(--grid-night) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 20%, #000 80%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 20%, #000 80%, transparent);
+}
+
+/* ---------- Footer: night ---------- */
+.oa-site .oa-footer { background: var(--night); color: var(--on-night); }
+.oa-site .oa-footer .oa-spectrum { opacity: .9; }
+.oa-site .oa-footer-top { padding: 56px 0 40px; }
+.oa-site .oa-footer-brand p { color: var(--on-night-2); }
+.oa-site .oa-footer h4 { color: var(--on-night-2); }
+.oa-site .oa-footer nav a { color: rgba(238, 241, 246, .82); }
+.oa-site .oa-footer nav a:hover { color: #fff; }
+.oa-site .oa-footer-base { border-top-color: var(--rule-night); color: var(--on-night-2); }
+.oa-site .oa-footer-base a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.ae-foot-logo { display: block; width: 168px; height: auto; }
+.ae-foot-tag { margin-top: 18px; font: 400 14px var(--f-sans); color: var(--on-night-2); }
+
+/* ---------- Nav ---------- */
+.oa-site .oa-nav-links { gap: 24px; }
+.oa-site .oa-nav-links a { font-size: 13.5px; letter-spacing: .005em; }
+
+@media (max-width: 860px) {
+  .ae-strip { grid-template-columns: 1fr 1fr; }
+  .ae-strip > div:nth-child(2) { border-right: 0; }
+  .ae-strip > div:nth-child(-n+2) { border-bottom: 1px solid var(--rule); }
+  .oa-site .oa-phero-meta div { flex-basis: 50%; border-bottom: 1px solid var(--rule); }
+}
+
+/* ---------- Legal pages ---------- */
+.ae-legal { max-width: 760px; }
+.ae-legal h2 { font-size: 24px; font-weight: 500; letter-spacing: -0.015em; margin: 44px 0 12px; }
+.ae-legal h2:first-child { margin-top: 0; }
+.ae-legal h3 { font-size: 17px; font-weight: 500; margin: 22px 0 6px; }
+.ae-legal p, .ae-legal li { color: var(--ink-2); font-size: 16.5px; line-height: 1.65; }
+.ae-legal ul { padding-left: 20px; display: grid; gap: 8px; }
+.ae-legal a { color: var(--link); }
+.ae-legal code { font-family: var(--f-mono); font-size: .86em; background: var(--paper-2); padding: 1px 5px; border-radius: 3px; }
+.ae-legal-nav { margin-top: 24px; }
+.ae-legal-nav a[aria-current="page"] { color: var(--ink); font-weight: 500; }

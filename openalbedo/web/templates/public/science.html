@@ -1,0 +1,286 @@
+{% extends "base.html" %}
+
+{% block title %}Science — How OpenAlbedo estimates rooftop and indoor heat{% endblock %}
+
+{% block head %}
+<script type="application/json" id="cnn-benchmark-endpoint">/api/v1/science/cnn-benchmark</script>
+{% endblock %}
+
+{% block content %}
+
+<header class="oa-phero">
+  <div class="oa-wrap oa-phero-grid">
+    <div>
+      <h1 class="oa-d1">How the numbers are made</h1>
+      <p class="oa-lede" style="margin-top:24px">For every building we estimate how much sunlight the roof reflects, what surrounds it, the local weather on its hottest afternoons, and then the heat inside the room below and outside on the roof. This page explains each step, the equations behind it, and what has not been checked yet.</p>
+    </div>
+    <div class="oa-phero-meta">
+      <div><span>Inputs</span><b>Sentinel-2, aerial imagery, Overture Maps, ERA5 weather</b></div>
+      <div><span>Output per building</span><b>Room heat and wet-bulb, roof surface heat, heat to the street</b></div>
+      <div><span>Bhubaneswar run</span><b>{{ city.buildings }} buildings in {{ city.seconds }} s</b></div>
+      <div><span>Checked against</span><b>Indoor loggers, and Landsat in 3 cities</b></div>
+    </div>
+  </div>
+</header>
+
+<section class="oa-sec">
+  <div class="oa-wrap oa-chapters">
+    <nav class="oa-toc" aria-label="Chapters">
+      <a href="#observation"><span>01</span>Reflectance</a>
+      <a href="#canyon"><span>02</span>Surroundings</a>
+      <a href="#technology"><span>03</span>Metal roof glare</a>
+      <a href="#crims"><span>04</span>Indoor heat</a>
+      <a href="#climate"><span>05</span>Local weather</a>
+      <a href="#outdoor"><span>06</span>Outside the roof</a>
+      <a href="#workflows"><span>07</span>Who uses it</a>
+      <a href="#benchmark"><span>08</span>Results</a>
+      <a href="#limits"><span>09</span>Known limits</a>
+    </nav>
+
+    <div>
+      <!-- 01 -->
+      <article class="oa-chapter" id="observation">
+        <h2 class="oa-d2">Roof reflectance</h2>
+        <div class="oa-chapter-grid">
+          <div class="oa-body">
+            <p>Reflectance (albedo) is the share of sunlight a surface sends back, from 0 to 1. We estimate it in two ways. Sentinel-2 gives calibrated reflectance in 10–20 m pixels, converted to broadband albedo with the Bonafoni and Sekertekin (2020) weights. Aerial imagery at about 30 cm separates one roof from the next, but it is colour-balanced rather than calibrated, so its brightness is only an estimate of reflectance.</p>
+            <p>Shadows look dark and would be mistaken for dark roofs. Shaded pixels are lit mainly by blue skylight, so we flag pixels whose blue reflectance is much higher than red. When several dates are available, recent images count more than old ones, and images from later dates are never used.</p>
+            <div class="oa-eq">α<sub>bb</sub> = f(L<sub>lin</sub>, ρ<sub>S2</sub>, C<sub>soil</sub>, ω<sub>AOD</sub>), &nbsp; L<sub>lin</sub> = (DN / 255)<sup>2.2</sup><small>Eq. 1 · broadband albedo</small></div>
+          </div>
+          <figure class="oa-diagram" style="margin:0">
+            <svg viewBox="0 0 520 380" role="img" aria-label="Radiometry pipeline from digital numbers to broadband albedo">
+              <g font-size="11" fill="#0d0f12">
+                <g stroke="#0d0f12" fill="none" stroke-width="1">
+                  <rect x="24" y="40" width="150" height="56"/><rect x="186" y="40" width="150" height="56"/><rect x="348" y="40" width="148" height="56"/>
+                  <rect x="24" y="168" width="150" height="56"/><rect x="186" y="168" width="150" height="56"/><rect x="348" y="168" width="148" height="56" stroke-width="2"/>
+                </g>
+                <text x="36" y="62">RGB · 0.30 m</text><text x="36" y="82" fill="#646a73">sRGB digital numbers</text>
+                <text x="198" y="62">Linearise</text><text x="198" y="82" fill="#646a73">(DN/255)^2.2</text>
+                <text x="360" y="62">Luminance</text><text x="360" y="82" fill="#646a73">ITU-R BT.601</text>
+                <text x="36" y="190">Sentinel-2 L2A</text><text x="36" y="210" fill="#646a73">10–20 m spectral</text>
+                <text x="198" y="190">Shadow mask</text><text x="198" y="210" fill="#646a73">(B−R)/(B+R+ε)</text>
+                <text x="360" y="190" font-weight="600">α broadband</text><text x="360" y="210" fill="#646a73">CARE-weighted</text>
+                <g stroke="#0d0f12" stroke-width="1" fill="none">
+                  <path d="M174 68h12M336 68h12"/><path d="M422 96v72"/><path d="M174 196h12M336 196h12"/>
+                </g>
+                <g fill="#0d0f12"><path d="M186 68l-6-3v6zM348 68l-6-3v6zM422 168l-3-6h6zM186 196l-6-3v6zM348 196l-6-3v6z"/></g>
+                <rect x="24" y="270" width="472" height="6" fill="url(#sp1)"/>
+                <defs><linearGradient id="sp1"><stop offset="0" stop-color="#2a1a14"/><stop offset=".5" stop-color="#8b8f94"/><stop offset="1" stop-color="#f4f6f8"/></linearGradient></defs>
+                <text x="24" y="298" fill="#646a73">α 0.10</text><text x="496" y="298" text-anchor="end" fill="#646a73">α 0.80</text>
+                <text x="24" y="340" fill="#646a73" letter-spacing=".06em">CARE · w(Δt) = exp(−0.05 Δt) · causal only</text>
+              </g>
+            </svg>
+            <figcaption class="oa-fig" style="padding:12px 16px"><span><b>Fig. 1</b> — Radiometric chain</span><span>openalbedo/core/radiometry.py</span></figcaption>
+          </figure>
+        </div>
+      </article>
+
+      <!-- 02 -->
+      <article class="oa-chapter" id="canyon">
+        <h2 class="oa-d2">Surroundings</h2>
+        <div class="oa-chapter-grid">
+          <figure class="oa-diagram" style="margin:0">
+            <svg viewBox="0 0 520 380" role="img" aria-label="Cross-section: a low roof facing a taller building across a street, showing the roof's sky view and where its reflection lands">
+              <g font-size="11">
+                <rect x="80" y="230" width="110" height="100" fill="#ecece7" stroke="#0d0f12"/>
+                <rect x="76" y="224" width="118" height="6" fill="#f4f6f8" stroke="#0d0f12"/>
+                <rect x="330" y="80" width="120" height="250" fill="#ecece7" stroke="#0d0f12"/>
+                <path d="M30 330h460" stroke="#0d0f12"/>
+                <path d="M135 224 L330 80 M135 224 L135 60" stroke="#1e86ea" stroke-dasharray="4 4" fill="none"/>
+                <path d="M135 150 A74 74 0 0 1 195 180" fill="none" stroke="#1e86ea"/>
+                <text x="150" y="132" fill="#1252cf">roof sky view</text>
+                <path d="M160 224 L330 168" fill="none" stroke="#f2601d" stroke-width="1.5"/>
+                <circle cx="330" cy="168" r="5" fill="#f2601d"/>
+                <text x="300" y="158" text-anchor="end" fill="#f2601d">facade heated</text>
+                <path d="M190 350h140" stroke="#0d0f12"/><path d="M190 345v10M330 345v10" stroke="#0d0f12"/>
+                <text x="260" y="368" text-anchor="middle" fill="#0d0f12">W</text>
+                <path d="M470 80v250" stroke="#0d0f12"/><path d="M465 80h10M465 330h10" stroke="#0d0f12"/>
+                <text x="480" y="210" fill="#0d0f12">H<tspan dy="3" font-size="8">n</tspan></text>
+                <path d="M56 224v106" stroke="#0d0f12"/><path d="M51 224h10M51 330h10" stroke="#0d0f12"/>
+                <text x="30" y="282" fill="#0d0f12">H<tspan dy="3" font-size="8">r</tspan></text>
+                <text x="70" y="40" fill="#646a73" letter-spacing=".06em">SVF_ROOF &lt; 0.35 → DIFFUSE WHITE BLOCKED</text>
+              </g>
+            </svg>
+            <figcaption class="oa-fig" style="padding:12px 16px"><span><b>Fig. 2</b> — Roof sky view and coating test, cross-section</span><span>openalbedo/core/geometry.py</span></figcaption>
+          </figure>
+          <div class="oa-body">
+            <p>Roof outlines come from Overture Maps. We shrink each outline slightly before sampling the image so that walls and streets at the edge are not counted as roof. A roof's reflection can only reach buildings that rise above it, so what matters is the roof's own view of the sky: its height H<sub>r</sub>, the height H<sub>n</sub> of the buildings facing it, and the street width W between them.</p>
+            <div class="oa-eq">SVF<sub>roof</sub> = cos( arctan( 2 · max(0, H<sub>n</sub> − H<sub>r</sub>) / W ) )<small>Eq. 2 · roof sky view factor</small></div>
+            <p>H<sub>n</sub> is the upper-quartile height of the buildings across the street, found from the map. Below 0.35 we do not recommend a white coating, because reflected light would reach the facades opposite. A roof level with its neighbours sees the whole sky (SVF<sub>roof</sub> = 1). Roofs with solar panels or plants are never recommended for coating. In Bhubaneswar {{ city.canyon_gated }} of {{ city.buildings }} roofs are excluded this way.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 03 -->
+      <article class="oa-chapter" id="technology">
+        <h2 class="oa-d2">Metal roof glare</h2>
+        <div class="oa-chapter-grid">
+          <div class="oa-body">
+            <p>An image classifier (MobileNetV3-Small and ResNet-18) sorts each roof into one of five materials from a 30 cm image patch centred on the roof.</p>
+            <p>Metal roofs can flash in the sun like a mirror and look brighter than they are. We remove that mirror-like part with the Cook-Torrance BRDF, a standard model of reflection from rough surfaces, so that a shiny tin roof is not mistaken for a cool one.</p>
+            <div class="oa-eq">ρ<sub>spec</sub> = F · D · G / (4 cos θ<sub>i</sub> cos θ<sub>v</sub>)<small>Eq. 3 · Cook-Torrance specular term</small></div>
+            <p><a class="oa-arrow" href="/api/v1/science/cnn-benchmark">Classifier benchmark (JSON)</a></p>
+          </div>
+          <figure class="oa-diagram" style="margin:0">
+            <svg viewBox="0 0 520 380" role="img" aria-label="Specular glint lobe over corrugated metal roof">
+              <g font-size="11">
+                <circle cx="80" cy="70" r="18" fill="#f79a1b"/>
+                <path d="M96 82 L250 248" stroke="#f79a1b" stroke-width="1.5"/>
+                <path d="M40 270 q15 -22 30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0" fill="#d8dce1" stroke="#0d0f12"/>
+                <path d="M250 250 L420 70" stroke="#0d0f12" stroke-width="1.5"/>
+                <path d="M250 250 C 330 150, 420 60, 440 90 C 450 110, 340 200, 250 250Z" fill="rgba(242,96,29,.12)" stroke="#f2601d"/>
+                <path d="M250 250 m-90 0 a90 90 0 0 1 180 0" fill="rgba(30,134,234,.06)" stroke="#1e86ea" stroke-dasharray="4 4"/>
+                <rect x="404" y="44" width="40" height="22" fill="#0d0f12"/><text x="424" y="59" fill="#fff" text-anchor="middle">S2</text>
+                <text x="360" y="160" fill="#f2601d">specular lobe</text><text x="360" y="176" fill="#f2601d">(removed)</text>
+                <text x="120" y="200" fill="#1252cf">diffuse α (kept)</text>
+                <text x="40" y="330" fill="#646a73" letter-spacing=".06em">APPARENT: BRIGHT · CORRECTED: BARE TIN α 0.28</text>
+              </g>
+            </svg>
+            <figcaption class="oa-fig" style="padding:12px 16px"><span><b>Fig. 3</b> — Glint inversion</span><span>openalbedo/core/glint.py</span></figcaption>
+          </figure>
+        </div>
+      </article>
+
+      <!-- 04 -->
+      <article class="oa-chapter" id="crims">
+        <h2 class="oa-d2">Indoor heat</h2>
+        <p class="oa-lede" style="margin-top:24px">We follow the heat from the sun through the roof into the room, every five minutes, day and night, through the worst heatwave on record for each place. Then we check the answer against rooms where people measured the temperature.</p>
+        <figure class="oa-diagram" style="margin:40px 0 0">
+          <svg viewBox="0 0 1000 260" role="img" aria-label="Four-node room model: roof outer surface, roof underside, room air, and floor and walls">
+            <g font-size="12">
+              <g stroke="#0d0f12" fill="#fff">
+                <rect x="20" y="60" width="170" height="110"/><rect x="215" y="60" width="170" height="110"/><rect x="410" y="60" width="170" height="110"/><rect x="605" y="60" width="170" height="110"/><rect x="800" y="60" width="180" height="110" stroke-width="2"/>
+              </g>
+              <g fill="#646a73" letter-spacing=".05em"><text x="34" y="90">01 SUN AND SKY</text><text x="229" y="90">02 ROOF, OUTSIDE</text><text x="424" y="90">03 CEILING</text><text x="619" y="90">04 ROOM</text><text x="814" y="90">05 FEELS LIKE</text></g>
+              <g fill="#0d0f12" font-size="17" font-family="IBM Plex Sans, sans-serif"><text x="34" y="125">(1 − α) G</text><text x="229" y="125">wind, sky, mass</text><text x="424" y="125">radiates down</text><text x="619" y="125">air + floor, walls</text><text x="814" y="125">operative, wet-bulb</text></g>
+              <g fill="#646a73"><text x="34" y="152">ERA5, hourly</text><text x="229" y="152">ε, h_c, C/2</text><text x="424" y="152">ε_under, C/2</text><text x="619" y="152">air changes, moisture</text><text x="814" y="152">½ air + ½ surfaces</text></g>
+              <g stroke="#0d0f12"><path d="M190 115h25M385 115h25M580 115h25M775 115h25"/></g>
+            </g>
+          </svg>
+          <figcaption class="oa-fig" style="padding:12px 16px"><span><b>Fig. 4</b> — The room as four connected temperatures</span><span>openalbedo/core/heat_dose.py</span></figcaption>
+        </figure>
+        <div class="oa-chapter-grid">
+          <div class="oa-body">
+            <p>The roof is split into its outer and inner half. The outside gains sunlight and loses heat to the wind and the sky; the underside radiates down into the room. A galvanised sheet radiates poorly from its underside, which is why a tin room is hot in the afternoon but cools fast, while a concrete slab stores the day and gives it back all night. The room's air and its floor and walls are the other two temperatures. We report what the room feels like: half the air, half the surfaces around you.</p>
+            <div class="oa-eq">C dT/dt + G T = f(t)<small>Eq. 4 · Four temperatures, solved every five minutes</small></div>
+            <p>People, cooking and washing add about 8 kg of water a day to a family home. Ventilation carries it out, so a closed concrete room gains more humidity than a draughty tin one. Wet-bulb temperature combines heat and humidity and decides whether sweat can still cool the body.</p>
+          </div>
+          <div class="oa-body">
+            <p class="oa-note"><b>Checked against real rooms</b>Homes in an Ahmedabad informal settlement, October 2017, with indoor temperature loggers under four roof types (Vellingiri et al. 2020, <a href="https://doi.org/10.4103/ijoem.IJOEM_120_19" rel="noopener">doi:10.4103/ijoem.IJOEM_120_19</a>). Driven by ERA5 weather for the same days, nothing tuned to the loggers afterwards: error 1.0 °C, reading 0.7 °C warm on average.</p>
+            <p>During a long heatwave the days repeat, and the same equations can be solved directly, one daily wave at a time, instead of step by step. Room temperature then splits into two curves that depend only on the weather and the roof type:</p>
+            <div class="oa-eq">T<sub>room</sub>(t) = P(t) + (1 − α) Q(t)<small>Eq. 5 · Room temperature is a straight line in roof reflectance</small></div>
+            <p>A whole city needs one solve per roof type, about a million buildings in two seconds. The slope gives a rule of thumb: on a concrete roof, each +0.1 of reflectance cools the room by about 1 °C at its hottest. This is the admittance method of building physics applied to every roof at once; the code is in <code>openalbedo/core/periodic.py</code>.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 05 -->
+      <article class="oa-chapter" id="climate">
+        <h2 class="oa-d2">Your city's own hot afternoon</h2>
+        <p class="oa-lede" style="margin-top:24px">A roof in Bhubaneswar and a roof in London should not be judged on the same day. For every place we read five years of hourly weather (ERA5 reanalysis, 2021–2025, through the free Open-Meteo archive) and pick the afternoons a building engineer would design for.</p>
+        <div class="oa-chapter-grid">
+          <div class="oa-body">
+            <p>We take the 2 pm reading of every day and keep the top 2%, the same rule ASHRAE uses for cooling design days. That is done twice: once ranked by air temperature, the <b>hottest</b> afternoon, and once ranked by wet-bulb temperature, the <b>most humid</b> one, which is the more dangerous for the body.</p>
+            <p>From those days we take the median temperature, humidity and peak sunlight, and their season sets the sun's angle. The result is cached for each quarter degree, ERA5's own grid of about 25 km.</p>
+          </div>
+          <div class="oa-body">
+            <p class="oa-note"><b>Bhubaneswar, 2021–2025</b>Hottest afternoon 40.0 °C at 24% humidity, in late April. Most humid 36.8 °C at 55%, a wet-bulb of 29.1 °C, in early June. 66 days a year above 35 °C and 16 days with an outdoor wet-bulb of 28 °C or more.</p>
+            <p>You can still type your own conditions in either Explorer. The code is in <code>openalbedo/ingestion/climate.py</code>.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 06 -->
+      <article class="oa-chapter" id="outdoor">
+        <h2 class="oa-d2">Outside the roof</h2>
+        <p class="oa-lede" style="margin-top:24px">A hot roof does two kinds of harm: it heats the room below and it heats the street around it. For every roof we follow its temperature hour by hour, day and night, through the worst heatwave on record for its place.</p>
+        <div class="oa-chapter-grid">
+          <div class="oa-body">
+            <p>The roof gains absorbed sunlight and loses heat to the wind, to the sky it can see, and to the room below. A thin metal sheet answers within minutes; a concrete slab stores the morning and releases it through the night. We solve this as a small heat network every five minutes, driven by the real hourly weather of the spell.</p>
+            <div class="oa-eq">C dT<sub>s</sub>/dt = (1 − α) G − h<sub>c</sub>(T<sub>s</sub> − T<sub>air</sub>) − ε σ SVF (T<sub>s</sub><sup>4</sup> − T<sub>sky</sub><sup>4</sup>) − q<sub>room</sub><small>Eq. 5 · Roof surface, day and night</small></div>
+          </div>
+          <div class="oa-body">
+            <p>Heat passed to the air is the convective part, h<sub>c</sub> (T<sub>s</sub> − T<sub>air</sub>), times the roof area. Summed over a neighbourhood, it shows which roofs warm the street most and how much a cool roof programme takes away.</p>
+            <p>The same run gives the room's heat dose: degree-hours of indoor wet-bulb above 28 °C over three days and nights. It shows what a 2 pm number hides: a concrete home is rarely the hottest in the afternoon, but it gets no relief at night.</p>
+            <p class="oa-note"><b>Not yet an air temperature</b>We report heat into the air in kilowatts. Turning that into degrees of street cooling needs a model of how air mixes, which is on our research list.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 07 -->
+      <article class="oa-chapter" id="workflows">
+        <h2 class="oa-d2">Who uses it</h2>
+        <div class="oa-chapter-grid">
+          <div>
+            <p class="oa-index">A · Residents</p>
+            <h3 class="oa-d4" style="margin:10px 0 14px">Check one home</h3>
+            <p class="oa-body">A resident opens Open Explorer without signing in, finds their building, and sees its roof material, reflectance, the room temperature on a local hot afternoon, and what a cool coating would change.</p>
+            <p style="margin-top:18px"><a class="oa-arrow" href="/explorer">Open Explorer</a></p>
+          </div>
+          <div>
+            <p class="oa-index">B · Municipal officers</p>
+            <h3 class="oa-d4" style="margin:10px 0 14px">Plan a whole ward</h3>
+            <p class="oa-body">An officer signs in to the municipal workspace, sees only their assigned wards, ranks buildings by indoor heat, and exports lists and work orders. Every action is logged.</p>
+            <p style="margin-top:18px"><a class="oa-arrow" href="/portal/municipal">Municipal workspace</a></p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 08 -->
+      <article class="oa-chapter" id="benchmark">
+        <h2 class="oa-d2">Results</h2>
+        <div class="oa-stats" style="margin-top:40px">
+          <div class="oa-stat"><strong>{{ city.buildings }}</strong><span>Overture footprints, Bhubaneswar</span></div>
+          <div class="oa-stat"><strong>{{ city.seconds }}<small>s</small></strong><span>Full-city simulation, one machine</span></div>
+          <div class="oa-stat"><strong>−{{ city.mean_relief_c }}<small>°C</small></strong><span>Modelled indoor cooling, average home</span></div>
+          <div class="oa-stat"><strong>{{ city.largest_share_pct }}<small>%</small></strong><span>Outdoor cooling from the largest 10% of roofs</span></div>
+        </div>
+        <h3 class="oa-d4" style="margin:56px 0 12px">Checked against satellite</h3>
+        <p class="oa-body" style="margin-bottom:20px">Modelled roof temperatures compared with Landsat 8/9 surface temperature at the moment of each clear pass, in 90 m blocks, three passes per city. Nothing was tuned to the satellite. The method is in <code>scripts/check_against_landsat.py</code>.</p>
+        <div class="oa-table-wrap">
+          <table class="oa-bench">
+            <thead><tr><th scope="col">Place</th><th scope="col">Old afternoon model</th><th scope="col">Day-and-night model</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Bhubaneswar, Old Town</th><td>10.3 °C error</td><td><b>1.3 °C</b> error</td></tr>
+              <tr><th scope="row">Delhi, Chandni Chowk</th><td>11.5 °C error</td><td><b>1.4 °C</b> error</td></tr>
+              <tr><th scope="row">Phoenix, downtown</th><td>16.0 °C error</td><td><b>2.3 °C</b> error, reads cool</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="oa-fine" style="margin-top:10px">Root-mean-square error per block, re-run 4 December 2026 after roof materials stopped being guessed from building size. The old model ran far too hot, so every analysis now uses the day-and-night model. Phoenix shows where we still fall short: dry desert skies and roof types we do not yet classify.</p>
+
+        <h3 class="oa-d4" style="margin:56px 0 16px">Roof classifier benchmark</h3>
+        <div class="metric-strip" data-benchmark-panel>
+          <div class="metric-card is-loading"><strong>—</strong><span>Loading live benchmark metrics…</span></div>
+        </div>
+        <p class="form-message" data-benchmark-status role="status"></p>
+        <p style="margin-top:24px"><a class="oa-arrow" href="/reports/bhubaneswar">Read the Bhubaneswar report</a></p>
+      </article>
+
+      <!-- 09 -->
+      <article class="oa-chapter" id="limits">
+        <h2 class="oa-d2">Known limits</h2>
+        <p class="oa-body" style="margin-top:20px">We reviewed every equation in December 2026. These are the issues we found, what is fixed, and what is not checked yet. Use the results to compare and rank buildings first, and as temperatures second.</p>
+        <ul class="oa-limits">
+          <li>Fixed in December 2026: two room models disagreed and both ran far too hot. One model, checked against indoor loggers (error 1.0 °C), now gives every room figure.</li>
+          <li>Fixed in December 2026: moisture from people and cooking is now counted, and street widths are measured from the building outlines instead of assumed.</li>
+          <li>Roof type is concrete unless the map, or an accepted report from a contributor, says otherwise. Explorer shows what the room would be under a metal roof as well. Report a roof's type from the building panel to fix it.</li>
+          <li>The indoor check covers one city, one month and four homes. Logger studies in Bhubaneswar homes are planned for the 2027 hot season.</li>
+          <li>Reflectance from aerial imagery is not calibrated against ground measurements, and very dark readings on metal roofs are likely too low.</li>
+          <li>Emissivity is set by roof type (bare metal 0.35, others 0.90), not measured roof by roof. All roofs share one wind speed.</li>
+          <li>Local weather comes from a 25 km reanalysis grid, so it misses the extra heat of a dense city centre; real afternoons in the core can run 1–3 °C hotter.</li>
+          <li>Power savings assume an air conditioner run 8 hours a day on days at or above 30 °C. Most homes we model have none; for them the useful figure is the cost per degree of cooling.</li>
+        </ul>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec-tight oa-paper">
+  <div class="oa-wrap" style="display:flex;justify-content:space-between;align-items:center;gap:32px;flex-wrap:wrap">
+    <h2 class="oa-d3">Try it on a real neighbourhood.</h2>
+    <div class="oa-actions" style="margin:0"><a class="oa-btn" href="/explorer">Open Explorer</a><a class="oa-btn oa-btn-line" href="/lab">Papers and notes</a></div>
+  </div>
+</section>
+
+{% endblock %}

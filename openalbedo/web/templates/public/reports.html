@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+
+{% block title %}Research — Citywide Heat Relief Reports · OpenAlbedo{% endblock %}
+
+{% block content %}
+
+<header class="oa-phero">
+  <div class="oa-wrap oa-phero-grid">
+    <div>
+      <h1 class="oa-d1" style="font-size:clamp(44px,6vw,92px)">Citywide Heat Relief Reports.</h1>
+      <p class="oa-lede">Every building in a city modeled under a heatwave, with the results a planning budget needs. Each figure can be reproduced from open data and the open-source engine.</p>
+      <div class="oa-actions">
+        <a class="oa-btn" href="#catalogue">Browse reports</a>
+        <a class="oa-btn oa-btn-line" href="/api/v1/reports/bhubaneswar">Source data (JSON)</a>
+      </div>
+    </div>
+    <div class="oa-phero-meta">
+      <div><span>Cities assessed</span><b>01</b></div>
+      <div><span>Buildings simulated</span><b>232,140</b></div>
+      <div><span>Also in Research</span><b><a class="oa-arrow" href="/lab">Lab &amp; papers</a></b></div>
+    </div>
+  </div>
+</header>
+
+{% for report in reports[:1] %}
+<section class="oa-sec-tight oa-night oa-feature" data-nav-night>
+  <div class="oa-feature-media" aria-hidden="true"></div>
+  <div class="oa-wrap oa-feature-inner">
+    <h2 class="oa-d2" style="max-width:12em">{{ report.title }}</h2>
+    <p class="oa-lede" style="margin-top:20px">{{ report.summary }}</p>
+    <div class="oa-stats" style="margin-top:48px">
+      <div class="oa-stat"><strong>{{ city.buildings }}</strong><span>Buildings</span></div>
+      <div class="oa-stat"><strong>{{ city.t_amb_c }}<small>°C</small></strong><span>Outdoor peak, {{ city.rh_amb }}% RH</span></div>
+      <div class="oa-stat"><strong>−{{ city.mean_relief_c }}<small>°C</small></strong><span>Indoor relief, average home</span></div>
+      <div class="oa-stat"><strong>{{ city.canyon_gated }}</strong><span>Roofs excluded from coating</span></div>
+    </div>
+    <div class="oa-actions"><a class="oa-btn" href="{{ report.href }}">Read the report</a></div>
+  </div>
+</section>
+{% endfor %}
+
+<section class="oa-sec" id="catalogue">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">All assessments</h2>
+      <p class="oa-body">New cities are added as their building index and heatwave conditions are verified.</p>
+    </div>
+
+    <div class="oa-catalogue-bar">
+      <label class="oa-search"><span class="visually-hidden">Search reports</span>
+        <input type="search" data-report-search placeholder="Search by city, date or metric" aria-label="Search reports">
+      </label>
+      <div class="oa-seg" role="group" aria-label="Filter reports by status">
+        <button type="button" class="is-active" data-report-filter="all">All</button>
+        <button type="button" data-report-filter="verified">Verified</button>
+        <button type="button" data-report-filter="critical">Critical</button>
+      </div>
+    </div>
+    <p class="form-message" data-report-status role="status" aria-live="polite"></p>
+
+    <div class="oa-reports">
+      <div class="oa-reports-head"><span>No.</span><span>Assessment</span><span>City</span><span>Date</span><span>Buildings</span><span>Status</span></div>
+      {% for report in reports %}
+      <a class="oa-report-row" href="{{ report.href }}" data-report-item data-report-status="{{ report.status|lower }}">
+        <span class="oa-index">R-{{ '%02d' % loop.index }}</span>
+        <span><b>{{ report.title }}</b><small>{{ report.summary }}</small></span>
+        <span>{{ report.city }}</span>
+        <span class="oa-mono">{{ report.date }}</span>
+        <span class="oa-num">{{ "{:,}".format(report.buildings) }}</span>
+        <span><span class="oa-tag is-live">{{ report.status }}</span></span>
+      </a>
+      {% endfor %}
+      <div class="empty-state" data-report-empty hidden>
+        <h2 class="oa-d4">No matching reports</h2>
+        <p class="oa-body">Try another search or filter.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% endblock %}

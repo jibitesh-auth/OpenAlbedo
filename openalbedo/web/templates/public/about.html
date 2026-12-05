@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}About — OpenAlbedo{% endblock %}
+
+{% block content %}
+
+<header class="oa-phero oa-about-hero">
+  <div class="oa-wrap">
+    <h1 class="oa-d1">Cooler homes, one roof at a time.</h1>
+  </div>
+  <div class="oa-wrap oa-about-lede">
+    <p class="oa-lede">In a hot summer, the room under a thin metal or concrete roof can be far hotter than the street outside, and few cities know which rooms those are. OpenAlbedo works it out for every building, from free satellite data and open maps, so a city can cool the right roofs first. We build two things: <a href="/explorer/deep">Deep Explorer</a>, which turns that into a plan and a budget, and <a href="/maps">OpenAlbedo Maps</a>, a free map of the whole world that anyone can build on. Both are free and open source.</p>
+    <div class="oa-phero-meta">
+      <div><span>Based in</span><b>Bhubaneswar, India</b></div>
+      <div><span>Map coverage</span><b>504 regions, every country</b></div>
+      <div><span>First city</span><b>232,140 buildings modelled</b></div>
+      <div><span>Licence</span><b>MIT</b></div>
+    </div>
+  </div>
+</header>
+
+<section class="oa-sec">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">Who we are</h2>
+      <p class="oa-body">We started in Bhubaneswar with one question: how hot does it get inside homes with metal and concrete roofs, and which roofs should be fixed first?</p>
+    </div>
+    <div class="oa-people oa-team">
+      <article>
+        <img class="oa-team-photo" src="{{ asset('img/team/jibitesh-kumar-mishra.webp') }}" alt="Jibitesh Kumar Mishra" width="720" height="720" loading="lazy" decoding="async">
+        <h3>Jibitesh Kumar Mishra</h3>
+        <p class="oa-role">Co-founder · Heat physics and systems</p>
+        <p>Built CRIMS, the model that carries sunlight on a roof through to the heat in the room below, and the Mishra–Singh number at its core. Also builds the simulation engine and OpenAlbedo Maps.</p>
+      </article>
+      <article>
+        <img class="oa-team-photo" src="{{ asset('img/team/ankita-singh.webp') }}" alt="Ankita Singh" width="720" height="720" loading="lazy" decoding="async">
+        <h3>Ankita Singh</h3>
+        <p class="oa-role">Co-founder · Urban climate and product</p>
+        <p>Turns the science into what a city officer or a family needs to see, and keeps every claim to what the physics can honestly support.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper" id="principles">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <div><h2 class="oa-d2">Principles</h2></div>
+      <p class="oa-body">Each of these is enforced in the software.</p>
+    </div>
+    <ol class="oa-principles">
+      <li><span>01</span><h3>Open inputs</h3><p>Copernicus Sentinel-2, ESRI World Imagery and Overture Maps. No proprietary tasking bill passed on to cities.</p></li>
+      <li><span>02</span><h3>Physical honesty</h3><p>Modeled numbers are labelled as modeled. Known limits are published. Heat risk is ranked by wet-bulb temperature, not air temperature alone.</p></li>
+      <li><span>03</span><h3>Do no harm</h3><p>No budget setting can recommend coating a roof with solar panels or plants, or a roof in a street too narrow for it.</p></li>
+      <li><span>04</span><h3>Privacy by construction</h3><p>Public maps blur the location of individual homes, and exact locations stay with the city that owns the data. We never store where a person is; map fixes are credited to an anonymous id unless you choose a public name.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="oa-sec" id="contact">
+  <div class="oa-wrap oa-contact">
+    <div>
+      <h2 class="oa-d2">Talk to us.</h2>
+      <p class="oa-body" style="margin-top:20px">For city partnerships, research, or help with your own roof. You get a reference number when you submit, and we use your details only to reply.</p>
+      <div class="oa-phero-meta" style="margin-top:40px">
+        <div><span>Reference</span><b>INQ number on submit</b></div>
+        <div><span>Legal</span><b><a class="oa-arrow" href="/terms">Terms</a> · <a class="oa-arrow" href="/privacy">Privacy</a></b></div>
+      </div>
+    </div>
+    <form class="ui-form oa-form" data-api-form="contact" novalidate>
+      <label for="contact-name">Name<input id="contact-name" name="name" type="text" required minlength="2"></label>
+      <label for="contact-email">Email<input id="contact-email" name="email" type="email" required></label>
+      <label for="contact-org">Organization<input id="contact-org" name="organization" type="text"></label>
+      <label for="contact-category">Category
+        <select id="contact-category" name="category">
+          <option value="general">General</option>
+          <option value="homeowner_support">Homeowner support</option>
+          <option value="municipal_partnership">Municipal partnership</option>
+          <option value="research">Research collaboration</option>
+        </select>
+      </label>
+      <label for="contact-message">Message<textarea id="contact-message" name="message" required minlength="10"></textarea></label>
+      <p class="form-message" role="status"></p>
+      <div><button class="oa-btn" type="submit">Send inquiry</button></div>
+    </form>
+  </div>
+</section>
+
+{% endblock %}

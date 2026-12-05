@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+
+{% block title %}Open data and source — OpenAlbedo{% endblock %}
+
+{% block head %}<link rel="stylesheet" href="{{ asset('css/deep.css') }}">{% endblock %}
+
+{% block content %}
+<header class="oa-phero">
+  <div class="oa-wrap">
+    <h1 class="oa-d1">Everything is free. Take it and use it.</h1>
+  </div>
+  <div class="oa-wrap oa-about-lede">
+    <p class="oa-lede">OpenAlbedo costs nothing to use and nothing to run yourself. The code is MIT licensed, the city results are open data, and every input comes from open sources. There are no paid plans, now or later.</p>
+    <div class="oa-phero-meta">
+      <div><span>Code</span><b>MIT</b></div>
+      <div><span>Results</span><b>ODbL 1.0</b></div>
+      <div><span>Price</span><b>₹0 · $0</b></div>
+    </div>
+  </div>
+</header>
+
+<section class="oa-sec oa-paper" id="world-map">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">The world map, free on Hugging Face.</h2>
+      <p class="oa-body">OpenAlbedo Maps: {{ "{:,}".format(world_regions) if world_regions else "hundreds of" }} regions ({{ world_size_gb }} GB) of vector map data, built by OpenAlbedo as one <code>.pmtiles</code> file per region and rebuilt automatically. Map data © OpenStreetMap contributors, ODbL.</p>
+    </div>
+    <p class="oa-actions" style="justify-content:center">
+      <a class="oa-btn" href="{{ dataset_url }}" rel="noopener">Get it on Hugging Face</a>
+      <a class="oa-btn oa-btn-line" href="/maps#developers">Use the map API</a>
+    </p>
+  </div>
+</section>
+
+<section class="oa-sec">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">Case study: Bhubaneswar, every building</h2>
+      <p class="oa-body">{{ city.buildings }} buildings modeled for a {{ city.t_amb }} °C, {{ city.rh }}% humidity afternoon: roof material and reflectance, height, roof sky view, room temperature and wet-bulb before and after a cool roof, and whether the roof is suitable for coating.</p>
+    </div>
+    <table class="dg-compare od-table">
+      <thead><tr><th scope="col">File</th><th scope="col">Format</th><th scope="col">Size</th><th scope="col"></th></tr></thead>
+      <tbody>
+        {% for f in files %}
+        <tr>
+          <th scope="row">{{ f.label }}<br><span class="oa-fine">{{ f.note }}</span></th>
+          <td>{{ f.format }}</td>
+          <td>{{ f.size }}</td>
+          <td><a class="oa-btn oa-btn-sm oa-btn-line" href="{{ f.href }}" download>Download</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="oa-fine dg-fine">Results are model estimates, not measurements. Roof reflectance in the citywide file comes from roof material values; satellite calibration runs when you analyse an area in the Explorer. Method: <a href="/science">read it</a>.</p>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">Licence and credit</h2>
+      <p class="oa-body">Use the data for anything, including commercial work, as long as you credit the sources and share changes to the data under the same licence.</p>
+    </div>
+    <ul class="od-list">
+      <li><b>OpenAlbedo results</b>: Open Database License (ODbL 1.0). Credit “OpenAlbedo contributors”.</li>
+      <li><b>Building outlines</b>: © OpenStreetMap contributors and Overture Maps Foundation, ODbL.</li>
+      <li><b>Sentinel-2</b>: contains modified Copernicus Sentinel data, free and open.</li>
+      <li><b>High-resolution imagery</b> (Esri World Imagery) is read on demand during an analysis and is not redistributed. Only per-building numbers are kept.</li>
+      <li><b>Code</b>: MIT License. <a href="https://github.com/jibitesh-auth/OpenAlbedo" rel="noopener">github.com/jibitesh-auth/OpenAlbedo</a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="oa-sec" id="self-host">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">Run your own copy</h2>
+      <p class="oa-body">A city, university or NGO can run OpenAlbedo on its own server, with its own accounts and data, at no cost. It needs no paid services or API keys.</p>
+    </div>
+    <ol class="dg-steps od-steps">
+      <li><span>1</span><h3>Get the code</h3><pre><code>git clone https://github.com/jibitesh-auth/OpenAlbedo.git
+cd OpenAlbedo</code></pre></li>
+      <li><span>2</span><h3>Start it</h3><pre><code>docker build -t openalbedo .
+docker run -p 8050:8050 -v openalbedo-data:/app/data openalbedo</code></pre><p>Or without Docker: <code>pip install -e .</code> then <code>python -m uvicorn openalbedo.api.app:app --port 8050</code>.</p></li>
+      <li><span>3</span><h3>Add your city</h3><p>Open <code>http://localhost:8050/explorer</code> and analyse any area with mapped buildings. To pre-compute a whole city, see <code>scripts/ingest_overture_bhubaneswar.py</code>.</p></li>
+    </ol>
+    <p class="oa-fine dg-fine">Settings are in <code>.env.example</code>. Improvements are welcome: see <a href="https://github.com/jibitesh-auth/OpenAlbedo/blob/main/CONTRIBUTING.md" rel="noopener">CONTRIBUTING.md</a>.</p>
+  </div>
+</section>
+{% endblock %}

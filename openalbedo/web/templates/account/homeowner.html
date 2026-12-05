@@ -1,0 +1,33 @@
+{% extends "account_base.html" %}
+
+{% block title %}Homeowner Portal — OpenAlbedo{% endblock %}
+
+{% block account_content %}
+<div class="account-heading">
+  <p class="eyebrow">Homeowner &amp; Public Portal</p>
+  <h1>My Buildings &amp; Rooftop Relief</h1>
+  <p>Search any building, inspect cool-roof recommendations in plain language, and track your saved properties.</p>
+</div>
+
+<div class="portal-toolbar" style="display:flex;gap:12px;margin:24px 0;flex-wrap:wrap;">
+  <input type="search" id="ho-search-input" class="field-input" placeholder="Search building name, locality, or ID..." style="flex:1;min-width:240px;">
+  <button type="button" class="button button-primary" id="ho-search-btn">Search</button>
+  <a class="button button-secondary" href="/explorer">Open 3D Map</a>
+</div>
+
+<div id="ho-search-results" class="portal-section" style="margin-bottom:32px;"></div>
+
+<section class="portal-section" style="margin-bottom:36px;">
+  <h2 style="font-size:22px;margin-bottom:12px;">Saved Buildings</h2>
+  <div id="ho-saved-list" class="portal-grid">
+    <p class="text-muted">Loading your saved buildings...</p>
+  </div>
+</section>
+
+<section class="portal-section">
+  <h2 style="font-size:22px;margin-bottom:12px;">Recent Analysis History</h2>
+  <div id="ho-history-list" class="portal-grid">
+    <p class="text-muted">Loading analysis history...</p>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+
+{% block title %}OpenAlbedo — Building {{ building_id }}{% endblock %}
+
+{% block content %}
+
+<section class="hero-stage">
+  <div class="hero-content page-container">
+    <p class="eyebrow">Building intelligence</p>
+    <h1>{{ building.name or building_id }}</h1>
+    <p>Parcel {{ building_id }} &middot; {{ building.typology or "Building" }} &middot; {{ building.material or "substrate pending" }}</p>
+    <div class="hero-actions">
+      <a class="button button-primary" href="/explorer?bid={{ building_id|urlencode }}">Locate in Explorer</a>
+      <a class="button button-secondary" href="/science#crims">Read the method</a>
+      {% if user %}
+      <button class="button button-secondary" type="button" id="btn-save-building" data-building-id="{{ building_id }}">Save building</button>
+      {% else %}
+      <a class="button button-secondary" href="/signin">Sign in to save</a>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="page-container">
+    {% if building.building_id %}
+    <div class="lab-stage">
+      <div class="card">
+        <h2>Assessment</h2>
+        <div class="metric-strip">
+          <div class="metric-card"><strong>{{ building.albedo_observed if building.albedo_observed is not none else "—" }}</strong><span>Observed albedo</span></div>
+          <div class="metric-card"><strong>{{ building.height_m if building.height_m is not none else "—" }} m</strong><span>Roof height</span></div>
+          <div class="metric-card"><strong>{{ building.area_m2 if building.area_m2 is not none else "—" }} m&sup2;</strong><span>Physical roof area</span></div>
+          <div class="metric-card"><strong>{{ building.svf if building.svf is not none else "—" }}</strong><span>Sky view factor</span></div>
+        </div>
+        <dl class="detail-grid">
+          <div><dt>Baseline indoor peak</dt><dd>{{ building.t_in_base_c if building.t_in_base_c is not none else "—" }} &deg;C</dd></div>
+          <div><dt>Cooled indoor peak</dt><dd>{{ building.t_in_cool_c if building.t_in_cool_c is not none else "—" }} &deg;C</dd></div>
+          <div><dt>Base indoor wet-bulb</dt><dd>{{ building.t_wb_base_c if building.t_wb_base_c is not none else "—" }} &deg;C</dd></div>
+          <div><dt>Cooled indoor wet-bulb</dt><dd>{{ building.t_wb_cool_c if building.t_wb_cool_c is not none else "—" }} &deg;C</dd></div>
+          <div><dt>Dry-bulb relief</dt><dd>{{ building.relief_t_in_c if building.relief_t_in_c is not none else "—" }} &deg;C</dd></div>
+          <div><dt>Wet-bulb relief</dt><dd>{{ building.relief_t_wb_c if building.relief_t_wb_c is not none else "—" }} &deg;C</dd></div>
+          <div><dt>Target albedo</dt><dd>{{ building.albedo_target if building.albedo_target is not none else "—" }}</dd></div>
+          <div><dt>Data completeness</dt><dd>{{ building.data_completeness_pct if building.data_completeness_pct is not none else "—" }}%</dd></div>
+        </dl>
+        {% if profile.plain_summary and profile.plain_summary.what_it_means %}
+        <div class="callout" style="margin-top:20px;">
+          <strong>{{ profile.plain_summary.roof_heat_level }}</strong>
+          <p>{{ profile.plain_summary.what_it_means }}</p>
+          <p>{{ profile.plain_summary.canyon_safety_explanation }}</p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h2>Evidence and completeness</h2>
+        <p class="muted-small">Public profiles expose observational fields only. Municipal case records require a jurisdiction-scoped session.</p>
+        <ul class="steps-list">
+          <li><div class="steps-index">01</div><div class="steps-body"><h3>Sentinel-2 CARE</h3><p>{{ building.analysis_status or "Pending" }} &middot; {{ building.albedo_source or "no albedo source" }} &middot; {{ building.observation_date or "observation pending" }}</p></div></li>
+          <li><div class="steps-index">02</div><div class="steps-body"><h3>Substrate CNN</h3><p>{{ building.material_source or "Pending" }} &middot; {{ (profile.uncertainty.material_uncertainty_note if profile.uncertainty else None) or "Material classification pending" }}</p></div></li>
+          <li><div class="steps-index">03</div><div class="steps-body"><h3>Geometry gate</h3><p>Canyon {{ "gated" if building.is_canyon_gated else "open" }} &middot; paint {{ "blocked" if building.is_paint_blocked else "permitted" }} &middot; {{ (profile.uncertainty.geometry_note if profile.uncertainty else None) or "Geometry note pending" }}</p></div></li>
+        </ul>
+        {% if profile.data_quality and profile.data_quality.missing_or_estimated_fields %}
+        <h3>Estimated or missing inputs</h3>
+        <ul class="steps-list">
+          {% for field in profile.data_quality.missing_or_estimated_fields %}
+          <li><div class="steps-body"><p>{{ field }}</p></div></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if profile.latest_satellite_patch_png_base64 %}
+        <h3>Latest rooftop imagery</h3>
+        <img src="data:image/png;base64,{{ profile.latest_satellite_patch_png_base64 }}" alt="Satellite rooftop patch used for the latest albedo assessment" style="max-width:100%;height:auto;border-radius:12px;">
+        {% endif %}
+      </div>
+    </div>
+
+    <h2 style="margin-top:48px;font-size:22px;">Exactly three improvement options</h2>
+    <div class="scenario-grid">
+      {% for option in profile.improvement_options %}
+      <article class="card scenario-card">
+        <p class="eyebrow">{{ option.tier_id|replace("_", " ")|title }} &middot; {{ option.status|replace("_", " ") }}</p>
+        <h3>{{ option.title }}</h3>
+        <p>{{ option.specification }}</p>
+        <strong>{{ option.indoor_temp_drop_c }} &deg;C</strong>
+        <p class="muted-small">{{ option.rationale }}</p>
+        <p class="muted-small">Wet-bulb relief {{ option.wet_bulb_drop_c }} &deg;C &middot; estimated {{ option.estimated_annual_cooling_kwh }} kWh/year</p>
+      </article>
+      {% endfor %}
+    </div>
+    <p class="form-note" style="margin-top:18px;">Solar PV and vegetated roofs are excluded from paint interventions. Deep canyons below SVF 0.35 are routed to retroreflective treatment.</p>
+
+    <div class="card" data-building-engine style="margin-top:32px;">
+      <h2>Live engine verification</h2>
+      <p class="muted-small" data-building-engine-note>Re-run the same parcel through the deployed simulation and ROI endpoints with the currently displayed footprint and climate assumptions.</p>
+      <div class="metric-strip" data-building-engine-metrics>
+        <div class="metric-card is-loading"><strong>—</strong><span>Engine has not been run in this session</span></div>
+      </div>
+      <div class="form-actions" style="margin-top:16px;">
+        <button class="button button-primary" type="button" data-building-simulate>Run simulation</button>
+        <button class="button button-secondary" type="button" data-building-roi>Compute ROI</button>
+      </div>
+      <p class="form-message" data-building-engine-status role="status"></p>
+      <div data-building-engine-output style="margin-top:16px;display:none;"></div>
+    </div>
+    <script type="application/json" id="building-evidence-data">{{ building_json|tojson }}</script>
+    {% else %}
+    <div class="empty-state">
+      <h2>No assessment on file</h2>
+      <p>This parcel has not been indexed yet. Open the Explorer to inspect a mapped rooftop or submit a community pin for review.</p>
+      <a class="button button-primary" href="/explorer">Open Explorer</a>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+{% endblock %}

@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+
+{% block title %}Explorer — OpenAlbedo{% endblock %}
+{% block body_class %}oa-app{% endblock %}
+
+{% block head %}
+<link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd" crossorigin="anonymous" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js" integrity="sha384-TVqWxbDHWILsUUzJNOvfZ9KwUw3sPdYRiGed9YeAkFlxMjTG8vRl2HDuYAsTh11I" crossorigin="anonymous" defer></script>
+<script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js" integrity="sha384-QfbOCebHNw8pQiPAOd2IFee2v2A5VYZxBk0+JGZ5H+3mfzVIp6zsQNkTsfGJot93" crossorigin="anonymous" defer></script>
+<link rel="stylesheet" href="{{ asset('css/explorer.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="ex-app" data-explorer>
+  <aside class="ex-panel" aria-label="Explorer panel">
+
+    <form class="ex-search" role="search" data-ex-search autocomplete="off">
+      <label class="visually-hidden" for="ex-q">Search for a place</label>
+      <input id="ex-q" type="search" placeholder="Search a city, area or address" data-ex-q aria-autocomplete="list" aria-controls="ex-suggest">
+      <ul class="ex-suggest" id="ex-suggest" role="listbox" data-ex-suggest hidden></ul>
+    </form>
+
+    <!-- Step 1: analyse -->
+    <section class="ex-block" data-ex-start>
+      <h1 class="ex-title">Analyse an area</h1>
+      <p class="ex-text">Move the map to a neighbourhood and analyse it. Every building in view is modelled for this place's own hottest afternoons. No account needed.</p>
+      <details class="ex-conditions">
+        <summary>Weather to model</summary>
+        <label>Afternoon
+          <select data-ex-climate>
+            <option value="humid" selected>Most humid afternoons</option>
+            <option value="hottest">Hottest here</option>
+            <option value="custom">My own values</option>
+          </select>
+        </label>
+        <label>Air temperature (°C)<input type="number" data-ex-tamb value="41.5" min="20" max="55" step="0.5"></label>
+        <label>Humidity (%)<input type="number" data-ex-rh value="55" min="5" max="100" step="5"></label>
+        <p class="oa-fine" data-ex-climate-note>Taken from five years of local weather (ERA5): the top 2% of afternoons.</p>
+      </details>
+      <button type="button" class="oa-btn ex-run" data-ex-run>Analyse this area</button>
+      <div class="ex-samples" role="group" aria-label="Try a sample neighbourhood">
+        <span>Or try a city:</span>
+        <button type="button" class="ex-sample" data-ex-sample="85.8338,20.2384">Bhubaneswar</button>
+        <button type="button" class="ex-sample" data-ex-sample="77.2190,28.6330">Delhi</button>
+        <button type="button" class="ex-sample" data-ex-sample="3.3792,6.4550">Lagos</button>
+        <button type="button" class="ex-sample" data-ex-sample="31.2460,30.0480">Cairo</button>
+        <button type="button" class="ex-sample" data-ex-sample="-112.0740,33.4490">Phoenix</button>
+        <button type="button" class="ex-sample" data-ex-sample="106.8270,-6.1750">Jakarta</button>
+      </div>
+      <p class="ex-status" data-ex-status role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- Step 2: results -->
+    <section class="ex-block" data-ex-results hidden>
+      <div class="ex-summary">
+        <div><strong data-ex-n>0</strong><span>Buildings</span></div>
+        <div><strong data-ex-avg>—</strong><span>Average room temp.</span></div>
+        <div><strong data-ex-danger>0</strong><span>Wet-bulb above 32 °C</span></div>
+        <div><strong data-ex-relief>—</strong><span>Average cooling with reflective roofs</span></div>
+      </div>
+
+      <div class="ex-row">
+        <span class="ex-label">Colour by</span>
+        <div class="oa-seg" role="group" aria-label="Colour buildings by">
+          <button type="button" class="is-active" data-ex-mode="heat">Room temp.</button>
+          <button type="button" data-ex-mode="albedo">Reflectance</button>
+          <button type="button" data-ex-mode="action">Advice</button>
+        </div>
+      </div>
+      <div class="ex-legend" data-ex-legend></div>
+
+      <div class="ex-list-head"><span>Hottest buildings</span><span>Room °C</span></div>
+      <ol class="ex-list" data-ex-list></ol>
+
+      <p class="oa-fine" data-ex-meta></p>
+
+      <div class="ex-deep">
+        <b>Turn this into a plan</b>
+        <p>Deep Explorer analyses up to 2,000 buildings, ranks every roof, chooses which to coat for your budget, and saves the project with CSV, GeoJSON and a printable report.</p>
+        <a class="oa-btn oa-btn-sm" href="/explorer/deep" data-ex-deep>{% if user %}Open this area in Deep Explorer{% else %}Create a free account{% endif %}</a>
+      </div>
+    </section>
+
+    <!-- Step 3: one building -->
+    <section class="ex-block" data-ex-detail hidden>
+      <button type="button" class="ex-back" data-ex-back>Back to list</button>
+      <h2 class="ex-title" data-ex-d-name></h2>
+      <p class="ex-text" data-ex-d-sub></p>
+      <span class="ex-label">Inside, the room below</span>
+      <div class="ex-compare">
+        <div><span>Today</span><strong data-ex-d-tin></strong><small data-ex-d-twb></small></div>
+        <div class="is-cool"><span>With reflective roof</span><strong data-ex-d-tin2></strong><small data-ex-d-twb2></small></div>
+      </div>
+      <div class="ex-range" data-ex-d-range hidden>
+        <p><b>Roof type not on record.</b> We assumed a concrete slab. <span data-ex-d-range-text></span></p>
+        <button type="button" class="ex-range-link" data-ex-d-range-report>Tell us what this roof is</button>
+      </div>
+      <span class="ex-label">Outside, the roof and the street</span>
+      <div class="ex-compare">
+        <div><span>Roof surface</span><strong data-ex-d-troof></strong><small data-ex-d-air></small></div>
+        <div class="is-cool"><span>With reflective roof</span><strong data-ex-d-troof2></strong><small data-ex-d-air2></small></div>
+      </div>
+      <div data-ex-d-dose hidden>
+        <span class="ex-label" data-ex-d-dose-title>Through the worst heatwave here</span>
+        <div class="ex-compare">
+          <div><span>Heat dose</span><strong data-ex-d-dose1></strong><small data-ex-d-night1></small></div>
+          <div class="is-cool"><span>With reflective roof</span><strong data-ex-d-dose2></strong><small data-ex-d-night2></small></div>
+        </div>
+        <p class="oa-fine">Degree-hours of indoor wet-bulb above 28 °C over three days and nights, from the hour-by-hour weather of that spell.</p>
+      </div>
+      <dl class="ex-facts" data-ex-d-facts></dl>
+      <div class="ex-advice">
+        <span class="ex-label">Advice</span>
+        <p data-ex-d-advice></p>
+        <p class="oa-fine" data-ex-d-why></p>
+      </div>
+      <p class="oa-fine">Modeled values for the conditions above. Not a measurement.</p>
+      <details class="ex-report" data-ex-report>
+        <summary>Is this roof different?</summary>
+        <form data-ex-report-form>
+          <label>This roof is
+            <select data-ex-report-type required>
+              <option value="">Choose…</option>
+              <option value="metal">Metal sheet</option>
+              <option value="concrete">Concrete</option>
+              <option value="clay_tile">Clay tile</option>
+              <option value="asphalt_shingle">Asphalt shingle</option>
+              <option value="white_coated">Already white or reflective</option>
+              <option value="solar_panels">Solar panels</option>
+              <option value="green_roof">Plants or garden</option>
+              <option value="thatch">Thatch</option>
+              <option value="glass">Glass</option>
+              <option value="other">Something else</option>
+            </select>
+          </label>
+          <label>Note (optional)<input type="text" maxlength="280" data-ex-report-note placeholder="For example: painted white in 2025"></label>
+          <button type="submit" class="oa-btn oa-btn-sm">Send</button>
+          <p class="oa-fine" data-ex-report-status role="status">Sent without your name. Reviewed before it improves the map. <a href="/privacy">Privacy</a></p>
+        </form>
+      </details>
+    </section>
+
+    <details class="ex-trust">
+      <summary>Where these numbers come from</summary>
+      <ul>
+        <li><b>Buildings:</b> Overture Maps and OpenStreetMap outlines and heights.</li>
+        <li><b>Roofs:</b> reflectance from satellite imagery where available, otherwise from the roof material.</li>
+        <li><b>Heat:</b> a day-and-night heat model of the room under the roof through the place's worst recorded heatwave, checked against indoor loggers in real homes. Room temperature is what the room feels like (air and surfaces together); wet-bulb comes from the psychrometric equation.</li>
+        <li><b>Limits:</b> these are model estimates, not measurements. Field checks are being planned.</li>
+      </ul>
+      <a href="/science">Read the method</a> · <a href="/reports/bhubaneswar">Case study: Bhubaneswar</a>
+    </details>
+    <p class="ex-foot oa-fine">The open Explorer shows up to 400 buildings at a time. <a href="/explorer/deep">Deep Explorer</a> · <a href="/lab#lab-guides">Guides</a></p>
+  </aside>
+
+  <div class="ex-map" id="ex-map" aria-label="Map"></div>
+  <div class="ex-toast" data-ex-toast hidden></div>
+</div>
+{% endblock %}
+
+{% block footer %}{% endblock %}
+
+{% block scripts %}<script src="{{ asset('js/oa_think.js') }}" defer></script><script src="{{ asset('js/openalbedo-maps.js') }}" defer></script><script src="{{ asset('js/explorer.js') }}" defer></script>{% endblock %}

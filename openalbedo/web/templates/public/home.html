@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+
+{% block title %}OpenAlbedo — Building intelligence for cooler cities{% endblock %}
+{% block nav_class %}is-overlay{% endblock %}
+{% block nav_theme %}night{% endblock %}
+
+{% block head %}
+<link rel="preconnect" href="https://huggingface.co" crossorigin>
+<link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<link rel="preconnect" href="https://unpkg.com" crossorigin>
+<meta name="description" content="OpenAlbedo shows how hot the room under every roof gets, and how much heat each roof gives the street. Deep Explorer for cities, and a free map of the whole world.">
+<meta property="og:title" content="OpenAlbedo — Building intelligence for cooler cities">
+<meta property="og:description" content="How hot every room gets, and which roofs to cool first. Free and open source.">
+<link rel="preload" as="image" href="{{ asset('video/hero-poster.webp') }}" fetchpriority="high">
+<link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd" crossorigin="anonymous" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js" integrity="sha384-TVqWxbDHWILsUUzJNOvfZ9KwUw3sPdYRiGed9YeAkFlxMjTG8vRl2HDuYAsTh11I" crossorigin="anonymous" defer></script>
+<script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js" integrity="sha384-QfbOCebHNw8pQiPAOd2IFee2v2A5VYZxBk0+JGZ5H+3mfzVIp6zsQNkTsfGJot93" crossorigin="anonymous" defer></script>
+<link rel="stylesheet" href="{{ asset('css/home.css') }}">
+{% endblock %}
+
+{% block content %}
+
+<section class="hv" data-hv data-nav-night aria-labelledby="oa-title">
+  <video class="hv-video" data-hv-video autoplay muted loop playsinline preload="auto" poster="{{ asset('video/hero-poster.webp') }}" aria-hidden="true" disablepictureinpicture disableremoteplayback>
+    <source src="{{ asset('video/hero-960-av1.mp4') }}" type='video/mp4; codecs="av01.0.05M.08"' media="(max-width: 900px)">
+    <source src="{{ asset('video/hero-1600-av1.mp4') }}" type='video/mp4; codecs="av01.0.08M.08"' media="(min-width: 901px)">
+    <source src="{{ asset('video/hero-960.mp4') }}" type="video/mp4" media="(max-width: 900px)">
+    <source src="{{ asset('video/hero-1600.mp4') }}" type="video/mp4">
+  </video>
+  <div class="hv-shade" aria-hidden="true"></div>
+  <div class="hv-copy">
+    <h1 id="oa-title" class="hv-title">OpenAlbedo</h1>
+    <p class="hv-sub">Building intelligence for cooler cities</p>
+    <div class="hv-actions">
+      <a class="hv-btn is-solid" href="/explorer/deep">Try Deep Explorer<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></a>
+      <a class="hv-btn" href="/maps">Explore the map<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></a>
+    </div>
+  </div>
+</section>
+
+<section class="hs" aria-labelledby="hs-title">
+  <div class="oa-wrap hs-inner">
+    <h2 id="hs-title" class="hs-title">On a summer afternoon, the hottest place in a city is often a room under a thin roof. OpenAlbedo finds those rooms, building by building, and the roofs that would cool them.</h2>
+  </div>
+</section>
+
+<section class="hp" aria-label="Products">
+  <div class="hp-grid">
+    <article class="hp-tile is-light" data-live-city data-lon="85.8338" data-lat="20.2382" data-zoom="16.3" data-pitch="56" data-bearing="-18" data-ground="satellite">
+      <div class="hp-copy">
+        <h2 class="hp-title">Deep Explorer</h2>
+        <p class="hp-sub">Which roofs to cool first, for the money you have.</p>
+        <div class="hp-links">
+          <a class="oa-btn" href="/explorer/deep">{% if user %}Open{% else %}Get started{% endif %}</a>
+          <a class="oa-arrow" href="#deep-explorer">Learn more</a>
+        </div>
+      </div>
+      <div class="hp-media"><div class="hp-map" data-live-city-map aria-hidden="true"></div></div>
+    </article>
+
+    <article class="hp-tile is-dark" data-live-city data-lon="-74.0110" data-lat="40.7075" data-zoom="15.1" data-ground="dark">
+      <div class="hp-copy">
+        <h2 class="hp-title">OpenAlbedo Maps</h2>
+        <p class="hp-sub">A free map of the whole world, with an open API.</p>
+        <div class="hp-links">
+          <a class="oa-btn on-night" href="/maps">Open the map</a>
+          <a class="oa-arrow" href="/maps#developers">Map API</a>
+        </div>
+      </div>
+      <div class="hp-media"><div class="hp-map" data-live-city-map aria-hidden="true"></div></div>
+    </article>
+  </div>
+</section>
+
+<!-- Real Bhubaneswar buildings, coloured by the model as you scroll -->
+<section class="hc" id="city" aria-labelledby="hc-title" data-hc>
+  <div class="hc-sticky">
+    <div class="hc-map" data-hc-map aria-label="3D map of the Old Town around the Lingaraj Temple, Bhubaneswar, coloured by modelled indoor heat" role="img"></div>
+    <div class="hc-poster" data-hc-poster aria-hidden="true"></div>
+    <div class="hc-hud" aria-live="polite">
+      <span class="hc-hud-k" data-hc-metric>Room temperature, 2 pm</span>
+      <strong data-hc-value>—</strong>
+      <span class="hc-hud-s" data-hc-sub>average of 1,800 buildings</span>
+      <div class="hc-ramp"><i data-hc-ramp></i><span data-hc-lo>34 °C</span><span data-hc-hi>42 °C</span></div>
+    </div>
+    <div class="hc-tip" data-hc-tip hidden></div>
+  </div>
+
+  <div class="hc-steps">
+    <div class="hc-step" data-step="heat">
+      <div class="hc-card">
+        <p class="hc-place">Old Town, around the Lingaraj Temple, Bhubaneswar</p>
+        <h2 id="hc-title" class="hc-h">Every roof, modelled.</h2>
+        <p>1,800 real buildings, each coloured by the warmest its top-floor room gets during Bhubaneswar's hottest recorded heatwave, {{ city.t_amb_c }} °C outside in May 2024. Rooms under concrete slabs reach about {{ city.room_base_c }} °C and stay near {{ city.room_night_c }} °C at night.</p>
+      </div>
+    </div>
+    <div class="hc-step" data-step="wetbulb">
+      <div class="hc-card">
+        <h2 class="hc-h">Humidity changes the picture.</h2>
+        <p>Wet-bulb temperature combines heat and humidity. Above about 32 °C, staying comfortable at rest becomes hard. Rooms here peak a little below that line, with humid air leaving little margin.</p>
+      </div>
+    </div>
+    <div class="hc-step" data-step="cool">
+      <div class="hc-card">
+        <h2 class="hc-h">Now coat the roofs.</h2>
+        <p>The same buildings with a reflective coating. Across the city, rooms cool by about {{ city.mean_relief_c }} °C. Roofs that would glare into taller neighbours, or already carry solar panels or plants, are left alone.</p>
+      </div>
+    </div>
+    <div class="hc-step" data-step="plan">
+      <div class="hc-card">
+        <h2 class="hc-h">Start where it matters.</h2>
+        <p>Budgets are limited. In blue, the first 15% of roofs to coat here, ranked by relief per rupee.</p>
+        <a class="oa-btn" href="/explorer/deep">Plan it in Deep Explorer</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec hd" id="deep-explorer" aria-labelledby="hd-title">
+  <div class="oa-wrap">
+    <div class="hd-head">
+      <h2 id="hd-title" class="hd-title">From a heat map to a plan your council can fund.</h2>
+      <p class="hd-lede">Draw up to 2,000 buildings. Deep Explorer models every room and every roof on your city's own hottest and most humid afternoons, then ranks the roofs to cool first.</p>
+    </div>
+    <div class="hd-grid">
+      <article><h3>Your city's weather</h3><p>Five years of local records pick the hottest afternoons, and the most humid ones.</p></article>
+      <article><h3>Inside and outside</h3><p>The room's temperature and wet-bulb, and the roof's own surface heat that warms the street.</p></article>
+      <article><h3>People first</h3><p>Set a budget. Roofs are ranked by relief per rupee where rooms run hottest.</p></article>
+      <article><h3>Roofs to leave alone</h3><p>Solar, green, and roofs that would glare into taller neighbours are left out, with the reason.</p></article>
+      <article><h3>Saved projects</h3><p>Mark roofs approved or visited, add site notes, and come back to it later.</p></article>
+      <article><h3>Ready to hand over</h3><p>CSV, GeoJSON, or a printed report with the map, the list and the method.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper hk" id="calculator" aria-labelledby="hk-title" data-hk>
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 id="hk-title" class="oa-d2">Try it on one room.</h2>
+      <p class="oa-body">Pick a roof, set the weather, and watch the room change. The same model runs for whole cities.</p>
+    </div>
+    <div class="hk-grid">
+      <div class="hk-controls">
+        <fieldset class="hk-roofs">
+          <legend>Roof</legend>
+          <label><input type="radio" name="hk-roof" value="metal" checked><span><b>Metal sheet</b><small>Homes and sheds</small></span></label>
+          <label><input type="radio" name="hk-roof" value="concrete"><span><b>Concrete slab</b><small>Most city homes</small></span></label>
+          <label><input type="radio" name="hk-roof" value="tile"><span><b>Clay tile</b><small>Older houses</small></span></label>
+        </fieldset>
+        <label class="hk-range">Air temperature <output data-hk-out="t_amb">41.5 °C</output>
+          <input type="range" min="30" max="48" step="0.5" value="41.5" data-hk-in="t_amb"></label>
+        <label class="hk-range">Humidity <output data-hk-out="rh">55 %</output>
+          <input type="range" min="20" max="90" step="5" value="55" data-hk-in="rh"></label>
+        <p class="oa-fine">A 40 m² top-floor room at 2 pm in May, at 20° N. Modelled, not measured.</p>
+      </div>
+      <div class="hk-result" aria-live="polite">
+        <div class="hk-col">
+          <span>Today</span>
+          <div class="hk-bar"><i data-hk-bar="today"></i></div>
+          <strong data-hk="today_t">—</strong>
+          <small data-hk="today_wb">wet-bulb —</small>
+        </div>
+        <div class="hk-col is-cool">
+          <span>With a reflective coating</span>
+          <div class="hk-bar"><i data-hk-bar="cool"></i></div>
+          <strong data-hk="cool_t">—</strong>
+          <small data-hk="cool_wb">wet-bulb —</small>
+        </div>
+        <div class="hk-delta">
+          <strong data-hk="relief">—</strong>
+          <span data-hk="verdict">cooler indoors</span>
+          <small data-hk="outdoor">Outdoor wet-bulb —</small>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec ho-two" aria-labelledby="two-title">
+  <div class="oa-wrap">
+    <h2 id="two-title" class="ho-two-title">No account? Use Open Explorer.</h2>
+    <p class="ho-two-sub">Search any place and analyse up to 400 buildings without signing in. Deep Explorer adds 2,000 buildings, budgets, saved projects and reports, free.</p>
+    <div class="oa-actions ho-center">
+      <a class="oa-btn" href="/explorer">Open Explorer</a>
+      <a class="oa-btn oa-btn-line" href="/contribute">Improve the map</a>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper" id="faq" aria-labelledby="faq-title">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 id="faq-title" class="oa-d2">Questions</h2>
+    </div>
+    <div class="hq-list ho-faq">
+      <details><summary>Is it really free?</summary><p>Yes, for everyone, including companies. OpenAlbedo is open source under the MIT licence, the data is open, and the map streams from Hugging Face at no cost to anyone. There are no paid plans, now or later.</p></details>
+      <details><summary>Which places does it cover?</summary><p>The whole planet, wherever building outlines are mapped. Analyse any area and its buildings are fetched and modelled in under a minute.</p></details>
+      <details><summary>How accurate is it?</summary><p>The model follows published heat-balance equations, and every step and its limits are on the <a href="/science">Science page</a>. We are now checking it against satellite heat measurements and real rooms. Until that is done, treat results as a ranking and a first estimate.</p></details>
+      <details><summary>Why not paint every roof white?</summary><p>A bright roof facing taller buildings across a narrow street reflects heat into their windows. Solar and green roofs already help. OpenAlbedo leaves those roofs out and says why.</p></details>
+      <details><summary>What happens to my data?</summary><p>We never sell it and never store where you are. The <a href="/privacy">privacy page</a> explains everything in plain words.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="hz" aria-labelledby="cta-title">
+  <div class="oa-wrap hz-inner">
+    <h2 id="cta-title" class="hz-title">Find the hottest roofs in your city.</h2>
+    <div class="oa-actions ho-center">
+      <a class="oa-btn" href="/explorer/deep">Try Deep Explorer</a>
+      <a class="oa-btn oa-btn-line" href="/about#contact">Talk to us</a>
+    </div>
+  </div>
+</section>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('js/home_hero.js') }}" defer></script>
+<script src="{{ asset('js/live_city.js') }}" defer></script>
+<script src="{{ asset('js/oa_home.js') }}" defer></script>
+{% endblock %}

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="OpenAlbedo measures the heat inside every building from open satellite data, and shows cities which roofs to cool first.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="icon" type="image/png" href="/static/img/logo-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <title>{% block title %}OpenAlbedo{% endblock %}</title>
+  <link rel="stylesheet" href="{{ asset('css/site.css') }}">
+  {% block head %}{% endblock %}
+  <link rel="stylesheet" href="{{ asset('css/oa.css') }}">
+  <link rel="stylesheet" href="{{ asset('css/aero.css') }}">
+  <link rel="stylesheet" href="{{ asset('css/design.css') }}">
+</head>
+{% set cur_path = request.url.path %}
+<body class="oa-site {% block body_class %}{% endblock %}">
+
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  {% block header %}
+  <header class="oa-nav {% block nav_class %}{% endblock %}" data-nav data-theme="{% block nav_theme %}light{% endblock %}">
+    <div class="oa-nav-inner">
+      <a class="oa-logo" href="/" aria-label="OpenAlbedo home">
+        <img class="oa-logo-ink" src="{{ asset('img/logo-wordmark-light.png') }}" alt="OpenAlbedo" width="140" height="26">
+        <img class="oa-logo-white" src="{{ asset('img/logo-wordmark-dark.png') }}" alt="" width="140" height="26" aria-hidden="true">
+      </a>
+
+      <nav class="oa-nav-links" aria-label="Primary">
+        <a href="/explorer/deep" {% if cur_path.startswith('/explorer/deep') %}aria-current="page"{% endif %}>Deep Explorer</a>
+        <a href="/maps" {% if cur_path.startswith('/maps') %}aria-current="page"{% endif %}>Maps</a>
+        <a href="/contribute" {% if cur_path.startswith('/contribute') %}aria-current="page"{% endif %}>Contribute</a>
+        <a href="/science" {% if cur_path.startswith('/science') or cur_path.startswith('/lab') or cur_path.startswith('/reports') %}aria-current="page"{% endif %}>Science</a>
+        <a href="/about" {% if cur_path.startswith('/about') %}aria-current="page"{% endif %}>About</a>
+      </nav>
+
+      <div class="oa-nav-actions">
+        {% if user %}
+        {% set account_name = user.full_name or user.email %}
+        <div class="account-menu" data-account-menu>
+          <button type="button" class="oa-nav-account" data-account-menu-trigger aria-expanded="false" aria-haspopup="menu" aria-controls="account-menu-panel">
+            <span class="oa-avatar" aria-hidden="true">{{ account_name[:1]|upper }}</span>
+            <span>Account</span>
+          </button>
+          <div class="account-menu-panel" id="account-menu-panel" role="menu" data-account-menu-panel hidden>
+            <div class="account-menu-label">{{ account_name }}</div>
+            <a href="/explorer/deep" role="menuitem">Deep Explorer projects</a>
+            <a href="/account" role="menuitem">Profile</a>
+            {% if user.is_municipal %}<a href="/portal/municipal" role="menuitem">Municipal workspace</a>{% else %}<a href="/portal/homeowner" role="menuitem">My buildings</a>{% endif %}
+            <a href="/account/settings" role="menuitem">Settings</a>
+            <button type="button" role="menuitem" data-signout>Sign out</button>
+          </div>
+        </div>
+        {% else %}
+        <a class="oa-nav-signin" href="/signin">Sign in</a>
+        {% endif %}
+        <a class="oa-btn oa-btn-sm" href="/explorer">Open Explorer</a>
+        <button type="button" class="oa-nav-burger" id="mobile-nav-toggle" aria-expanded="false" aria-controls="mobile-nav-drawer" aria-label="Menu">
+          <span></span><span></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="oa-nav-sheet" id="mobile-nav-drawer" hidden>
+      <nav aria-label="Mobile">
+        <a href="/explorer">Open Explorer</a>
+        <a href="/explorer/deep">Deep Explorer</a>
+        <a href="/maps">Maps</a>
+        <a href="/contribute">Contribute</a>
+        <a href="/science">Science</a>
+        <a href="/about">About</a>
+        {% if user %}<a href="/account">Account</a>{% else %}<a href="/signin">Sign in</a>{% endif %}
+      </nav>
+    </div>
+  </header>
+  {% endblock %}
+
+  <main id="main-content">
+    {% block content %}{% endblock %}
+  </main>
+
+  {% block footer %}
+  <footer class="oa-footer">
+    <div class="oa-spectrum" aria-hidden="true"></div>
+    <div class="oa-wrap">
+      <div class="oa-footer-top">
+        <div class="oa-footer-brand">
+          <a href="/" aria-label="OpenAlbedo home"><img class="ae-foot-logo" src="{{ asset('img/logo-wordmark-dark.png') }}" alt="OpenAlbedo" width="168" height="31"></a>
+          <p>Building-scale heat intelligence and a free map of the world, from open satellite data.</p>
+          <p class="ae-foot-tag">Free for everyone. Open source. Made in India, for the planet.</p>
+        </div>
+        <nav aria-label="Product"><h4>Products</h4><a href="/explorer/deep">Deep Explorer</a><a href="/maps">Maps</a><a href="/explorer">Open Explorer</a><a href="/maps#developers">Map API</a></nav>
+        <nav aria-label="Research"><h4>Research</h4><a href="/science">Method</a><a href="/lab">Lab</a><a href="/reports/bhubaneswar">Case study: Bhubaneswar</a></nav>
+        <nav aria-label="Open source"><h4>Open source</h4><a href="/contribute">Contribute</a><a href="/open-data">Open data</a><a href="https://github.com/jibitesh-auth/OpenAlbedo" rel="noopener">Source code</a><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
+      </div>
+      <div class="oa-footer-base">
+        <span>© 2026 OpenAlbedo contributors · Free for everyone · <a href="https://github.com/jibitesh-auth/OpenAlbedo/blob/main/LICENSE" rel="noopener">MIT License</a></span>
+        <span>Data: Copernicus Sentinel-2 · Overture Maps Foundation · OpenStreetMap contributors</span>
+              </div>
+    </div>
+  </footer>
+  {% endblock %}
+
+  <script src="{{ asset('js/platform.js') }}" defer></script>
+  <script src="{{ asset('js/site.js') }}" defer></script>
+  <script src="{{ asset('js/oa_site.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

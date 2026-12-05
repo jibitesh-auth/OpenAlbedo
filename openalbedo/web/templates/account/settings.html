@@ -1,0 +1,48 @@
+{% extends "account/base.html" %}
+
+{% block account_content %}
+<div class="account-content">
+  <p class="eyebrow">Settings</p>
+  <h1>Account settings</h1>
+  <p class="muted-small">Update your profile or change your password. Email addresses are fixed for audit continuity.</p>
+
+  <form class="card ui-form" data-api-form="profile" style="margin-top:24px;" novalidate>
+    <div class="field">
+      <label for="settings-name">Full name</label>
+      <input id="settings-name" name="full_name" type="text" value="{{ user.full_name or '' }}" required minlength="2">
+    </div>
+    {% if user.is_municipal %}
+    <div class="field">
+      <label for="settings-department">Department</label>
+      <input id="settings-department" name="department" type="text" value="{{ user.department or '' }}">
+    </div>
+    <div class="field">
+      <label for="settings-designation">Designation</label>
+      <input id="settings-designation" name="designation" type="text" value="{{ user.designation or '' }}">
+    </div>
+    {% endif %}
+    <div class="field">
+      <label for="settings-email">Email (read only)</label>
+      <input id="settings-email" type="email" value="{{ user.email }}" readonly>
+    </div>
+    <hr class="settings-divider">
+    <div class="field">
+      <label for="settings-current-password">Current password (required to change password)</label>
+      <input id="settings-current-password" name="current_password" type="password" autocomplete="current-password">
+    </div>
+    <div class="field">
+      <label for="settings-new-password">New password</label>
+      <input id="settings-new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" data-password-strength>
+    </div>
+    <div class="field">
+      <label for="settings-confirm-password">Confirm new password</label>
+      <input id="settings-confirm-password" name="confirm_password" type="password" autocomplete="new-password">
+    </div>
+    <p class="form-message" role="status"></p>
+    <div class="form-actions">
+      <button class="button button-primary" type="submit">Save changes</button>
+      <a class="button button-secondary" href="/account">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

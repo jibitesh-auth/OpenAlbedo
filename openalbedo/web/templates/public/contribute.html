@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block title %}Contribute — OpenAlbedo{% endblock %}
+
+{% block head %}
+<meta name="description" content="Help build the free world map and the world roof map. Every accepted edit earns points and credit.">
+<link rel="stylesheet" href="{{ asset('css/developers.css') }}">
+{% endblock %}
+
+{% block content %}
+<header class="oa-phero">
+  <div class="oa-wrap">
+    <h1 class="oa-d1">A better map, made by the people who use it.</h1>
+    <p class="oa-lede">You know your street better than any satellite. Tell us what is missing or wrong, and the whole world gets a better map, free.</p>
+  </div>
+</header>
+
+<section class="oa-sec-tight">
+  <div class="oa-wrap">
+    <div class="ct-ways">
+      <article>
+        <h2>Fix the map</h2>
+        <p>On <a href="/maps">Maps</a>, centre the spot and choose <b>Suggest an edit</b>: a missing road, building or shop, or a wrong name.</p>
+      </article>
+      <article>
+        <h2>Correct a roof</h2>
+        <p>In the <a href="/explorer">Explorer</a>, open any building and choose <b>Is this roof different?</b> Tell us if it is metal, concrete, solar panels or something else.</p>
+      </article>
+      <article>
+        <h2>Improve the code</h2>
+        <p>The software is open source. Read the <a href="https://github.com/jibitesh-auth/OpenAlbedo/blob/main/CONTRIBUTING.md" rel="noopener">guide</a> and send a pull request.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper">
+  <div class="oa-wrap ct-grid">
+    <div>
+      <h2 class="oa-d2">What you get</h2>
+      <ul class="ct-perks">
+        <li><b>Points.</b> One for every edit you send while signed in, five more when it is accepted.</li>
+        <li><b>Levels.</b> Mapper at 10 points, Surveyor at 50, Cartographer at 200, Pathfinder at 1,000.</li>
+        <li><b>Credit.</b> If you choose, your name goes on the leaderboard and in the credits of every map release on Hugging Face.</li>
+        <li><b>A map that works for you.</b> Your edits reach every app that uses OpenAlbedo Maps.</li>
+      </ul>
+      <p class="oa-fine">Every edit is checked by a person before it changes the map. Edits keep no link to your account; only your points do.</p>
+    </div>
+    <div class="ct-board">
+      <h2 class="ct-board-h">Top contributors</h2>
+      <ol data-ct-leaders><li class="ct-empty">Loading…</li></ol>
+      <p class="oa-fine" data-ct-totals></p>
+      {% if user %}
+      <form class="ct-me" data-ct-me>
+        <p data-ct-me-line>Your points are loading…</p>
+        <label>Name on the leaderboard <input type="text" maxlength="40" placeholder="Leave empty to stay hidden" data-ct-name></label>
+        <button type="submit" class="oa-btn oa-btn-sm">Save</button>
+        <p class="oa-fine" data-ct-me-status aria-live="polite"></p>
+      </form>
+      {% else %}
+      <p class="ct-me"><a class="oa-btn oa-btn-sm" href="/signup">Create a free account</a> to earn points.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}<script src="{{ asset('js/contribute.js') }}" defer></script>{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="account-shell">
+  <aside class="account-rail">
+    <div class="account-rail-head">
+      <span class="account-rail-mark" aria-hidden="true"></span>
+      <span class="eyebrow">Account</span>
+    </div>
+    <nav class="account-nav" aria-label="Account">
+      <a href="/account" {% if request.url.path == '/account' %}aria-current="page"{% endif %}>Profile</a>
+      <a href="/account/settings" {% if request.url.path == '/account/settings' %}aria-current="page"{% endif %}>Settings</a>
+      <a href="/account/saved" {% if request.url.path == '/account/saved' %}aria-current="page"{% endif %}>Saved items</a>
+    </nav>
+  </aside>
+
+  <section class="account-panel">
+    <div class="account-content">
+      {% block account_content %}{% endblock %}
+    </div>
+  </section>
+</div>
+{% endblock %}

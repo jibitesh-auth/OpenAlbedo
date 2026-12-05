@@ -108,6 +108,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let activeBasemap = "map"; // Default crisp Street 3D Map (Satellite 30cm one click away)
 
+  if (!window.maplibregl || typeof window.maplibregl.Map !== "function") {
+    const statusEl = document.getElementById("explore-status");
+    if (statusEl) {
+      statusEl.dataset.tone = "error";
+      statusEl.textContent = "The 3D map library could not load. Check your connection and reload the Explorer.";
+    }
+    return;
+  }
+
   if (window.pmtiles && typeof maplibregl.addProtocol === "function") {
     const pmtilesProtocol = new pmtiles.Protocol();
     maplibregl.addProtocol("pmtiles", pmtilesProtocol.tile);
@@ -132,18 +141,64 @@ document.addEventListener("DOMContentLoaded", () => {
     refreshExpiredTiles: false
   });
 
+  // Exposed for diagnostics and integration tests without altering UI behavior.
+  window._openalbedoMap = map;
+
   // Google-Earth-style 3D spherical globe + glowing space horizon (MapLibre GL v5+)
   map.on("style.load", () => {
+    // Patch the stock 3D layer before its first paint; missing render heights in
+    // OpenFreeMap tiles otherwise emit worker warnings for null numeric values.
+    if (map.getLayer("building-3d")) {
+      map.setPaintProperty("building-3d", "fill-extrusion-base", ["coalesce", ["get", "render_min_height"], 0]);
+      map.setPaintProperty("building-3d", "fill-extrusion-height", ["coalesce", ["get", "render_height"], 0]);
+      if (typeof map.setLayerZoomRange === "function") {
+        map.setLayerZoomRange("building-3d", 13.5, 24);
+      }
+    }
+    // OpenFreeMap shield sprites expect a present ref_length; tiles with null
+    // values otherwise emit repeated worker warnings. Render an unknown sprite
+    // instead so shields stay silent and legible on imperfect vector tiles.
+    const shieldLength = ["case", ["has", "ref_length"], ["to-string", ["get", "ref_length"]], "unknown"];
+    const shieldNetwork = ["case", ["has", "network"], ["to-string", ["get", "network"]], "us"];
+    const shieldRef = ["case", ["has", "ref"], ["to-string", ["get", "ref"]], ""];
+    const shieldGeometry = ["match", ["geometry-type"], ["LineString", "MultiLineString"], true, false];
+    const shieldLengthGate = ["<=", ["coalesce", ["get", "ref_length"], 7], 6];
+    if (map.getLayer("highway-shield-non-us")) {
+      map.setLayoutProperty("highway-shield-non-us", "icon-image", ["concat", "road_", shieldLength]);
+      map.setLayoutProperty("highway-shield-non-us", "text-field", shieldRef);
+      map.setFilter("highway-shield-non-us", ["all", shieldLengthGate, shieldGeometry,
+        ["match", ["get", "network"], ["us-highway", "us-interstate", "us-state"], false, true]]);
+    }
+    if (map.getLayer("highway-shield-us-interstate")) {
+      map.setLayoutProperty("highway-shield-us-interstate", "icon-image", ["concat", shieldNetwork, "_", shieldLength]);
+      map.setLayoutProperty("highway-shield-us-interstate", "text-field", shieldRef);
+      map.setFilter("highway-shield-us-interstate", ["all", shieldLengthGate, shieldGeometry,
+        ["match", ["get", "network"], ["us-interstate"], true, false]]);
+    }
+    if (map.getLayer("road_shield_us")) {
+      map.setLayoutProperty("road_shield_us", "icon-image", ["concat", shieldNetwork, "_", shieldLength]);
+      map.setLayoutProperty("road_shield_us", "text-field", shieldRef);
+      map.setFilter("road_shield_us", ["all", shieldLengthGate, shieldGeometry,
+        ["match", ["get", "network"], ["us-highway", "us-state"], true, false]]);
+    }
     if (typeof map.setProjection === "function") {
       map.setProjection({ type: "globe" });
     }
     if (typeof map.setSky === "function") {
       map.setSky({
-        "sky-color": "#020612",
+        "sky-color": "#0b1120",
         "horizon-color": "#1d4ed8",
-        "fog-color": "#09152b",
+        "fog-color": "#0b1120",
         "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0]
       });
+    }
+  });
+
+  // Flatten pitch automatically when zooming out to country/globe level to prevent WebGL horizon tearing.
+  map.on("zoom", () => {
+    if (isOrbitalFlying) return;
+    if (map.getZoom() < 11.5 && map.getPitch() > 0.5) {
+      map.setPitch(0);
     }
   });
 
@@ -151,6 +206,15 @@ document.addEventListener("DOMContentLoaded", () => {
   let isOrbitalFlying = false;
 
   function flyGoogleEarth(lon, lat, targetZoom = 16.4) {
+    // Respect users who have asked their OS to minimise motion.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setStatus("Moving to selected location.");
+      map.jumpTo({ center: [lon, lat], zoom: targetZoom, pitch: 0, bearing: 0 });
+      isOrbitalFlying = false;
+      lastAnalyzedCenterKey = "";
+      smartAnalyzeViewport(pendingExploreLabel);
+      return;
+    }
     // Signature 3-Stage Orbital Earth Flight: Climb to Space -> Rotate Curved Globe -> Swoop onto Roofs
     const mySeq = ++orbitalFlightSeq;
     isOrbitalFlying = true;
@@ -175,8 +239,8 @@ document.addEventListener("DOMContentLoaded", () => {
       map.easeTo({
         center: [lon, lat],
         zoom: orbitZoom,
-        pitch: 10,
-        bearing: -15,
+        pitch: 0,
+        bearing: 0,
         duration: glideMs,
         easing: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
         essential: true
@@ -236,7 +300,7 @@ document.addEventListener("DOMContentLoaded", () => {
     albedo: [
       "interpolate",
       ["linear"],
-      ["get", "albedo_base"],
+      ["coalesce", ["get", "albedo_base"], 0.22],
       0.08, "#e63946", // Dark / soiled roofs (0.08 - 0.12): Red
       0.12, "#e63946",
       0.15, "#f77f00", // Weathered concrete / iron roofs (0.15 - 0.22): Orange
@@ -260,7 +324,7 @@ document.addEventListener("DOMContentLoaded", () => {
     wetbulb: [
       "interpolate",
       ["linear"],
-      ["get", "t_wb_base"],
+      ["coalesce", ["get", "t_wb_base"], 30.0],
       26.0, "#8ccf9b",
       30.0, "#e3a83b",
       32.5, "#e3a83b",
@@ -316,8 +380,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // --- 4. Status Banner Helpers ---
   const statusEl = document.getElementById("explore-status");
+  let statusStamp = 0;
   function setStatus(message, isError = false, isScanning = false) {
+    statusStamp += 1;
     statusEl.textContent = message;
+    statusEl.setAttribute("aria-live", isError ? "assertive" : "polite");
     if (isError) {
       statusEl.className = "status-banner visible error";
     } else if (isScanning) {
@@ -326,8 +393,23 @@ document.addEventListener("DOMContentLoaded", () => {
       statusEl.className = "status-banner visible";
     }
   }
-  function clearStatus() {
+  function clearStatus(stamp) {
+    if (stamp !== undefined && stamp !== statusStamp) return;
     statusEl.className = "status-banner";
+    statusEl.setAttribute("aria-live", "polite");
+  }
+  function scheduleStatusClear(delay) {
+    const stamp = statusStamp;
+    window.setTimeout(() => clearStatus(stamp), delay);
+  }
+  function syncActive(group, active) {
+    group.forEach(item => {
+      const isActive = item === active;
+      item.classList.toggle("active", isActive);
+      if (item.hasAttribute("aria-pressed") || item.dataset.mode || item.dataset.preset || item.dataset.scenario || item.dataset.basemap || item.dataset.cview) {
+        item.setAttribute("aria-pressed", String(isActive));
+      }
+    });
   }
 
   // --- 5. Map Load & Layer Setup (Crisp Google-Earth 3D Globe Stack) ---
@@ -335,7 +417,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function applyBasemapMode(mode) {
     activeBasemap = mode;
-    const isSat = mode === "satellite";
+    const isSat = mode === "sat" || mode === "satellite";
     const visSat = isSat ? "visible" : "none";
     const visMap = isSat ? "none" : "visible";
 
@@ -541,7 +623,7 @@ document.addEventListener("DOMContentLoaded", () => {
       maxzoom: 13.8,
       paint: {
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 1, 10, 6, 20, 11, 28, 13.8, 8],
-        "circle-color": ["interpolate", ["linear"], ["get", "tAmb"], 30, "#e3a83b", 38, "#e3a83b", 44, "#ff7251"],
+        "circle-color": ["interpolate", ["linear"], ["coalesce", ["get", "tAmb"], 36], 30, "#e3a83b", 38, "#e3a83b", 44, "#ff7251"],
         "circle-opacity": ["interpolate", ["linear"], ["zoom"], 0, 0.28, 12, 0.24, 13.8, 0.0]
       }
     });
@@ -554,7 +636,7 @@ document.addEventListener("DOMContentLoaded", () => {
       maxzoom: 13.8,
       paint: {
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 1, 4.5, 6, 7.5, 11, 10, 13.8, 3],
-        "circle-color": ["interpolate", ["linear"], ["get", "albedo"], 0.19, "#ff7251", 0.23, "#e3a83b", 0.27, "#8bd0d8"],
+        "circle-color": ["interpolate", ["linear"], ["coalesce", ["get", "albedo"], 0.23], 0.19, "#ff7251", 0.23, "#e3a83b", 0.27, "#8bd0d8"],
         "circle-stroke-width": 1.5,
         "circle-stroke-color": "#ffffff",
         "circle-opacity": ["interpolate", ["linear"], ["zoom"], 0, 0.95, 12.5, 0.85, 13.8, 0.0]
@@ -568,6 +650,7 @@ document.addEventListener("DOMContentLoaded", () => {
       minzoom: 1.5,
       maxzoom: 13.5,
       layout: {
+        "text-font": ["Noto Sans Regular"],
         "text-field": ["concat", ["get", "name"], "\nα ", ["to-string", ["get", "albedo"]], " · -", ["to-string", ["get", "relief"]], "°C"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 2, 10, 8, 12],
         "text-offset": [0, 1.5],
@@ -604,10 +687,10 @@ document.addEventListener("DOMContentLoaded", () => {
       id: "bhubaneswar-3d-buildings",
       type: "fill-extrusion",
       source: "bhubaneswar-data",
-      minzoom: 14.5,
+      minzoom: 12.5,
       paint: {
         "fill-extrusion-color": colorExpressions[currentMode],
-        "fill-extrusion-height": ["+", ["get", "height_m"], 0.6],
+        "fill-extrusion-height": ["+", ["coalesce", ["get", "height_m"], 6], 0.6],
         "fill-extrusion-base": 0,
         "fill-extrusion-opacity": 0.78
       }
@@ -633,7 +716,7 @@ document.addEventListener("DOMContentLoaded", () => {
       filter: ["==", ["get", "building_id"], ""],
       paint: {
         "fill-extrusion-color": "#8bd0d8",
-        "fill-extrusion-height": ["+", ["get", "height_m"], 2.4],
+        "fill-extrusion-height": ["+", ["coalesce", ["get", "height_m"], 6], 2.4],
         "fill-extrusion-base": 0,
         "fill-extrusion-opacity": 0.0
       }
@@ -659,6 +742,7 @@ document.addEventListener("DOMContentLoaded", () => {
       minzoom: 16.5,
       filter: ["has", "name"],
       layout: {
+        "text-font": ["Noto Sans Regular"],
         "text-field": ["get", "name"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 16.5, 11, 19, 14],
         "text-max-width": 8,
@@ -798,6 +882,7 @@ document.addEventListener("DOMContentLoaded", () => {
       source: "community-places",
       minzoom: 10,
       layout: {
+        "text-font": ["Noto Sans Regular"],
         "text-field": ["concat", ["get", "name"], "\n(", ["get", "category"], ")"],
         "text-size": 11,
         "text-offset": [0, 1.4],
@@ -875,6 +960,7 @@ document.addEventListener("DOMContentLoaded", () => {
               "source-layer": "place",
               minzoom: 6,
               layout: {
+                "text-font": ["Noto Sans Regular"],
                 "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
                 "text-size": ["interpolate", ["linear"], ["zoom"], 6, 10, 14, 15],
                 "text-max-width": 8
@@ -908,7 +994,20 @@ document.addEventListener("DOMContentLoaded", () => {
   const satPreviewBox = document.getElementById("drawer-sat-preview");
   const btnCalibrateLive = document.getElementById("btn-calibrate-live");
 
-  document.getElementById("drawer-close").addEventListener("click", () => {
+  const drawerTitle = document.getElementById("drawer-building-name");
+  let drawerOpener = null;
+
+  function openDrawer(focusDrawer = true) {
+    if (!drawer) return;
+    if (!drawer.classList.contains("open")) {
+      drawerOpener = document.activeElement;
+    }
+    drawer.classList.add("open");
+    if (focusDrawer && drawerTitle) drawerTitle.focus({ preventScroll: true });
+  }
+
+  function closeDrawer() {
+    if (!drawer) return;
     drawer.classList.remove("open");
     selectedBuildingId = null;
     if (map.getLayer("bhubaneswar-highlight")) {
@@ -917,7 +1016,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (map.getLayer("bhubaneswar-highlight-border")) {
       map.setFilter("bhubaneswar-highlight-border", ["==", ["get", "building_id"], ""]);
     }
-  });
+    const opener = drawerOpener;
+    drawerOpener = null;
+    if (opener && opener.isConnected && typeof opener.focus === "function" && !drawer.contains(opener)) {
+      opener.focus({ preventScroll: true });
+    }
+  }
+
+  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
 
   function formatSolarHour(h) {
     const hrs = Math.floor(h);
@@ -1041,14 +1147,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.querySelectorAll(".cutaway-tab").forEach(tab => {
     tab.addEventListener("click", () => {
-      document.querySelectorAll(".cutaway-tab").forEach(t => t.classList.remove("active"));
-      tab.classList.add("active");
+      syncActive(document.querySelectorAll(".cutaway-tab"), tab);
       cutawayViewMode = tab.getAttribute("data-cview") || "base";
       renderThermalCutaway(lastSelectedProps);
     });
   });
 
-  function selectBuilding(props, resetSatPreview = false, centroidCoords = null) {
+  function selectBuilding(props, resetSatPreview = false, centroidCoords = null, focusDrawer = true) {
     selectedBuildingId = props.building_id;
     if (map.getLayer("bhubaneswar-highlight")) {
       map.setFilter("bhubaneswar-highlight", ["==", ["get", "building_id"], props.building_id]);
@@ -1057,14 +1162,17 @@ document.addEventListener("DOMContentLoaded", () => {
       map.setFilter("bhubaneswar-highlight-border", ["==", ["get", "building_id"], props.building_id]);
     }
     if (centroidCoords && Array.isArray(centroidCoords) && centroidCoords.length === 2) {
-      map.easeTo({
+      const target = {
         center: centroidCoords,
         zoom: Math.max(map.getZoom(), 18.8),
         pitch: 64,
-        bearing: -24,
-        duration: 950,
-        essential: true
-      });
+        bearing: -24
+      };
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        map.jumpTo(target);
+      } else {
+        map.easeTo({ ...target, duration: 950, essential: true });
+      }
     }
 
     if (resetSatPreview) {
@@ -1074,9 +1182,8 @@ document.addEventListener("DOMContentLoaded", () => {
         btnCalibrateLive.textContent = "Calibrate Live from Space (ESRI 30cm + Sentinel-2)";
       }
       cutawayViewMode = "base";
-      document.querySelectorAll(".cutaway-tab").forEach(t => t.classList.remove("active"));
       const bTab = document.getElementById("btn-cutaway-base");
-      if (bTab) bTab.classList.add("active");
+      syncActive(document.querySelectorAll(".cutaway-tab"), bTab);
       if (centroidCoords) {
         loadStreetContextPhoto(centroidCoords[1], centroidCoords[0]);
       }
@@ -1100,6 +1207,38 @@ document.addEventListener("DOMContentLoaded", () => {
     setTxt("drawer-coating", props.recommended_intervention || "Standard Cool Coating");
     setTxt("drawer-rationale", props.action_rationale || "Open sky view permits cool-roof mitigation.");
 
+    const econHost = document.getElementById("drawer-economic-savings");
+    if (econHost) {
+      econHost.replaceChildren();
+      const rows = [
+        ["Effective Cool Area", props.effective_cool_area_m2 != null ? `${props.effective_cool_area_m2} m²` : "--"],
+        ["Annual Energy Savings", props.annual_savings_usd != null ? `$${Number(props.annual_savings_usd).toFixed(0)}/yr` : "--"],
+        ["Carbon Offset", props.carbon_credits_tco2e != null ? `${Number(props.carbon_credits_tco2e).toFixed(2)} tCO₂e/yr` : "--"],
+        ["Simple Payback", props.payback_years != null && Number.isFinite(Number(props.payback_years)) ? `${Number(props.payback_years).toFixed(1)} yrs` : "--"],
+        ["ISO 7243 Heat Risk", props.iso_7243_risk_category || "--"],
+        ["ASHRAE 55 Status", props.ashrae_compliance_status || "--"],
+        ["Albedo Source", props.albedo_source || "--"],
+      ];
+      const grid = document.createElement("div");
+      grid.className = "stat-grid";
+      grid.style.marginBottom = "10px";
+      rows.forEach(([label, val]) => {
+        const card = document.createElement("div");
+        card.className = "stat-card";
+        const t = document.createElement("div");
+        t.className = "stat-title";
+        t.textContent = label;
+        const v = document.createElement("div");
+        v.className = "stat-number";
+        v.style.fontSize = "13px";
+        v.textContent = val;
+        card.appendChild(t);
+        card.appendChild(v);
+        grid.appendChild(card);
+      });
+      econHost.appendChild(grid);
+    }
+
     // 3-Tiered Physics-Calculated CRIMS Scenarios (No Fabricated Pricing)
     const tiers = computeClientCrimsTiers(props);
     if (tiers[0]) {
@@ -1119,7 +1258,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     renderThermalCutaway(props);
-    if (drawer) drawer.classList.add("open");
+    openDrawer(focusDrawer);
   }
 
   async function runLiveCalibration(featOverride = null) {
@@ -1150,6 +1289,12 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       if (!resp.ok) {
+        if (resp.status === 401) {
+          throw new Error("Sign in at /signin to run live satellite calibration.");
+        }
+        if (resp.status === 403) {
+          throw new Error("Municipal officer session required for live satellite calibration.");
+        }
         const errData = await resp.json().catch(() => ({}));
         throw new Error(errData.detail || `HTTP ${resp.status}`);
       }
@@ -1189,14 +1334,17 @@ document.addEventListener("DOMContentLoaded", () => {
       if (satPreviewBox) satPreviewBox.classList.add("visible");
       selectBuilding(feat.properties, false);
       refreshCityMetrics();
+      setStatus(`Calibrated ${targetId} (${cal.sentinel2_available ? "S2 L2A + ESRI 30cm" : "ESRI 30cm"}).`);
+      scheduleStatusClear(4500);
     } catch (err) {
+      setStatus(err.message || "Calibration failed.", true);
       const noteEl = document.getElementById("drawer-sat-note");
       if (noteEl) noteEl.textContent = `Calibration error: ${err.message}`;
       if (satPreviewBox) satPreviewBox.classList.add("visible");
     } finally {
       if (btnCalibrateLive) {
         btnCalibrateLive.disabled = false;
-        btnCalibrateLive.textContent = "Re-Calibrate Live from Space";
+        btnCalibrateLive.textContent = "Calibrate live from space";
       }
     }
   }
@@ -1207,8 +1355,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const basemapButtons = document.querySelectorAll(".basemap-btn");
   basemapButtons.forEach(btn => {
     btn.addEventListener("click", () => {
-      basemapButtons.forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
+      syncActive(basemapButtons, btn);
       applyBasemapMode(btn.getAttribute("data-basemap") || (btn.id === "btn-basemap-sat" ? "sat" : "map"));
     });
   });
@@ -1217,8 +1364,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const modeButtons = document.querySelectorAll("[data-mode]");
   modeButtons.forEach(btn => {
     btn.addEventListener("click", () => {
-      modeButtons.forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
+      syncActive(modeButtons, btn);
       currentMode = btn.getAttribute("data-mode");
       if (map.getLayer("bhubaneswar-3d-buildings")) {
         map.setPaintProperty("bhubaneswar-3d-buildings", "fill-extrusion-color", colorExpressions[currentMode]);
@@ -1230,8 +1376,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const scenarioCards = document.querySelectorAll(".scenario-card");
   scenarioCards.forEach(card => {
     card.addEventListener("click", () => {
-      scenarioCards.forEach(c => c.classList.remove("active"));
-      card.classList.add("active");
+      syncActive(scenarioCards, card);
       currentScenario = card.getAttribute("data-scenario");
       if (map.getLayer("bhubaneswar-3d-buildings")) {
         if (currentScenario === "all") {
@@ -1262,6 +1407,36 @@ document.addEventListener("DOMContentLoaded", () => {
     return Math.min(t, term1 + term2 + term3 + term4 + term5);
   }
 
+  // Exact psychrometric wet-bulb (ASHRAE Fundamentals 2017 ch. 1 eq. 33), sea level.
+  // Same safeguarded Newton solver as the Python engine; Stull is only the start value.
+  function exactWetBulb(tCelsius, rhPercent) {
+    const t = Number(tCelsius) || 0;
+    const rh = Math.max(0.0, Math.min(100.0, Number(rhPercent) || 0));
+    const p = 101.325;
+    if (rh >= 100.0) return t;
+    const e = (rh / 100.0) * ardenBuckSatVapor(t);
+    if (e >= p) return t;
+    const w = 0.621945 * e / (p - e);
+    const resid = (tw) => {
+      const esW = ardenBuckSatVapor(tw);
+      const ws = 0.621945 * esW / Math.max(1e-6, p - esW);
+      return ((2501.0 - 2.326 * tw) * ws - 1.006 * (t - tw)) / (2501.0 + 1.86 * t - 4.186 * tw) - w;
+    };
+    let lo = -60.0;
+    let hi = t;
+    let tw = Math.min(hi, Math.max(lo, stullWetBulb(t, Math.max(1.0, rh))));
+    for (let i = 0; i < 40; i += 1) {
+      const f = resid(tw);
+      if (f > 0) hi = tw; else lo = tw;
+      const d = (resid(tw + 1e-4) - f) / 1e-4;
+      let nxt = d > 0 ? tw - f / d : 0.5 * (lo + hi);
+      if (!(nxt >= lo && nxt <= hi)) nxt = 0.5 * (lo + hi);
+      if (Math.abs(nxt - tw) < 1e-9) { tw = nxt; break; }
+      tw = nxt;
+    }
+    return Math.min(t, tw);
+  }
+
   function evalSingleCrims(p, albCoolOverride = null, iSolarScale = 1.0) {
     const tAmb = simParams.tAmb;
     const rhAmb = simParams.rhAmb;
@@ -1274,7 +1449,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const storyH = rawH <= 3.5 ? Math.max(2.4, rawH) : Math.min(4.0, Math.max(2.4, rawH / Math.max(1.0, Math.round(rawH / 3.0))));
     const cosTheta = p.cos_theta_z || 0.94;
     const uMat = Number(p.u_mat) || 3.2;
-    const svf = Number(p.svf) || 0.72;
+    const svfRaw = Number(p.svf);
+    const svf = Number.isFinite(svfRaw) ? Math.max(0, Math.min(1, svfRaw)) : 1.0;
     const hEffExt = 10.5 + svf * 5.2;
     const uAssembly = 1.0 / (1.0 / hEffExt + 1.0 / uMat + 1.0 / 8.29);
 
@@ -1288,7 +1464,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const tInBase = tAmb + piMs * (qAbsBase / hEffExt);
     const eSatAmb = ardenBuckSatVapor(tAmb);
     const rhInBase = Math.max(1.0, Math.min(100.0, rhAmb * (eSatAmb / ardenBuckSatVapor(tInBase))));
-    const tWbBase = stullWetBulb(tInBase, rhInBase);
+    const tWbBase = exactWetBulb(tInBase, rhInBase);
 
     const isProtected = p.is_canyon_gated || p.material === "High-Albedo / Cool Membrane" || p.material === "Green / Vegetated Roof";
     const effCool = (albCoolOverride !== null)
@@ -1298,7 +1474,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const qAbsCool = (1.0 - effCool) * (iSolar * iSolarScale) * cosTheta;
     const tInCool = tAmb + piMs * (qAbsCool / hEffExt);
     const rhInCool = Math.max(1.0, Math.min(100.0, rhAmb * (eSatAmb / ardenBuckSatVapor(tInCool))));
-    const tWbCool = stullWetBulb(tInCool, rhInCool);
+    const tWbCool = exactWetBulb(tInCool, rhInCool);
 
     return {
       tInBase,
@@ -1342,6 +1518,8 @@ document.addEventListener("DOMContentLoaded", () => {
     ];
   }
 
+  let crimsRafId = 0;
+
   function recalculateCRIMS() {
     buildingsGeoJSON.features.forEach(f => {
       const p = f.properties;
@@ -1356,7 +1534,7 @@ document.addEventListener("DOMContentLoaded", () => {
       p.exceedance_cool = res.tWbCool > 32.0;
 
       if (selectedBuildingId === p.building_id) {
-        selectBuilding(p);
+        selectBuilding(p, false, null, false);
       }
     });
 
@@ -1365,6 +1543,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     refreshCityMetrics();
+  }
+
+  function scheduleRecalculateCRIMS() {
+    if (crimsRafId) return;
+    crimsRafId = window.requestAnimationFrame(() => {
+      crimsRafId = 0;
+      recalculateCRIMS();
+    });
   }
 
   function refreshCityMetrics() {
@@ -1420,7 +1606,7 @@ document.addEventListener("DOMContentLoaded", () => {
     buildingsGeoJSON = geojson;
     selectedBuildingId = null;
     selectedBuildingFeature = null;
-    if (drawer) drawer.classList.remove("open");
+    closeDrawer();
 
     if (map.getSource("bhubaneswar-data")) {
       map.getSource("bhubaneswar-data").setData(buildingsGeoJSON);
@@ -1430,9 +1616,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     currentScenario = "all";
-    scenarioCards.forEach(c => c.classList.remove("active"));
     const cardAll = document.getElementById("card-scen-all");
-    if (cardAll) cardAll.classList.add("active");
+    syncActive(scenarioCards, cardAll || null);
     if (map.getLayer("bhubaneswar-3d-buildings")) {
       map.setFilter("bhubaneswar-3d-buildings", null);
     }
@@ -1478,6 +1663,12 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       if (!resp.ok) {
+        if (resp.status === 401) {
+          throw new Error("Sign in at /signin to run live satellite calibration.");
+        }
+        if (resp.status === 403) {
+          throw new Error("Municipal officer session required for live satellite calibration.");
+        }
         const errData = await resp.json().catch(() => ({}));
         throw new Error(errData.detail || `HTTP ${resp.status}`);
       }
@@ -1488,7 +1679,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ? ` · Live S2 ${geojson.meta.sentinel2_date.slice(0, 10)}`
         : "";
       setStatus(`Loaded ${geojson.features.length} buildings in ${cityLabel}${s2Info}.`);
-      setTimeout(clearStatus, 4500);
+      scheduleStatusClear(4500);
     } catch (err) {
       if (err && err.name === "AbortError") return;
       setStatus("Click any building on the map to inspect its albedo & heat stress.", false);
@@ -1557,7 +1748,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ? ` · Live S2 ${geojson.meta.sentinel2_date.slice(0, 10)}`
         : "";
       setStatus(`Evaluated ${geojson.features.length} buildings in ${cityLabel}${s2Info}.`);
-      setTimeout(clearStatus, 4500);
+      scheduleStatusClear(4500);
       return true;
     } catch (err) {
       return false;
@@ -1572,9 +1763,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const label = cityLabel || pendingExploreLabel || `Area (${center.lat.toFixed(3)}, ${center.lng.toFixed(3)})`;
 
     if (zoom < 14.5) {
+      const zoomHint = "Zoom into a neighborhood (14.5+) to evaluate live rooftop albedo.";
       if (guidePill) {
-        guidePill.textContent = "Crystal-Clean World Map · Zoom into any neighborhood (14.5+) to inspect live house albedo";
+        guidePill.textContent = `Crystal-Clean World Map · ${zoomHint}`;
       }
+      setStatus(zoomHint);
+      scheduleStatusClear(4000);
       return;
     }
 
@@ -1605,9 +1799,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (isOrbitalFlying) return;
       const zoom = map.getZoom();
       const c = map.getCenter();
-      if (zoom < 14.5) {
+      if (zoom < 13.0) {
         if (guidePill) {
-          guidePill.textContent = "Crystal-Clean World Map · Zoom into any neighborhood (14.5+) to inspect live house albedo";
+          guidePill.textContent = "Crystal-Clean World Map · Zoom into any neighborhood (13.0+) to inspect live house albedo";
         }
         return;
       }
@@ -1618,19 +1812,25 @@ document.addEventListener("DOMContentLoaded", () => {
       const label = pendingExploreLabel || `Area (${c.lat.toFixed(3)}, ${c.lng.toFixed(3)})`;
       pendingExploreLabel = null;
       smartAnalyzeViewport(label);
-    }, 650);
+    }, 150);
   });
 
   async function flyAndExploreCity(query) {
-    if (!query || !query.trim()) return;
+    const cleanQuery = String(query || "").trim();
+    if (!cleanQuery) {
+      setStatus("Enter a city, locality or parcel to explore.", true);
+      return;
+    }
     if (suggestBox) suggestBox.classList.remove("visible");
-    setStatus(`Locating "${query}" on Earth...`);
+    setStatus(`Locating "${cleanQuery}" on Earth...`);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 4000);
     try {
       const c = map.getCenter();
-      const resp = await fetch(`/api/v1/explore/geocode?q=${encodeURIComponent(query.trim())}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`);
+      const resp = await fetch(`/api/v1/explore/geocode?q=${encodeURIComponent(cleanQuery)}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`, { signal: controller.signal });
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        throw new Error(errData.detail || `Could not locate "${query}"`);
+        throw new Error(errData.detail || `Could not locate "${cleanQuery}"`);
       }
       const loc = await resp.json();
       const shortName = loc.display_name.split(",").slice(0, 2).join(",");
@@ -1638,16 +1838,25 @@ document.addEventListener("DOMContentLoaded", () => {
       lastAnalyzedCenterKey = "";
       flyGoogleEarth(loc.lon, loc.lat, 16.5);
     } catch (err) {
+      const fallback = localSuggestions(cleanQuery)[0];
+      if (fallback) {
+        setStatus(`Using built-in location for "${cleanQuery}".`);
+        pendingExploreLabel = fallback.display_name;
+        lastAnalyzedCenterKey = "";
+        flyGoogleEarth(fallback.lon, fallback.lat, 16.5);
+        return;
+      }
       setStatus(`Location lookup failed: ${err.message}`, true);
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
   // Preset Chip Handlers
-  const presetChips = document.querySelectorAll(".preset-chip");
+  const presetChips = document.querySelectorAll("[data-preset]");
   presetChips.forEach(chip => {
     chip.addEventListener("click", () => {
-      presetChips.forEach(c => c.classList.remove("active"));
-      chip.classList.add("active");
+      syncActive(presetChips, chip);
 
       const key = chip.getAttribute("data-preset");
       const preset = GLOBAL_PRESETS[key];
@@ -1665,60 +1874,164 @@ document.addEventListener("DOMContentLoaded", () => {
   const citySearchInput = document.getElementById("city-search-input");
   const suggestBox = document.getElementById("search-suggestions");
   let suggestTimer = null;
+  let suggestItems = [];
+  let suggestIndex = -1;
+  let suggestRequest = 0;
+  let suggestController = null;
+  let suggestTimeout = null;
+
+  function localSuggestions(query) {
+    const needle = query.toLowerCase();
+    const presets = Object.values(GLOBAL_PRESETS)
+      .filter((preset) => preset.label.toLowerCase().includes(needle))
+      .map((preset) => ({
+        display_name: `${preset.label} · preset`,
+        lon: preset.center[0],
+        lat: preset.center[1],
+      }));
+    const atlas = (GLOBAL_HEAT_ATLAS.features || [])
+      .filter((feature) => String(feature.properties?.name || "").toLowerCase().includes(needle))
+      .map((feature) => ({
+        display_name: `${feature.properties.name} · heat atlas`,
+        lon: feature.geometry.coordinates[0],
+        lat: feature.geometry.coordinates[1],
+      }));
+    return [...presets, ...atlas].slice(0, 6);
+  }
+
+  function mergeSuggestions(remote, local) {
+    const seen = new Set();
+    return [...remote, ...local].filter((item) => {
+      const key = String(item.display_name || "").toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 6);
+  }
+
+  function renderSuggestions(items) {
+    suggestItems = items || [];
+    suggestIndex = -1;
+    suggestBox.innerHTML = "";
+    if (!suggestItems.length) {
+      hideSuggestions();
+      return;
+    }
+    suggestItems.forEach((item, index) => {
+      const row = document.createElement("div");
+      row.id = `search-suggestion-${index}`;
+      row.className = "search-suggest-item";
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", "false");
+      row.textContent = item.display_name;
+      row.addEventListener("click", () => chooseSuggestion(index));
+      suggestBox.appendChild(row);
+    });
+    showSuggestions();
+  }
+
+  function hideSuggestions() {
+    suggestBox.classList.remove("visible");
+    citySearchInput.setAttribute("aria-expanded", "false");
+    citySearchInput.removeAttribute("aria-activedescendant");
+    suggestIndex = -1;
+  }
+
+  function showSuggestions() {
+    if (!suggestItems.length) return;
+    suggestBox.classList.add("visible");
+    citySearchInput.setAttribute("aria-expanded", "true");
+  }
+
+  function setSuggestIndex(index) {
+    if (!suggestItems.length) return;
+    suggestIndex = (index + suggestItems.length) % suggestItems.length;
+    [...suggestBox.children].forEach((row, i) => row.setAttribute("aria-selected", i === suggestIndex ? "true" : "false"));
+    const active = suggestBox.children[suggestIndex];
+    if (active) {
+      citySearchInput.setAttribute("aria-activedescendant", active.id);
+      active.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function chooseSuggestion(index) {
+    const item = suggestItems[index];
+    if (!item) return;
+    citySearchInput.value = item.display_name;
+    hideSuggestions();
+    syncActive(presetChips, null);
+    const shortName = item.display_name.split(",").slice(0, 2).join(",");
+    pendingExploreLabel = shortName;
+    lastAnalyzedCenterKey = "";
+    flyGoogleEarth(item.lon, item.lat, 16.6);
+  }
 
   citySearchInput.addEventListener("input", () => {
     clearTimeout(suggestTimer);
+    clearTimeout(suggestTimeout);
+    if (suggestController) suggestController.abort();
+    suggestRequest += 1;
+    const request = suggestRequest;
     const val = citySearchInput.value.trim();
     if (val.length < 2) {
-      suggestBox.classList.remove("visible");
-      suggestBox.innerHTML = "";
+      renderSuggestions([]);
       return;
     }
+    const local = localSuggestions(val);
+    renderSuggestions(local);
     suggestTimer = setTimeout(async () => {
+      const controller = new AbortController();
+      suggestController = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 2500);
       try {
         const c = map.getCenter();
-        const resp = await fetch(`/api/v1/explore/suggest?q=${encodeURIComponent(val)}&limit=6&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`);
-        if (!resp.ok) return;
+        const resp = await fetch(`/api/v1/explore/suggest?q=${encodeURIComponent(val)}&limit=6&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`, { signal: controller.signal });
+        if (!resp.ok || request !== suggestRequest) return;
         const data = await resp.json();
-        const items = data.suggestions || [];
-        if (items.length === 0) {
-          suggestBox.classList.remove("visible");
-          return;
-        }
-        suggestBox.innerHTML = "";
-        items.forEach(item => {
-          const row = document.createElement("div");
-          row.className = "search-suggest-item";
-          row.textContent = item.display_name;
-          row.addEventListener("click", () => {
-            citySearchInput.value = item.display_name;
-            suggestBox.classList.remove("visible");
-            presetChips.forEach(c => c.classList.remove("active"));
-            const shortName = item.display_name.split(",").slice(0, 2).join(",");
-            pendingExploreLabel = shortName;
-            lastAnalyzedCenterKey = "";
-            flyGoogleEarth(item.lon, item.lat, 16.6);
-          });
-          suggestBox.appendChild(row);
-        });
-        suggestBox.classList.add("visible");
-      } catch (_) { }
+        if (request === suggestRequest) renderSuggestions(mergeSuggestions(data.suggestions || [], local));
+      } catch (_) {
+        // Local preset suggestions stay available when the remote index is offline.
+      } finally {
+        clearTimeout(timeoutId);
+        if (suggestController === controller) suggestController = null;
+      }
     }, 280);
   });
 
   document.addEventListener("click", (ev) => {
-    if (suggestBox && !ev.target.closest(".search-wrap")) {
-      suggestBox.classList.remove("visible");
-    }
+    if (suggestBox && !ev.target.closest(".search-wrap")) hideSuggestions();
   });
 
   document.getElementById("btn-city-search").addEventListener("click", () => {
-    presetChips.forEach(c => c.classList.remove("active"));
+    hideSuggestions();
+    syncActive(presetChips, null);
     flyAndExploreCity(citySearchInput.value);
   });
   citySearchInput.addEventListener("keydown", (e) => {
+    const suggestionsOpen = suggestBox.classList.contains("visible");
+    if (e.key === "ArrowDown" && suggestionsOpen) {
+      setSuggestIndex(suggestIndex + 1);
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "ArrowUp" && suggestionsOpen) {
+      setSuggestIndex(suggestIndex - 1);
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Escape" && suggestionsOpen) {
+      hideSuggestions();
+      e.preventDefault();
+      return;
+    }
     if (e.key === "Enter") {
-      presetChips.forEach(c => c.classList.remove("active"));
+      if (suggestionsOpen && suggestIndex >= 0) {
+        chooseSuggestion(suggestIndex);
+        e.preventDefault();
+        return;
+      }
+      hideSuggestions();
+      syncActive(presetChips, null);
       flyAndExploreCity(citySearchInput.value);
     }
   });
@@ -1729,18 +2042,24 @@ document.addEventListener("DOMContentLoaded", () => {
     btnLiveWeather.addEventListener("click", async () => {
       const c = map.getCenter();
       btnLiveWeather.disabled = true;
+      btnLiveWeather.setAttribute("aria-busy", "true");
       btnLiveWeather.textContent = "Fetching...";
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 5000);
       try {
-        const resp = await fetch(`/api/v1/explore/weather?lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`);
+        const resp = await fetch(`/api/v1/explore/weather?lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`, { signal: controller.signal });
+        if (!resp.ok) throw new Error(`Weather service returned ${resp.status}`);
         const w = await resp.json();
         applyClimateParams(w.t_amb, w.rh_amb, w.i_solar, simParams.targetAlbedo);
         recalculateCRIMS();
         setStatus(`Live weather synced (${w.t_amb} C, ${w.rh_amb}% RH, ${w.i_solar} W/m2).`);
-        setTimeout(clearStatus, 4000);
+        scheduleStatusClear(4000);
       } catch (err) {
         setStatus(`Weather sync failed: ${err.message}`, true);
       } finally {
+        clearTimeout(timeoutId);
         btnLiveWeather.disabled = false;
+        btnLiveWeather.removeAttribute("aria-busy");
         btnLiveWeather.textContent = "Live Weather";
       }
     });
@@ -1787,25 +2106,25 @@ document.addEventListener("DOMContentLoaded", () => {
   sliderTamb.addEventListener("input", (e) => {
     simParams.tAmb = parseFloat(e.target.value);
     valTamb.textContent = `${simParams.tAmb.toFixed(1)} °C`;
-    recalculateCRIMS();
+    scheduleRecalculateCRIMS();
   });
 
   sliderRhamb.addEventListener("input", (e) => {
     simParams.rhAmb = parseFloat(e.target.value);
     valRhamb.textContent = `${simParams.rhAmb} %`;
-    recalculateCRIMS();
+    scheduleRecalculateCRIMS();
   });
 
   sliderIsolar.addEventListener("input", (e) => {
     simParams.iSolar = parseFloat(e.target.value);
     valIsolar.textContent = `${simParams.iSolar} W/m²`;
-    recalculateCRIMS();
+    scheduleRecalculateCRIMS();
   });
 
   sliderAlbedo.addEventListener("input", (e) => {
     simParams.targetAlbedo = parseFloat(e.target.value);
     valAlbedo.textContent = simParams.targetAlbedo.toFixed(2);
-    recalculateCRIMS();
+    scheduleRecalculateCRIMS();
   });
 
   if (sliderHour && valHour) {
@@ -1813,7 +2132,7 @@ document.addEventListener("DOMContentLoaded", () => {
       simParams.solarHour = parseFloat(e.target.value);
       valHour.textContent = formatSolarHour(simParams.solarHour);
       updateSolarSunLight(simParams.solarHour);
-      recalculateCRIMS();
+      scheduleRecalculateCRIMS();
     });
   }
 
@@ -1823,9 +2142,11 @@ document.addEventListener("DOMContentLoaded", () => {
         clearInterval(dayPlayTimer);
         dayPlayTimer = null;
         btnPlayDay.textContent = "Play Day";
+        btnPlayDay.setAttribute("aria-pressed", "false");
         return;
       }
       btnPlayDay.textContent = "Pause";
+      btnPlayDay.setAttribute("aria-pressed", "true");
       dayPlayTimer = setInterval(() => {
         let nextH = simParams.solarHour + 0.5;
         if (nextH > 19.0) nextH = 6.0;
@@ -1847,7 +2168,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (map.getLayer("drone-ortho-layer")) map.removeLayer("drone-ortho-layer");
         if (map.getSource("drone-ortho-src")) map.removeSource("drone-ortho-src");
         droneOverlayActive = false;
-        btnDroneOverlay.textContent = "Overlay 5cm Campus / Drone Photo";
+        btnDroneOverlay.textContent = "Overlay 5 cm campus / drone photo";
+        btnDroneOverlay.setAttribute("aria-pressed", "false");
         return;
       }
       droneInput.click();
@@ -1883,8 +2205,9 @@ document.addEventListener("DOMContentLoaded", () => {
         );
         droneOverlayActive = true;
         btnDroneOverlay.textContent = "Clear Drone Overlay";
+        btnDroneOverlay.setAttribute("aria-pressed", "true");
         setStatus("Anchored 5cm custom aerial/drone imagery onto current viewport.");
-        setTimeout(clearStatus, 4500);
+        scheduleStatusClear(4500);
       };
       reader.readAsDataURL(file);
       ev.target.value = "";
@@ -1895,7 +2218,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (dayPlayTimer) {
       clearInterval(dayPlayTimer);
       dayPlayTimer = null;
-      if (btnPlayDay) btnPlayDay.textContent = "Play Day";
+      if (btnPlayDay) {
+        btnPlayDay.textContent = "Play Day";
+        btnPlayDay.setAttribute("aria-pressed", "false");
+      }
     }
     simParams.solarHour = 14.0;
     if (sliderHour && valHour) {
@@ -1928,27 +2254,22 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   function applyTriageFilter(filterType) {
-    Object.values(triageChips).forEach(btn => { if (btn) btn.classList.remove("active"); });
+    syncActive(Object.values(triageChips).filter(Boolean), triageChips[filterType] || null);
     if (!map.getLayer("bhubaneswar-3d-buildings")) return;
 
     if (filterType === "risk") {
-      if (triageChips.risk) triageChips.risk.classList.add("active");
       map.setFilter("bhubaneswar-3d-buildings", [">=", ["get", "t_wb_base"], 32.0]);
       setStatus("Filtered view: Showing Dwellings facing Severe Indoor Wet-Bulb Heat Risk (Twb ≥ 32°C).");
     } else if (filterType === "tin") {
-      if (triageChips.tin) triageChips.tin.classList.add("active");
       map.setFilter("bhubaneswar-3d-buildings", ["==", ["get", "material"], "Corrugated Industrial Metal"]);
       setStatus("Filtered view: Showing Uninsulated Corrugated Metal / Tin Roofs.");
     } else if (filterType === "concrete") {
-      if (triageChips.concrete) triageChips.concrete.classList.add("active");
       map.setFilter("bhubaneswar-3d-buildings", ["==", ["get", "material"], "Reinforced Concrete Slab"]);
       setStatus("Filtered view: Showing High-Impact Flat Concrete Slabs.");
     } else if (filterType === "green") {
-      if (triageChips.green) triageChips.green.classList.add("active");
       map.setFilter("bhubaneswar-3d-buildings", ["==", ["get", "material"], "Green / Vegetated Roof"]);
       setStatus("Filtered view: Showing Protected Living Green Roofs.");
     } else {
-      if (triageChips.reset) triageChips.reset.classList.add("active");
       map.setFilter("bhubaneswar-3d-buildings", null);
       clearStatus();
     }
@@ -2029,7 +2350,7 @@ document.addEventListener("DOMContentLoaded", () => {
       link.click();
       link.remove();
       setStatus(`Exported ${features.length} Building Work Orders to openalbedo_municipal_work_orders.csv.`);
-      setTimeout(clearStatus, 5000);
+      scheduleStatusClear(5000);
     });
   }
 
@@ -2067,6 +2388,10 @@ document.addEventListener("DOMContentLoaded", () => {
         if (upResp.ok) {
           const up = await upResp.json();
           window.location.href = up.profile_url || `/buildings/${encodeURIComponent(up.building_id)}`;
+          return;
+        }
+        if (upResp.status === 401) {
+          setStatus("Sign in at /signin to save and inspect new map parcels.", true);
           return;
         }
       }
@@ -2117,6 +2442,177 @@ document.addEventListener("DOMContentLoaded", () => {
     if (woPrint) woPrint.addEventListener("click", () => window.print());
     const woProf = document.getElementById("btn-wo-profile");
     if (woProf) woProf.addEventListener("click", openSelectedBuildingProfile);
+
+    const woApiOutput = document.getElementById("wo-api-output");
+    const woSensorInput = document.getElementById("wo-sensor-tin");
+    const btnWoDispatch = document.getElementById("btn-wo-dispatch");
+    const btnWoIngest = document.getElementById("btn-wo-ingest");
+    const btnWoSimulate = document.getElementById("btn-wo-simulate");
+    const btnWoRoi = document.getElementById("btn-wo-roi");
+    const btnWoMaterials = document.getElementById("btn-wo-materials");
+    const btnWoBatch = document.getElementById("btn-wo-batch");
+
+    function selectedFeature() {
+      return buildingsGeoJSON.features.find(f => f.properties.building_id === selectedBuildingId) || selectedBuildingFeature;
+    }
+
+    function polygonFor(feature) {
+      const geometry = feature && feature.geometry;
+      if (!geometry) return null;
+      if (geometry.type === "Polygon" && Array.isArray(geometry.coordinates) && geometry.coordinates.length) return geometry;
+      if (geometry.type === "MultiPolygon" && geometry.coordinates && geometry.coordinates[0]) {
+        return { type: "Polygon", coordinates: geometry.coordinates[0] };
+      }
+      return null;
+    }
+
+    function bounded(value, fallback, min, max) {
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed)) return fallback;
+      return Math.max(min, Math.min(max, parsed));
+    }
+
+    function simulationPayloadFor(feature) {
+      const geometry = polygonFor(feature);
+      if (!feature || !geometry) return null;
+      const p = feature.properties || {};
+      return {
+        building_id: String(p.building_id || selectedBuildingId || "BLD_001"),
+        geometry,
+        height_m: bounded(p.height_m, 6, 1, 300),
+        street_width_m: bounded(p.street_width_m, 14, 1, 100),
+        observed_albedo: bounded(p.albedo_base ?? p.albedo ?? p.albedo_surface, 0.18, 0.01, 1),
+        t_amb: bounded(simParams.tAmb, 41.5, -40, 65),
+        rh_amb: bounded(simParams.rhAmb, 55, 1, 100),
+        i_solar: bounded(simParams.iSolar, 920, 100, 1400),
+        ach: bounded(p.ach, 3, 0.1, 30),
+      };
+    }
+
+    function showWorkOrderApiResult(label, data) {
+      if (!woApiOutput) return;
+      woApiOutput.style.display = "block";
+      woApiOutput.textContent = `${label}\n${JSON.stringify(data, null, 2)}`;
+    }
+
+    async function callWorkOrderApi(path, body, label, method = "POST", button = null) {
+      if (!woApiOutput) return;
+      woApiOutput.style.display = "block";
+      woApiOutput.textContent = `${label}…`;
+      const originalLabel = button ? button.textContent : "";
+      if (button) {
+        button.disabled = true;
+        button.setAttribute("aria-busy", "true");
+        button.textContent = "Running…";
+      }
+      try {
+        const options = {
+          method,
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" }
+        };
+        if (method !== "GET") options.body = JSON.stringify(body);
+        const response = await fetch(path, options);
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          if (response.status === 401) throw new Error("Sign in required (/signin) to perform this action.");
+          if (response.status === 403) throw new Error(result.detail || "Municipal role or jurisdiction access required.");
+          throw new Error(result.detail || `Request failed (${response.status}).`);
+        }
+        showWorkOrderApiResult(label, result);
+        setStatus(`${label} completed.`);
+        scheduleStatusClear(5000);
+      } catch (error) {
+        showWorkOrderApiResult(`${label} failed`, { detail: error.message });
+        setStatus(`${label} failed: ${error.message}`, true);
+      } finally {
+        if (button && button.isConnected) {
+          button.disabled = false;
+          button.removeAttribute("aria-busy");
+          button.textContent = originalLabel;
+        }
+      }
+    }
+
+    if (btnWoDispatch) {
+      btnWoDispatch.addEventListener("click", (event) => {
+        const feat = buildingsGeoJSON.features.find(f => f.properties.building_id === selectedBuildingId) || selectedBuildingFeature;
+        if (!feat) {
+          showWorkOrderApiResult("Municipal work-order dispatch", { detail: "Select a parcel before dispatching a work order." });
+          setStatus("Municipal work-order dispatch: select a parcel first.", true);
+          return;
+        }
+        const p = feat.properties || {};
+        const area = Math.max(1, Math.min(5_000_000, Number(p.area_m2) || 100));
+        const relief = Math.max(0, Math.min(30, Number(p.relief_t_wb) || 0));
+        const exceedance = Math.max(0, Math.min(30, Number(p.t_wb_exceedance) ?? Math.max(0, (Number(p.t_wb_base) || 0) - 32)));
+        callWorkOrderApi("/api/v1/work-orders/dispatch", {
+          building_id: p.building_id || selectedBuildingId,
+          roof_area_m2: area,
+          recommended_intervention: p.recommended_intervention || "High-Albedo Cool Coating",
+          indoor_wet_bulb_relief_c: relief,
+          indoor_wet_bulb_exceedance_c: exceedance
+        }, "Municipal work-order dispatch", "POST", event.currentTarget);
+      });
+    }
+
+    if (btnWoIngest) {
+      btnWoIngest.addEventListener("click", (event) => {
+        const feat = selectedFeature();
+        const p = (feat && feat.properties) || {};
+        callWorkOrderApi("/api/v1/telemetry/ingest", {
+          home_id: p.building_id || selectedBuildingId || "HOME_UNKNOWN",
+          typology: p.typology || "INFORMAL_SHEET_METAL",
+          t_amb: simParams.tAmb,
+          rh_amb: simParams.rhAmb,
+          i_solar: simParams.iSolar,
+          sensor_t_in_c: Number(woSensorInput ? woSensorInput.value : 38.2),
+          sensor_rh_in_pct: simParams.rhAmb,
+          albedo: bounded(p.albedo_base ?? p.albedo ?? p.albedo_surface, 0.2, 0.01, 1)
+        }, "IoT telemetry ingestion", "POST", event.currentTarget);
+      });
+    }
+
+    if (btnWoSimulate || btnWoRoi) {
+      const runSelectedSimulation = (path, label, button) => {
+        const payload = simulationPayloadFor(selectedFeature());
+        if (!payload) {
+          showWorkOrderApiResult(label, { detail: "Select a parcel with a polygon footprint on the map first." });
+          setStatus(`${label}: select a parcel with a polygon footprint first.`, true);
+          return;
+        }
+        callWorkOrderApi(path, payload, label, "POST", button);
+      };
+      if (btnWoSimulate) {
+        btnWoSimulate.addEventListener("click", (event) => runSelectedSimulation("/api/v1/simulate/building", "Engine simulation", event.currentTarget));
+      }
+      if (btnWoRoi) {
+        btnWoRoi.addEventListener("click", (event) => runSelectedSimulation("/api/v1/roi/building", "Cool-roof ROI", event.currentTarget));
+      }
+    }
+
+    if (btnWoMaterials) {
+      btnWoMaterials.addEventListener("click", (event) => {
+        callWorkOrderApi("/api/v1/materials", null, "Material priors", "GET", event.currentTarget);
+      });
+    }
+
+    if (btnWoBatch) {
+      btnWoBatch.addEventListener("click", (event) => {
+        const features = buildingsGeoJSON.features.filter(polygonFor).slice(0, 10);
+        const buildings = features.map(simulationPayloadFor).filter(Boolean);
+        if (!buildings.length) {
+          showWorkOrderApiResult("Portfolio simulation", { detail: "No polygon footprints are available in the current viewport." });
+          setStatus("Portfolio simulation: zoom into a neighborhood with mapped rooftops first.", true);
+          return;
+        }
+        const roofArea = features.reduce((sum, feature) => sum + bounded(feature.properties.area_m2, 100, 1, 5_000_000), 0);
+        callWorkOrderApi("/api/v1/simulate/batch", {
+          buildings,
+          city_area_m2: Math.max(1000, roofArea * 5),
+        }, "Portfolio simulation", "POST", event.currentTarget);
+      });
+    }
   }
 
   // --- 12. BYO Google Earth Engine Exporter Modal ---
@@ -2160,14 +2656,12 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnGeeJs && btnGeePy) {
     btnGeeJs.addEventListener("click", () => {
       geeLang = "javascript";
-      btnGeeJs.classList.add("active");
-      btnGeePy.classList.remove("active");
+      syncActive([btnGeeJs, btnGeePy], btnGeeJs);
       refreshGeeScript();
     });
     btnGeePy.addEventListener("click", () => {
       geeLang = "python";
-      btnGeePy.classList.add("active");
-      btnGeeJs.classList.remove("active");
+      syncActive([btnGeeJs, btnGeePy], btnGeePy);
       refreshGeeScript();
     });
   }
@@ -2187,6 +2681,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const commModal = document.getElementById("community-modal");
   const btnPinComm = document.getElementById("btn-pin-community");
   const btnCommSave = document.getElementById("btn-comm-save");
+  const commStatus = document.getElementById("comm-status");
   let pendingPinCoords = null;
 
   window._openCommunityModalAt = (lat, lon) => {
@@ -2196,9 +2691,20 @@ document.addEventListener("DOMContentLoaded", () => {
     if (lbl) lbl.textContent = `Coordinates: ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
     const nm = document.getElementById("comm-name");
     const nt = document.getElementById("comm-notes");
-    if (nm) nm.value = "";
-    if (nt) nt.value = "";
+    if (nm) {
+      nm.value = "";
+      nm.removeAttribute("aria-invalid");
+    }
+    if (nt) {
+      nt.value = "";
+      nt.removeAttribute("aria-invalid");
+    }
+    if (commStatus) {
+      delete commStatus.dataset.tone;
+      commStatus.textContent = "";
+    }
     commModal.classList.add("open");
+    if (nm) nm.focus({ preventScroll: true });
   };
 
   if (btnPinComm) {
@@ -2228,12 +2734,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (btnCommSave && commModal) {
     btnCommSave.addEventListener("click", async () => {
-      const name = document.getElementById("comm-name").value.trim();
+      const nameEl = document.getElementById("comm-name");
+      const notesEl = document.getElementById("comm-notes");
+      const name = nameEl.value.trim();
       const category = document.getElementById("comm-category").value;
-      const notes = document.getElementById("comm-notes").value.trim();
-      if (!name || !pendingPinCoords) return;
+      const notes = notesEl.value.trim();
+      const fail = (message, field) => {
+        if (commStatus) {
+          commStatus.dataset.tone = "error";
+          commStatus.textContent = message;
+        }
+        if (field) {
+          field.setAttribute("aria-invalid", "true");
+          field.focus();
+        }
+      };
+      nameEl.removeAttribute("aria-invalid");
+      notesEl.removeAttribute("aria-invalid");
+      if (!name || !pendingPinCoords) {
+        fail("Add a place name before saving this pin.", nameEl);
+        return;
+      }
+      if (notes.length < 3) {
+        fail("Add a short observation (at least 3 characters).", notesEl);
+        return;
+      }
+      if (commStatus) {
+        delete commStatus.dataset.tone;
+        commStatus.textContent = "Saving live community pin…";
+      }
 
       btnCommSave.disabled = true;
+      btnCommSave.setAttribute("aria-busy", "true");
       btnCommSave.textContent = "Saving...";
       try {
         const resp = await fetch("/api/v1/community/places", {
@@ -2250,24 +2782,197 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         commModal.classList.remove("open");
         if (window._refreshCommunityPlaces) await window._refreshCommunityPlaces();
+        if (commStatus) {
+          commStatus.dataset.tone = "success";
+          commStatus.textContent = `Added "${name}" to the live map.`;
+        }
         setStatus(`Added "${name}" (${category}) live to OpenAlbedo Map.`);
-        setTimeout(clearStatus, 5000);
+        scheduleStatusClear(5000);
       } catch (err) {
+        fail(`Failed to save place: ${err.message}`, null);
         setStatus(`Failed to save place: ${err.message}`, true);
       } finally {
         btnCommSave.disabled = false;
+        btnCommSave.removeAttribute("aria-busy");
         btnCommSave.textContent = "Save Live to OpenAlbedo Map";
       }
     });
   }
 
-  // Sidebar Panel Collapse Toggle
+  // Sidebar Panel Collapse / Expand Toggle
   const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
+  const btnExpandSidebar = document.getElementById("btn-expand-sidebar");
   const sidebarPanel = document.getElementById("sidebar-panel");
+
+  function setSidebarCollapsed(collapsed) {
+    if (!sidebarPanel) return;
+    sidebarPanel.classList.toggle("collapsed", collapsed);
+    if (btnToggleSidebar) {
+      btnToggleSidebar.textContent = collapsed ? "+" : "-";
+      btnToggleSidebar.setAttribute("aria-expanded", String(!collapsed));
+      btnToggleSidebar.setAttribute("aria-label", collapsed ? "Expand controls" : "Collapse controls");
+    }
+    if (btnExpandSidebar) {
+      btnExpandSidebar.classList.toggle("visible", collapsed);
+      btnExpandSidebar.setAttribute("aria-expanded", String(!collapsed));
+    }
+  }
+
   if (btnToggleSidebar && sidebarPanel) {
     btnToggleSidebar.addEventListener("click", () => {
-      sidebarPanel.classList.toggle("collapsed");
-      btnToggleSidebar.textContent = sidebarPanel.classList.contains("collapsed") ? "+" : "-";
+      const nextCollapsed = !sidebarPanel.classList.contains("collapsed");
+      setSidebarCollapsed(nextCollapsed);
+      if (nextCollapsed && btnExpandSidebar) btnExpandSidebar.focus({ preventScroll: true });
+    });
+  }
+  if (btnExpandSidebar && sidebarPanel) {
+    btnExpandSidebar.addEventListener("click", () => {
+      setSidebarCollapsed(false);
+      sidebarPanel.focus({ preventScroll: true });
+    });
+  }
+  if (window.innerWidth <= 760) {
+    setSidebarCollapsed(true);
+  }
+
+  // Keyboard-accessible global city destinations
+  const kbdLocationList = document.getElementById("keyboard-location-list");
+  const kbdLocationStatus = document.getElementById("keyboard-location-status");
+  if (kbdLocationList) {
+    const quickCities = (GLOBAL_HEAT_ATLAS.features || []).slice(0, 8);
+    quickCities.forEach((feat) => {
+      const p = feat.properties || {};
+      const coords = feat.geometry && feat.geometry.coordinates;
+      if (!p.name || !coords) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preset-chip";
+      btn.textContent = p.name;
+      btn.addEventListener("click", () => {
+        applyClimateParams(Number(p.tAmb), Number(p.rhAmb), Number(p.iSolar), simParams.targetAlbedo);
+        pendingExploreLabel = p.name;
+        lastAnalyzedCenterKey = "";
+        if (kbdLocationStatus) kbdLocationStatus.textContent = `Flying to ${p.name}.`;
+        flyGoogleEarth(coords[0], coords[1], 16.0);
+      });
+      kbdLocationList.appendChild(btn);
+    });
+  }
+
+  document.querySelectorAll('[data-preset], [data-scenario], [data-mode], [data-basemap], [data-cview], #btn-triage-risk, #btn-triage-tin, #btn-triage-concrete, #btn-triage-green, #btn-triage-reset, #btn-gee-js, #btn-gee-py').forEach(el => {
+    el.setAttribute("aria-pressed", el.classList.contains("active") ? "true" : "false");
+  });
+
+  // Keep keyboard users inside whichever explorer dialog is open, and return
+  // focus to the control that launched it when the dialog closes.
+  const explorerModals = [...document.querySelectorAll(".modal-backdrop")];
+  const modalFocusables = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const modalLaunchers = new WeakMap();
+
+  if (explorerModals.length) {
+    const observer = new MutationObserver(mutations => {
+      mutations.forEach(mutation => {
+        if (mutation.attributeName !== "class") return;
+        const modal = mutation.target;
+        const isOpen = modal.classList.contains("open");
+        if (isOpen && !modalLaunchers.has(modal)) {
+          const active = document.activeElement;
+          if (active && active !== document.body && !modal.contains(active)) {
+            modalLaunchers.set(modal, active);
+          }
+          if (!modal.contains(document.activeElement)) {
+            const first = modal.querySelector(modalFocusables);
+            if (first) first.focus({ preventScroll: true });
+          }
+        } else if (!isOpen && modalLaunchers.has(modal)) {
+          const launcher = modalLaunchers.get(modal);
+          modalLaunchers.delete(modal);
+          if (launcher && launcher.isConnected && typeof launcher.focus === "function") {
+            launcher.focus();
+          }
+        }
+      });
+    });
+    explorerModals.forEach(modal => observer.observe(modal, { attributes: true, attributeFilter: ["class"] }));
+
+    document.addEventListener("keydown", event => {
+      const modal = explorerModals.find(item => item.classList.contains("open"));
+      if (!modal) return;
+      if (event.key === "Escape") {
+        modal.classList.remove("open");
+        event.preventDefault();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...modal.querySelectorAll(modalFocusables)].filter(el => el.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        last.focus();
+        event.preventDefault();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        first.focus();
+        event.preventDefault();
+      }
+    });
+  }
+
+  // --- Scale Hardware & Viewport Grid Peak-Shaving ---
+  const expHwEl = document.getElementById("exp-hw-backend");
+  if (expHwEl) {
+    fetch("/api/v1/scale/hardware")
+      .then(r => (r.ok ? r.json() : null))
+      .then(hw => {
+        if (!hw) { expHwEl.textContent = "CPU"; return; }
+        expHwEl.textContent = hw.cuda_available
+          ? `CUDA (${hw.device_name || "GPU"})`
+          : hw.active_backend === "numba_cpu_parallel"
+            ? "Numba Parallel"
+            : String(hw.active_backend || "NumPy");
+      })
+      .catch(() => { expHwEl.textContent = "Offline"; });
+  }
+
+  const btnGridShaving = document.getElementById("btn-grid-shaving");
+  if (btnGridShaving) {
+    btnGridShaving.addEventListener("click", async () => {
+      const feats = (buildingsGeoJSON && buildingsGeoJSON.features) || [];
+      let totalEffArea = 0;
+      feats.forEach(f => {
+        const p = f.properties || {};
+        const area = Number(p.area_m2) || 120;
+        const alb = Number(p.albedo_base) || 0.22;
+        const delta = Math.max(0, (simParams.targetAlbedo || 0.72) - alb);
+        if (!p.is_paint_blocked) totalEffArea += area * delta;
+      });
+      if (totalEffArea <= 0) totalEffArea = 10000;
+      btnGridShaving.disabled = true;
+      try {
+        const r = await fetch("/api/v1/scale/grid-peak-shaving", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            total_effective_cool_area_m2: totalEffArea,
+            peak_solar_irradiance_w_m2: simParams.iSolar || 920,
+            ac_penetration_rate: 0.45,
+            ac_cop: 2.8,
+            feeder_capacity_mw: 50.0,
+          }),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const g = await r.json();
+        const mweEl = document.getElementById("exp-grid-mwe");
+        const usdEl = document.getElementById("exp-grid-usd");
+        if (mweEl) mweEl.textContent = `${Number(g.avoided_ac_electrical_load_mw).toFixed(2)} MWe`;
+        if (usdEl) usdEl.textContent = `$${Number(g.daily_peak_grid_value_usd).toLocaleString()}/day`;
+        setStatus(`Viewport Grid Relief: ${g.avoided_ac_electrical_load_mw} MWe avoided (${g.transformer_headroom_gain_pct}% feeder headroom).`);
+        scheduleStatusClear(5000);
+      } catch (err) {
+        setStatus(`Grid calculation failed: ${err.message}`, true);
+      } finally {
+        btnGridShaving.disabled = false;
+      }
     });
   }
 });

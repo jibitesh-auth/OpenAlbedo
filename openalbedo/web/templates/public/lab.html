@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}OpenAlbedo Lab — papers, videos, guides and notes{% endblock %}
+
+{% block content %}
+{% set status_label = {"draft": "Draft", "in-review": "In review", "published": "Published"} %}
+
+<header class="oa-phero">
+  <div class="oa-wrap">
+    <h1 class="oa-d1">Research, guides and progress.</h1>
+    <p class="oa-lede" style="margin-top:24px">Our papers and reports, short videos, step-by-step guides to the Explorer, working notes, and where the project stands.</p>
+    <nav class="oa-subnav" aria-label="Lab sections">
+      <a href="#lab-papers">Papers</a>
+      <a href="#lab-videos">Videos</a>
+      <a href="#lab-guides">Guides</a>
+      <a href="#lab-notes">Notes</a>
+      <a href="#lab-journey">Journey</a>
+    </nav>
+  </div>
+</header>
+
+<section class="oa-sec oa-lab-sec" id="lab-papers" aria-labelledby="papers-title">
+  <div class="oa-wrap">
+    <h2 id="papers-title" class="oa-d3">Papers and reports</h2>
+    <div class="oa-lab-list">
+      {% for r in lab.reports %}
+      <article class="oa-lab-item">
+        <div class="oa-lab-meta"><span class="oa-tag is-live">Report</span><span>{{ r.date }}</span></div>
+        <div>
+          <h3><a href="{{ r.href }}">{{ r.title }}</a></h3>
+          <p>{{ r.summary }}</p>
+        </div>
+        <div class="oa-lab-action"><a class="oa-arrow" href="{{ r.href }}">Read</a></div>
+      </article>
+      {% endfor %}
+      {% for p in lab.papers %}
+      <article class="oa-lab-item">
+        <div class="oa-lab-meta"><span class="oa-tag{% if p.status == 'published' %} is-live{% endif %}">{{ status_label.get(p.status, p.status|default('Draft')) }}</span><span>{{ p.id }}</span></div>
+        <div>
+          <h3>{{ p.title }}</h3>
+          <p>{{ p.summary }}</p>
+          <p class="oa-fine" style="margin-top:8px">{{ p.authors }}{% if p.venue %} · {{ p.venue }}{% endif %}</p>
+        </div>
+        <div class="oa-lab-action">{% if p.pdf %}<a class="oa-arrow" href="{{ p.pdf }}">PDF</a>{% else %}<span class="oa-fine">Not yet public</span>{% endif %}</div>
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper oa-lab-sec" id="lab-videos" aria-labelledby="videos-title">
+  <div class="oa-wrap">
+    <h2 id="videos-title" class="oa-d3">Videos</h2>
+    {% if lab.videos %}
+    <div class="oa-lab-videos" id="lab-gallery">
+      {% for v in lab.videos %}
+      <figure>
+        {% if v.youtube %}
+        <iframe src="https://www.youtube-nocookie.com/embed/{{ v.youtube }}" title="{{ v.title }}" loading="lazy" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe>
+        {% else %}
+        <video src="{{ v.src }}" {% if v.poster %}poster="{{ v.poster }}"{% endif %} controls playsinline preload="none"></video>
+        {% endif %}
+        <figcaption><b>{{ v.title }}</b>{% if v.duration %} · {{ v.duration }}{% endif %}<span>{{ v.summary }}</span></figcaption>
+      </figure>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <p class="oa-fine" style="margin-top:24px">Tutorials for the Explorer and the municipal workspace are being recorded.</p>
+  </div>
+</section>
+
+<section class="oa-sec oa-lab-sec" id="lab-guides" aria-labelledby="guides-title">
+  <div class="oa-wrap">
+    <h2 id="guides-title" class="oa-d3">Guides</h2>
+    <div class="oa-lab-guides">
+      {% for g in lab.guides %}
+      <article>
+        <h3>{{ g.title }}</h3>
+        <ol>{% for s in g.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+      </article>
+      {% endfor %}
+    </div>
+    <p style="margin-top:32px"><a class="oa-btn" href="/explorer">Open Explorer</a></p>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper oa-lab-sec" id="lab-notes" aria-labelledby="notes-title">
+  <div class="oa-wrap">
+    <h2 id="notes-title" class="oa-d3">Notes</h2>
+    <div class="oa-lab-notes">
+      {% for n in lab.notes %}
+      <details>
+        <summary><span>{{ n.title }}</span><small>{{ n.date }}</small></summary>
+        {% for para in n.body %}<p>{{ para }}</p>{% endfor %}
+      </details>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="oa-sec oa-lab-sec" id="lab-journey" aria-labelledby="journey-title">
+  <div class="oa-wrap">
+    <h2 id="journey-title" class="oa-d3">Journey</h2>
+    <ol class="oa-journey">
+      {% for j in lab.journey %}
+      <li><span>{{ j.date }}</span><div><h3>{{ j.title }}</h3><p>{{ j.text }}</p></div></li>
+      {% endfor %}
+    </ol>
+  </div>
+</section>
+
+{% endblock %}

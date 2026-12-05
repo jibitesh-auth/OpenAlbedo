@@ -1,0 +1,13 @@
+{% extends "account/base.html" %}
+
+{% block account_content %}
+<div class="account-content">
+  <p class="eyebrow">Saved items</p>
+  <h1>Saved buildings</h1>
+  <p class="muted-small">Your saved buildings are private to your account. Delete an item to remove it from this list immediately.</p>
+
+  <div data-saved-list style="margin-top:24px;">
+    <p class="admin-status">Loading saved buildings…</p>
+  </div>
+</div>
+{% endblock %}

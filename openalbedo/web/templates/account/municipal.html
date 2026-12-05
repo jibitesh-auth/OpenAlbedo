@@ -1,0 +1,103 @@
+{% extends "account_base.html" %}
+
+{% block title %}Municipal Intelligence Portal — OpenAlbedo{% endblock %}
+
+{% block account_content %}
+<div class="account-heading">
+  <p class="eyebrow">Municipal Government Intelligence</p>
+  <h1>Citywide Rooftop &amp; Heat Mitigation Command</h1>
+  <p>Jurisdiction: <strong>{{ user.jurisdiction }}</strong> &middot; Role: <strong>{{ user.role }}</strong></p>
+</div>
+
+<div class="metric-strip" id="muni-kpis" style="padding:20px 0;">
+  <div class="metric-card"><strong id="muni-total">--</strong><span>Total Mapped</span></div>
+  <div class="metric-card"><strong id="muni-calibrated">--</strong><span>Satellite Calibrated</span></div>
+  <div class="metric-card"><strong id="muni-awaiting">--</strong><span>Awaiting Analysis</span></div>
+  <div class="metric-card"><strong id="muni-incomplete">--</strong><span>Incomplete Data</span></div>
+</div>
+
+<div class="portal-toolbar" style="display:flex;gap:12px;margin:20px 0;flex-wrap:wrap;align-items:center;">
+  <input type="search" id="muni-search-input" class="field-input" placeholder="Search parcel ID, name, or locality..." style="flex:1;min-width:220px;">
+  <select id="muni-jurisdiction-select" class="field-input" aria-label="Filter by jurisdiction">
+    <option value="">Assigned Jurisdiction ({{ user.jurisdiction }})</option>
+    {% if user.jurisdiction == 'BMC-ALL' %}
+    <option value="BMC-NORTH">BMC-NORTH</option>
+    <option value="BMC-SE">BMC-SE</option>
+    <option value="BMC-SW">BMC-SW</option>
+    {% endif %}
+  </select>
+  <button type="button" class="button button-primary" id="muni-search-btn">Filter</button>
+  <a class="button button-secondary" href="/api/v1/municipal/export/csv">CSV</a>
+  <a class="button button-secondary" href="/api/v1/municipal/export/shapefile">Shapefile</a>
+  <a class="button button-secondary" href="/api/v1/municipal/export/geotiff">GeoTIFF</a>
+  <a class="button button-secondary" href="/api/v1/municipal/export/arcgis-toolbox">ArcGIS</a>
+</div>
+
+<section class="portal-section">
+  <h2 style="font-size:22px;margin-bottom:12px;">Building Investigation Queue</h2>
+  <div id="muni-buildings-table" class="table-wrap">
+    <p class="text-muted">Loading municipal building index...</p>
+  </div>
+</section>
+
+<section class="portal-section section-grid--2" style="margin-top:32px;">
+  <div class="card">
+    <p class="eyebrow">Planetary Scale · Sundar S2 Equity</p>
+    <h2 style="font-size:20px;margin-bottom:8px;">Pareto Budget Allocator</h2>
+    <p class="muted-small">Maximize occupant wet-bulb relief per dollar across eligible roofs in your queue.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0;">
+      <input type="number" id="muni-pareto-budget" class="field-input" value="25000" min="500" step="500" aria-label="Budget USD" style="width:140px;">
+      <input type="number" id="muni-pareto-cost" class="field-input" value="2.50" min="0.5" step="0.25" aria-label="Cost per square meter USD" style="width:110px;">
+      <button type="button" class="button button-primary" id="btn-run-pareto">Optimize Budget</button>
+    </div>
+    <div id="muni-pareto-result" class="muted-small">Run optimizer to select highest-equity buildings.</div>
+  </div>
+
+  <div class="card">
+    <p class="eyebrow">Autonomous Operations · Fleet Routing</p>
+    <h2 style="font-size:20px;margin-bottom:8px;">Spray-Drone &amp; Crew Router</h2>
+    <p class="muted-small">Compute Haversine crew routes, tank refill sorties, and makespan hours.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0;">
+      <input type="number" id="muni-fleet-crews" class="field-input" value="3" min="1" max="32" aria-label="Number of crews" style="width:100px;">
+      <button type="button" class="button button-primary" id="btn-run-fleet">Plan Fleet Routes</button>
+    </div>
+    <div id="muni-fleet-result" class="muted-small">Select queue buildings and compute optimal sorties.</div>
+  </div>
+</section>
+{% if user and user.has_permission('municipal:admin_users') %}
+<section class="portal-section" style="margin-top:32px;" data-governance>
+  <h2 style="font-size:20px;margin-bottom:8px;">Officers</h2>
+  <div class="section-grid section-grid--2">
+    <div class="card">
+      <h3>Your officers</h3>
+      <p class="muted-small">Choose an officer to change their role or reset their password.</p>
+      <p class="form-message" data-officer-status role="status"></p>
+      <div data-officer-list><p class="muted-small">Loading officers…</p></div>
+    </div>
+    <form class="ui-form" data-create-user-form>
+      <h3>Add an officer</h3>
+      <div class="field"><label for="admin-user-email">Official email</label><input id="admin-user-email" name="email" type="email" required></div>
+      <div class="field"><label for="admin-user-name">Full name</label><input id="admin-user-name" name="full_name" required minlength="2"></div>
+      <div class="field"><label for="admin-user-password">Temporary password</label><input id="admin-user-password" name="password" type="password" required minlength="8"></div>
+      <div class="field"><label for="admin-user-role">Role</label><select id="admin-user-role" name="role"><option value="municipal_officer">Officer</option><option value="municipal_readonly">Viewer</option><option value="municipal_admin">Administrator</option></select></div>
+      <div class="field"><label for="admin-user-jurisdiction">Jurisdiction</label><input id="admin-user-jurisdiction" name="jurisdiction" value="BMC-ALL"></div>
+      <div class="field"><label for="admin-user-designation">Designation</label><input id="admin-user-designation" name="designation" value="Urban Heat Officer"></div>
+      <p class="form-message" data-create-user-message role="status"></p>
+      <button class="button button-primary" type="submit">Add officer</button>
+    </form>
+  </div>
+  <form class="ui-form card" data-update-user-form style="margin-top:24px;">
+    <h3>Change the selected officer</h3>
+    <p class="muted-small" data-selected-officer>No officer selected.</p>
+    <div class="field"><label for="admin-update-role">Role</label><select id="admin-update-role" name="role"><option value="">No change</option><option value="municipal_officer">Officer</option><option value="municipal_readonly">Viewer</option><option value="municipal_admin">Administrator</option></select></div>
+    <div class="field"><label for="admin-update-jurisdiction">Jurisdiction</label><input id="admin-update-jurisdiction" name="jurisdiction" placeholder="BMC-NORTH"></div>
+    <div class="field"><label for="admin-update-active">Status</label><select id="admin-update-active" name="is_active"><option value="">No change</option><option value="true">Active</option><option value="false">Suspended</option></select></div>
+    <p class="form-message" data-update-user-message role="status"></p>
+    <div class="form-actions">
+      <button class="button button-primary" type="submit">Save changes</button>
+      <button class="button button-secondary" type="button" data-reset-token>Issue a password reset code</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

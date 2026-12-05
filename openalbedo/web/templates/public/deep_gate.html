@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+
+{% block title %}Deep Explorer — OpenAlbedo{% endblock %}
+
+{% block head %}
+<link rel="preconnect" href="https://huggingface.co" crossorigin>
+<link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<link rel="preconnect" href="https://unpkg.com" crossorigin>
+<link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd" crossorigin="anonymous" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js" integrity="sha384-TVqWxbDHWILsUUzJNOvfZ9KwUw3sPdYRiGed9YeAkFlxMjTG8vRl2HDuYAsTh11I" crossorigin="anonymous" defer></script>
+<script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js" integrity="sha384-QfbOCebHNw8pQiPAOd2IFee2v2A5VYZxBk0+JGZ5H+3mfzVIp6zsQNkTsfGJot93" crossorigin="anonymous" defer></script>
+<link rel="stylesheet" href="{{ asset('css/deep.css') }}">
+{% endblock %}
+
+{% block content %}
+<div data-deep-gate>
+<section class="dg-hero">
+  <div class="oa-wrap dg-hero-grid">
+    <div>
+      <h1 class="oa-d1 dg-title">Decide which roofs to cool first.</h1>
+      <p class="oa-lede">Draw a neighbourhood. Deep Explorer works out how hot every room under every roof gets on your city's own worst afternoons, how much heat each roof pours into the street, and which roofs to fix first for the money you have.</p>
+      <div class="oa-actions">
+        <a class="oa-btn" href="/signup?next=%2Fexplorer%2Fdeep">Create a free account</a>
+        <a class="oa-btn oa-btn-line" href="/signin?next=%2Fexplorer%2Fdeep">Sign in</a>
+      </div>
+      <p class="oa-fine dg-fine">Free, with no card and no paid plan. Open source under MIT, so you can also <a href="https://github.com/jibitesh-auth/OpenAlbedo" rel="noopener">run it yourself</a>.</p>
+    </div>
+
+    <figure class="dg-live" data-live-city data-lon="85.8338" data-lat="20.2382" data-zoom="16.3" data-pitch="58" data-bearing="-24" data-ground="satellite">
+      <div class="dg-live-map" data-live-city-map aria-hidden="true"></div>
+      <figcaption>Old Town and the Lingaraj Temple, Bhubaneswar · live</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">One afternoon's work for a heat officer.</h2>
+      <p class="oa-body">What used to take a survey team and a consultant: from a map to a list of roofs, a budget and a report.</p>
+    </div>
+    <ol class="dg-steps">
+      <li><span>1</span><h3>Draw the area</h3><p>Up to 2,000 buildings at a time, anywhere in the world with mapped footprints. We pull five years of local weather and set the heat day for you.</p></li>
+      <li><span>2</span><h3>See inside and outside</h3><p>For every roof: the room's peak temperature and wet-bulb, and the roof's own surface heat that warms the street.</p></li>
+      <li><span>3</span><h3>Plan the budget</h3><p>Enter what you can spend and the cost per m². We pick the roofs that help the most people for each rupee and show where returns flatten.</p></li>
+      <li><span>4</span><h3>Hand it over</h3><p>Save the project and export CSV, GeoJSON or a printable report that states the method, the weather and every assumption.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="oa-sec">
+  <div class="oa-wrap">
+    <div class="oa-sec-head">
+      <h2 class="oa-d2">Open Explorer or Deep Explorer?</h2>
+      <p class="oa-body">Open Explorer is for a quick look without signing in. It runs the same model on a smaller area. Deep Explorer is the full product.</p>
+    </div>
+    <table class="dg-compare">
+      <thead><tr><th scope="col"></th><th scope="col">Open Explorer</th><th scope="col">Deep Explorer</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Sign in</th><td>No</td><td>Free account</td></tr>
+        <tr><th scope="row">Buildings per analysis</th><td>Up to 400</td><td>Up to 2,000</td></tr>
+        <tr><th scope="row">Local weather (five years of ERA5)</th><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Room heat and wet-bulb</th><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Roof surface and heat to the street</th><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Every roof ranked, filters, site notes</th><td>Hottest 100 only</td><td>Yes</td></tr>
+        <tr><th scope="row">Budget plan by people helped</th><td>No</td><td>Yes</td></tr>
+        <tr><th scope="row">Saved projects</th><td>No</td><td>Yes, private to you</td></tr>
+        <tr><th scope="row">CSV, GeoJSON, printable report</th><td>No</td><td>Yes</td></tr>
+      </tbody>
+    </table>
+    <p class="oa-fine dg-fine">Both give model estimates for the conditions shown, not measurements. <a href="/science">How the model works</a>. Our Bhubaneswar run modelled {{ city.buildings }} buildings in {{ city.seconds }} s.</p>
+  </div>
+</section>
+
+<section class="oa-sec oa-paper dg-cta">
+  <div class="oa-wrap">
+    <h2 class="oa-d2">Your first plan takes about two minutes.</h2>
+    <div class="oa-actions">
+      <a class="oa-btn" href="/signup?next=%2Fexplorer%2Fdeep">Create a free account</a>
+      <a class="oa-btn oa-btn-line" href="/explorer">Try Open Explorer first</a>
+    </div>
+  </div>
+</section>
+</div>
+<script src="{{ asset('js/live_city.js') }}" defer></script>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "auth_base.html" %}
+
+{% block title %}Account status — OpenAlbedo{% endblock %}
+
+{% block auth_content %}
+<div class="auth-card">
+  <p class="eyebrow">Account status</p>
+  <h1>Email verification</h1>
+  <p>OpenAlbedo currently provisions accounts through an administrator or self-service registration with a recovery phrase. There is no email verification code to enter here.</p>
+  <div class="auth-footer">
+    <p style="margin:0;"><a class="text-link" href="/signin">Continue to sign in</a> or <a class="text-link" href="/about#contact">contact support</a>.</p>
+  </div>
+</div>
+{% endblock %}

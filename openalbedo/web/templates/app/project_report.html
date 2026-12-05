@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}{{ project.name }} — OpenAlbedo report{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ asset('css/deep.css') }}">{% endblock %}
+{% block header %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% macro n(v, d=1) %}{% if v is number %}{{ "{:,.{}f}".format(v, d) }}{% else %}—{% endif %}{% endmacro %}
+{% set cur = (project.conditions or {}).get("currency", "INR") %}
+{% set sym = "₹" if cur == "INR" else "$" %}
+
+{% block content %}
+<article class="pr">
+  <button type="button" class="oa-btn oa-btn-sm pr-print" onclick="window.print()">Print or save as PDF</button>
+
+  <header class="pr-head">
+    <div>
+      <h1>{{ project.name }}</h1>
+      <p>Rooftop heat and cooling plan · prepared with OpenAlbedo Deep Explorer</p>
+    </div>
+    <img src="/static/img/logo-wordmark-light.png" alt="OpenAlbedo" width="140" height="26">
+  </header>
+
+  {% set c = project.conditions or {} %}
+  <p>Modeled for a hot afternoon at {{ c.get("t_amb", "—") }} °C and {{ c.get("rh_amb", "—") }}% humidity, with a roof coating of reflectance {{ c.get("target_albedo", "—") }}.
+    {% if project.bbox %}Study area: {{ "%.4f"|format(project.bbox[1]) }}° N to {{ "%.4f"|format(project.bbox[3]) }}° N, {{ "%.4f"|format(project.bbox[0]) }}° E to {{ "%.4f"|format(project.bbox[2]) }}° E.{% endif %}</p>
+
+  <h2>The area</h2>
+  <div class="pr-kpis">
+    <div><strong>{{ n(summary.buildings, 0) }}</strong><span>Buildings analysed</span></div>
+    <div><strong>{{ n(summary.people_under_roofs, 0) }}</strong><span>People in top-floor rooms (est.)</span></div>
+    <div><strong>{{ n(summary.people_at_risk, 0) }}</strong><span>Of them above 32 °C wet-bulb</span></div>
+    <div><strong>{{ n(summary.mean_t_in_base_c) }} °C</strong><span>Average room temperature</span></div>
+  </div>
+
+  <h2>The plan</h2>
+  {% if plan and plan.get("selected_building_ids") is not none %}
+  {% set strat = {"people": "Roofs chosen to help the most people for the budget.", "all": "Scenario I: every suitable roof.", "largest": "Scenario II: the largest 10% of suitable roofs.", "darkest": "Scenario III: the 10% of suitable roofs that reflect least."} %}
+  <p>{{ strat.get(plan.get("strategy") or "people", strat["people"]) }}</p>
+  <div class="pr-kpis">
+    <div><strong>{{ n(plan.buildings_selected, 0) }}</strong><span>Roofs to coat, of {{ n(plan.buildings_eligible, 0) }} suitable</span></div>
+    <div><strong>{{ sym }}{{ n(plan.spend, 0) }}</strong><span>Spend, of {{ sym }}{{ n(plan.budget, 0) }} at {{ sym }}{{ n(plan.cost_per_m2, 2) }}/m²</span></div>
+    <div><strong>{{ n(plan.people_protected, 0) }}</strong><span>People in cooler rooms (est.)</span></div>
+    <div><strong>−{{ n(plan.mean_relief_t_wb_c, 2) }} °C</strong><span>Average indoor wet-bulb relief</span></div>
+  </div>
+  <p class="oa-fine" style="margin-top:10px">Average indoor temperature drop in coated buildings: {{ n(plan.mean_relief_t_in_c) }} °C. Coating every suitable roof would cost {{ sym }}{{ n(plan.full_programme_cost, 0) }}.{% if plan.outdoor_cooling_c is defined %} Estimated area-mean outdoor air cooling: {{ n(plan.outdoor_cooling_c, 2) }} °C.{% endif %}</p>
+  {% else %}
+  <p class="oa-fine">No budget plan has been made for this project yet.</p>
+  {% endif %}
+
+  <h2>Buildings{% if rows_total > rows|length %} (first {{ rows|length }} of {{ rows_total }}){% endif %}</h2>
+  <table>
+    <thead><tr><th>Building</th><th>Roof</th><th class="n">m²</th><th class="n">Room °C</th><th class="n">Wet-bulb °C</th><th class="n">Cooling °C</th><th>Confidence</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr class="{{ 'is-sel' if r.selected }}">
+        <td>{{ r.name }}<br><span class="oa-fine">{{ r.id }}</span></td>
+        <td>{{ r.material }}</td>
+        <td class="n">{{ n(r.area, 0) }}</td>
+        <td class="n">{{ n(r.t_in) }}</td>
+        <td class="n">{{ n(r.t_wb) }}</td>
+        <td class="n">{% if r.excluded %}—{% else %}{{ n(r.relief_t_in) }}{% endif %}</td>
+        <td>{{ r.confidence|capitalize if r.confidence else "—" }}</td>
+        <td>{% if r.selected %}In plan{% elif r.excluded %}Excluded{% endif %}{% if r.note %}<br><span class="oa-fine">{{ r.note }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if notes %}
+  <h2>Site notes</h2>
+  <ul>{% for b_id, a in notes %}<li><b>{{ b_id }}</b>: {{ a.note }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  <h2>Method and assumptions</h2>
+  <ul>
+    <li>Building outlines and heights come from Overture Maps and OpenStreetMap.</li>
+    {% set sc = calibration.get("scenes") or [] %}
+    {% if sc %}
+    <li>Roof reflectance was measured from 30 cm satellite imagery calibrated against {{ sc|length }} Sentinel-2 pass{{ "es" if sc|length > 1 }} ({% for s in sc %}{{ s.datetime[:10] }}{{ ", " if not loop.last }}{% endfor %}), weighting recent passes more. Shadowed pixels and the outer 1 m of each roof were left out.</li>
+    {% else %}
+    <li>Satellite calibration was not available for this analysis, so roofs use typical reflectance values for their material.</li>
+    {% endif %}
+    {% set cf = calibration.get("confidence") or {} %}
+    {% if cf %}<li>Confidence per roof (data source, clean pixels, shadow, how even the roof is, whether the height is mapped): {{ cf.get("high", 0) }} high, {{ cf.get("medium", 0) }} medium, {{ cf.get("low", 0) }} low. Check low-confidence roofs on site first.</li>{% endif %}
+    <li>Indoor temperature and wet-bulb are for the room directly below the roof, from a steady heat balance at 2 pm. Wet-bulb is solved from the psychrometric equation.</li>
+    <li>Roofs facing taller buildings across a narrow street (roof sky view below 0.35), and solar or green roofs, are not recommended for coating.</li>
+    <li>People per building assume one person per 6 m² (informal housing), 12 m² (homes), 15 m² (offices) or 40 m² (industrial) of top-floor area.</li>
+    <li>The plan ranks roofs by wet-bulb relief × people ÷ cost, weighted towards rooms above 32 °C wet-bulb.</li>
+    <li>All figures are model estimates, not measurements. Check a sample on site before committing funds. Full method: openalbedo.org/science.</li>
+  </ul>
+  <p class="oa-fine pr-stamp" id="pr-stamp">Project {{ project.project_id }}</p>
+</article>
+<script>
+  (function () { var el = document.getElementById("pr-stamp"); if (el) { var t = {{ project.updated_at|tojson }}; el.textContent = "Last updated " + new Date(t * 1000).toLocaleString() + " · project {{ project.project_id }}"; } })();
+</script>
+{% endblock %}
