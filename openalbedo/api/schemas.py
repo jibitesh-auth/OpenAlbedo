@@ -25,6 +25,16 @@ class BuildingSimulationRequest(BaseModel):
     geometry: GeoJSONPolygonGeometry = Field(..., description="Building polygon footprint boundary")
     height_m: float = Field(default=6.0, ge=1.0, le=300.0, description="Building height in meters")
     street_width_m: float = Field(default=14.0, ge=1.0, le=100.0, description="Corridor street width in meters")
+    neighbour_height_m: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=500.0,
+        description=(
+            "Height of the buildings facing this one across the street (m). Sets the roof sky "
+            "view factor. Omit if unknown: single requests then assume level neighbours (open sky); "
+            "batch requests estimate it from the other footprints."
+        ),
+    )
     observed_albedo: float = Field(default=0.18, ge=0.01, le=1.0, description="Observed satellite rooftop albedo")
     override_material: Optional[str] = Field(
         default=None,
@@ -272,6 +282,21 @@ class MunicipalAssignRequest(BaseModel):
     remark: str = Field(default="", max_length=500)
 
 
+class MunicipalFleetTelemetryRecord(BaseModel):
+    home_id: str = Field(..., min_length=2, max_length=120)
+    typology: str = Field(default="INFORMAL_SHEET_METAL", max_length=120)
+    t_amb: float = Field(default=41.5, ge=-50.0, le=70.0, allow_inf_nan=False)
+    rh_amb: float = Field(default=50.0, ge=0.0, le=100.0, allow_inf_nan=False)
+    i_solar: float = Field(default=920.0, ge=0.0, le=1500.0, allow_inf_nan=False)
+    sensor_t_in_c: float = Field(default=45.0, ge=-20.0, le=80.0, allow_inf_nan=False)
+    sensor_rh_in_pct: Optional[float] = Field(
+        default=None, ge=0.0, le=100.0, allow_inf_nan=False
+    )
+    has_air_conditioning: bool = False
+    albedo: float = Field(default=0.20, ge=0.0, le=1.0, allow_inf_nan=False)
+    u_mat: float = Field(default=4.5, ge=0.5, le=20.0, allow_inf_nan=False)
+
+
 class MunicipalCreateUserRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
     full_name: str = Field(..., min_length=2, max_length=120)
@@ -296,6 +321,35 @@ class PropertyRegistryUpsertRequest(BaseModel):
     verified_postal_address: str = Field(default="", max_length=280)
     source_registry: str = Field(..., min_length=3, max_length=160)
     consent_or_legal_basis: str = Field(..., min_length=5, max_length=240)
+
+
+class MunicipalRebateDossierRequest(BaseModel):
+    building_id: str = Field(..., min_length=2, max_length=120)
+    photo_proof_hash: str = Field(
+        ...,
+        min_length=64,
+        max_length=64,
+        pattern=r"^[0-9a-fA-F]{64}$",
+        description="SHA-256 digest of the underlying Proof-of-Cooling attestation photo.",
+    )
+    claimed_area_m2: float = Field(..., gt=0.0, le=5_000_000.0)
+    verified_albedo: float = Field(..., ge=0.0, le=1.0)
+    verified_area_m2: Optional[float] = Field(default=None, gt=0.0, le=5_000_000.0)
+    baseline_albedo: float = Field(default=0.20, ge=0.0, le=1.0)
+
+
+class MunicipalChangeDetectionRequest(BaseModel):
+    building_id: str = Field(..., min_length=2, max_length=120)
+    basemap_albedo: float = Field(..., ge=0.0, le=1.0)
+    basemap_acquisition_date: str = Field(default="2023-01-01", max_length=40)
+    photo_attestation_albedo: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    photo_attestation_date: Optional[str] = Field(default=None, max_length=40)
+    photo_proof_hash: Optional[str] = Field(
+        default=None,
+        min_length=64,
+        max_length=64,
+        pattern=r"^[0-9a-fA-F]{64}$",
+    )
 
 
 class SupportContactRequest(BaseModel):
