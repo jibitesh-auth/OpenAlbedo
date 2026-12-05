@@ -28,3 +28,16 @@ openalbedo/models/weights/resnet18_rooftop.pth
 venv/
 .DS_Store
 Thumbs.db
+data/exports/
+data/cache/
+data/places/
+
+# Local tools and generated files
+.claude/
+.idea/
+data/sources/
+data/hf/
+data/places_cells/
+data/tile_weights.tsv.gz
+tests/_tmp_edge_exports/
+marketing/

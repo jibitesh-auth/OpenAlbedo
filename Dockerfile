@@ -18,6 +18,9 @@ RUN pip install --no-cache-dir -e .
 
 RUN mkdir -p /app/data/sovereign_tiles
 
+# Persist generated/hydrated geospatial data across container restarts.
+VOLUME ["/app/data"]
+
 EXPOSE 8050
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

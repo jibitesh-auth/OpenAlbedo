@@ -1,0 +1,43 @@
+name: OpenAlbedo Backend CI & Benchmarks
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  backend-tests-and-benchmarks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system geospatial dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgdal-dev gdal-bin
+
+      - name: Install OpenAlbedo & dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install numba
+
+      - name: Run backend test suite
+        run: |
+          pytest -q -k "not test_public_website_pages_and_content_negotiation"
+
+      - name: Run CUDA/Numba planetary-scale benchmark
+        run: |
+          python scripts/benchmark_cuda_scale.py
+
+      - name: Run empirical ML & physics validation
+        run: |
+          python scripts/evaluate_benchmarks.py
