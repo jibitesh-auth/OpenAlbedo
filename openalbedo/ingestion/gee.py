@@ -82,7 +82,7 @@ print("Broadband 10 m albedo mosaic ready.")
         # Default: JavaScript for the GEE Web Code Editor
         return f'''/**
  * OpenAlbedo: Sentinel-2 Cloud-Score-Plus Broadband Albedo Pipeline
- * Authors: Ankita Singh, Jibitesh Kumar Mishra, Antigravity
+ * Authors: Jibitesh Kumar Mishra, Ankita Singh
  * Target: High-resolution calibrated baseline for urban cool roof analysis
  */
 

@@ -37,6 +37,20 @@ def _http_session() -> requests.Session:
     return sess
 
 
+_COUNTRY_NAMES: Optional[Dict[str, str]] = None
+
+
+def _country_names() -> Dict[str, str]:
+    """ISO code to English country name, from GeoNames countryInfo.txt (CC BY 4.0)."""
+    global _COUNTRY_NAMES
+    if _COUNTRY_NAMES is None:
+        import json
+        try:
+            _COUNTRY_NAMES = json.loads((Path(__file__).with_name("country_names.json")).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _COUNTRY_NAMES = {}
+    return _COUNTRY_NAMES
+
 class GeoNamesStore:
     """Thread-safe SQLite FTS5 global locality & settlement search engine."""
 
@@ -96,7 +110,15 @@ class GeoNamesStore:
             logger.warning("GeoNames count failed: %s", exc)
             return 0
 
-    def ingest_tsv_lines(self, lines_iter, batch_size: int = 10000, target_path: Optional[Path] = None) -> int:
+    def has_world_cities(self) -> bool:
+        try:
+            with closing(self._connect()) as conn:
+                return conn.execute("SELECT 1 FROM geonames_places WHERE country_code != 'IN' LIMIT 1").fetchone() is not None
+        except sqlite3.Error:
+            return False
+
+    def ingest_tsv_lines(self, lines_iter, batch_size: int = 10000, target_path: Optional[Path] = None,
+                         alt_chars: int = 240) -> int:
         """Streams GeoNames tab-separated lines into SQLite + FTS5 using bulk staging without blocking live searches."""
         inserted = 0
         batch = []
@@ -116,7 +138,7 @@ class GeoNamesStore:
                     gid = int(parts[0])
                     name = parts[1].strip()
                     asciiname = parts[2].strip() or name
-                    altnames = parts[3][:240]
+                    altnames = parts[3][:alt_chars]
                     lat = float(parts[4])
                     lon = float(parts[5])
                     fclass = parts[6]
@@ -158,11 +180,51 @@ class GeoNamesStore:
             conn.commit()
         return inserted
 
+    def add_world_cities(self, dump: str = "cities15000") -> Dict[str, Any]:
+        """Adds every town and city in the world above 15,000 people (GeoNames, about 33,000
+        places) to the existing database, without removing what is there. Alternate names are
+        kept in full, so a city can be found in its own script (भुवनेश्वर, 東京, القاهرة)."""
+        if dump not in {"cities500", "cities1000", "cities5000", "cities15000"}:
+            raise ValueError("Use one of cities500, cities1000, cities5000, cities15000.")
+        import shutil
+        t0 = time.time()
+        url = f"{GEONAMES_BASE_URL}/{dump}.zip"
+        tmp_zip = self.db_path.parent / f".tmp_{dump}.zip"
+        tmp_db = self.db_path.parent / f".tmp_merge_{self.db_path.name}"
+        try:
+            with _http_session().get(url, stream=True, timeout=(15, 120)) as r:
+                r.raise_for_status()
+                with open(tmp_zip, "wb") as fh:
+                    for chunk in r.iter_content(chunk_size=131072):
+                        fh.write(chunk)
+            if self.db_path.exists():
+                shutil.copyfile(self.db_path, tmp_db)
+            else:
+                self._init_schema(tmp_db)
+            with zipfile.ZipFile(tmp_zip, "r") as zf, zf.open(f"{dump}.txt", "r") as member:
+                count = self.ingest_tsv_lines(member, target_path=tmp_db, alt_chars=4000)
+            if count <= 0:
+                raise ValueError(f"No places read from {url}")
+            with self._lock:
+                os.replace(tmp_db, self.db_path)
+        finally:
+            tmp_zip.unlink(missing_ok=True)
+            tmp_db.unlink(missing_ok=True)
+        return {"source": url, "indexed_places": count, "total_places_in_db": self.count_places(),
+                "elapsed_seconds": round(time.time() - t0, 2)}
+
     def ingest_country_dump(self, country_code: str = "IN") -> Dict[str, Any]:
         """Downloads and ingests a GeoNames country dump atomically via a temporary DB."""
         t0 = time.time()
-        cc = country_code.strip()
-        filename = "allCountries" if cc.lower() == "allcountries" else cc.upper()
+        cc = str(country_code).strip()
+        if cc.lower() == "allcountries":
+            filename = "allCountries"
+        elif re.fullmatch(r"[A-Za-z]{2,3}", cc):
+            filename = cc.upper()
+        else:
+            raise ValueError(
+                f"Invalid GeoNames country code {country_code!r}; expected a 2-3 letter code or 'allCountries'."
+            )
         url = f"{GEONAMES_BASE_URL}/{filename}.zip"
 
         tmp_zip = self.db_path.parent / f".tmp_{filename}.zip"
@@ -258,14 +320,16 @@ class GeoNamesStore:
             logger.debug("GeoNames FTS query error for %r: %s", query, exc)
             return []
 
+        names = _country_names()
         return [
             {
                 "geonameid": int(r["geonameid"]),
-                "display_name": f"{r['name']}, {r['country_code']} · OpenAlbedo Atlas",
+                "display_name": f"{r['name']}, {names.get(r['country_code'], r['country_code'])}",
                 "name": r["name"],
                 "lat": float(r["lat"]),
                 "lon": float(r["lon"]),
-                "country": r["country_code"],
+                "country": names.get(r["country_code"], r["country_code"]),
+                "country_code": r["country_code"],
                 "population": int(r["population"]),
                 "feature_code": r["feature_code"],
             }

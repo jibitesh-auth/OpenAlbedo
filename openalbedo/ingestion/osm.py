@@ -7,11 +7,15 @@ and city geocoding via Nominatim.
 """
 
 import math
+import re
 from typing import Dict, Any, List, Optional, Tuple, NamedTuple
 import requests
 from shapely.geometry import Polygon
 
 from openalbedo.models.cnn import RooftopMaterial
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 OVERPASS_ENDPOINTS = [
@@ -62,8 +66,13 @@ def infer_osm_building_attributes(
     raw_levels = tags.get("building:levels")
     if raw_height:
         try:
-            cleaned = raw_height.lower().replace("m", "").strip().split()[0]
-            height_m = max(2.5, min(200.0, float(cleaned)))
+            match = re.match(r"\s*([0-9]+(?:\.[0-9]+)?)\s*(m|met(?:re|er)s?|ft|feet|foot|')?", str(raw_height).lower())
+            if match:
+                value = float(match.group(1))
+                unit = match.group(2) or "m"
+                if unit.startswith("ft") or unit in {"feet", "foot", "'"}:
+                    value *= 0.3048
+                height_m = max(2.5, min(200.0, value))
         except (ValueError, IndexError):
             pass
     elif raw_levels:
@@ -85,7 +94,7 @@ def infer_osm_building_attributes(
     if b_type in {"hospital", "clinic", "school", "university", "college", "kindergarten", "public"}:
         typology = "School/Hospital"
         scenario = 1
-    elif b_type in {"hut", "cabin", "shanty", "slum", "informal"} or height_m <= 3.2:
+    elif b_type in {"shanty", "slum", "informal"}:
         typology = "Slum/Informal"
         scenario = 2
     elif b_type in {"commercial", "office", "retail", "industrial", "warehouse", "supermarket", "mall"}:
@@ -165,8 +174,11 @@ class GlobalOSMClient:
         limit: int = 5,
         lat: Optional[float] = None,
         lon: Optional[float] = None,
+        lang: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         params: Dict[str, Any] = {"q": q, "limit": limit}
+        if lang:
+            params["lang"] = lang
         if lat is not None and lon is not None:
             params["lat"] = round(lat, 4)
             params["lon"] = round(lon, 4)
@@ -208,12 +220,26 @@ class GlobalOSMClient:
         limit: int = 6,
         lat: Optional[float] = None,
         lon: Optional[float] = None,
+        commercial_fallback: bool = True,
+        keyword_fallback: bool = True,
     ) -> List[Dict[str, Any]]:
-        """Google-Maps-style fuzzy autocomplete for any street, landmark, town, or village globally."""
+        """Google-Maps-style fuzzy autocomplete for any street, landmark, town, or village globally.
+
+        commercial_fallback adds Esri's geocoder when OSM has no good hit. The public map API
+        turns it off: Esri's results may not be passed on to third parties."""
         if not query or len(query.strip()) < 2:
             return []
         clean_q = query.strip()
-        features = self._search_photon(clean_q, limit=limit, lat=lat, lon=lon)
+        # Two searches at once: English names ("Eiffel Tower" is "Tour Eiffel" in OSM's own
+        # name field) and local names ("KIIT University" is only found that way). English first.
+        if all(ord(c) < 0x250 for c in clean_q):
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                en = pool.submit(self._search_photon, clean_q, limit, lat, lon, "en")
+                local = pool.submit(self._search_photon, clean_q, limit, lat, lon)
+                features = en.result() + local.result()
+        else:
+            features = self._search_photon(clean_q, limit=limit, lat=lat, lon=lon)
         out: List[Dict[str, Any]] = []
         seen_names = set()
         for f in features:
@@ -224,16 +250,19 @@ class GlobalOSMClient:
             if label in seen_names:
                 continue
             seen_names.add(label)
+            props = f.get("properties") or {}
             out.append({
                 "display_name": label,
+                "name": props.get("name") or label.split(",")[0],
                 "lon": float(coords[0]),
                 "lat": float(coords[1]),
-                "country": (f.get("properties") or {}).get("country", ""),
+                "country": props.get("country", ""),
+                "kind": f"{props.get('osm_key', '')}={props.get('osm_value', '')}",
             })
 
         # If multi-word landmark has no strong match (e.g. 'ITER SOA'), add biased leading-keyword local hits
         words = clean_q.split()
-        if len(words) >= 2 and lat is not None and lon is not None and not any(self._is_relevant_hit(clean_q, x["display_name"]) for x in out):
+        if keyword_fallback and len(words) >= 2 and lat is not None and lon is not None and not any(self._is_relevant_hit(clean_q, x["display_name"]) for x in out):
             for f in self._search_photon(words[0], limit=limit, lat=lat, lon=lon):
                 coords = (f.get("geometry") or {}).get("coordinates") or []
                 if len(coords) < 2:
@@ -252,7 +281,7 @@ class GlobalOSMClient:
                 })
 
         # Blend ArcGIS World Geocoder commercial POI/colony candidates when OSM lacks strong hits
-        if not any(self._is_relevant_hit(clean_q, x["display_name"]) for x in out):
+        if commercial_fallback and not any(self._is_relevant_hit(clean_q, x["display_name"]) for x in out):
             for hit in self._search_arcgis_candidates(clean_q, max_locations=3, lat=lat, lon=lon):
                 label = hit["display_name"]
                 if label in seen_names:
@@ -264,7 +293,7 @@ class GlobalOSMClient:
                     "lat": hit["lat"],
                     "country": hit.get("country", ""),
                 })
-        return out[:limit]
+        return out[: limit * 2]  # both languages; the caller ranks and trims
 
     def _search_arcgis_candidates(
         self,
@@ -444,8 +473,8 @@ class GlobalOSMClient:
                         float(coords[0]["lat"]),
                         float(coords[0]["lon"]),
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Optional lookup failed: %s", exc)
         return None
 
     def _search_open_meteo_gazetteer(self, query: str) -> Optional[CityLocation]:
@@ -464,8 +493,8 @@ class GlobalOSMClient:
                 top = results[0]
                 label = ", ".join(str(x) for x in [top.get("name"), top.get("admin1"), top.get("country")] if x)
                 return self._build_location(query, label, float(top["latitude"]), float(top["longitude"]))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Optional lookup failed: %s", exc)
         return None
 
     def fetch_live_weather(self, lat: float, lon: float) -> Optional[Dict[str, Any]]:
@@ -490,7 +519,9 @@ class GlobalOSMClient:
             return {
                 "t_amb": round(float(32.0 if raw_t is None else raw_t), 1),
                 "rh_amb": round(float(55.0 if raw_rh is None else raw_rh), 0),
-                "i_solar": round(max(120.0, float(550.0 if raw_rad is None else raw_rad)), 0),
+                # Night-time shortwave radiation is legitimately 0 W/m²; a
+                # positive floor would fabricate solar gain in CRIMS.
+                "i_solar": round(max(0.0, float(550.0 if raw_rad is None else raw_rad)), 0),
                 "time": cur.get("time", ""),
                 "source": "open-meteo_live",
             }
@@ -523,8 +554,8 @@ class GlobalOSMClient:
                             "title": "Panoramax Open Street View",
                             "source": "Panoramax",
                         }
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Optional lookup failed: %s", exc)
 
         try:
             wr = requests.get(
@@ -556,8 +587,8 @@ class GlobalOSMClient:
                             "title": raw_title.replace("_", " ")[:64],
                             "source": "Wikimedia Commons",
                         }
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Optional lookup failed: %s", exc)
 
         return {"available": False, "image_url": None, "title": None, "source": None}
 

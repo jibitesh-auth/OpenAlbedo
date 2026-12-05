@@ -14,6 +14,9 @@ from typing import Dict, Any, List, Optional, Tuple, NamedTuple
 import requests
 
 from openalbedo.core.radiometry import care_exponential_weights
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # Primary zero-credential public STAC endpoints
@@ -82,8 +85,8 @@ class OpenSTACClient:
                         _PC_TOKEN_CACHE["token"] = tok
                         _PC_TOKEN_CACHE["fetched_at"] = time.time()
                         return str(tok)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Planetary Computer token request failed: %s", exc)
         return None
 
     def _query_endpoint(self, base_url: str, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -141,7 +144,11 @@ class OpenSTACClient:
             item_id = feat.get("id", "unknown")
             props = feat.get("properties", {})
             dt_str = props.get("datetime", "")
-            cloud = float(props.get("eo:cloud_cover", 0.0))
+            raw_cloud = props.get("eo:cloud_cover", 0.0)
+            try:
+                cloud = max(0.0, min(100.0, float(raw_cloud)))
+            except (TypeError, ValueError):
+                cloud = 0.0
             bbox = feat.get("bbox", [])
             assets = feat.get("assets", {})
 

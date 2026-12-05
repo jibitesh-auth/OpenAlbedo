@@ -29,10 +29,11 @@ from openalbedo.core.crims import (
     calc_envelope_loss,
     calc_ventilation_conductance,
     calc_saturation_vapor_pressure,
-    calc_stull_wet_bulb,
+    calc_wet_bulb,
 )
-from openalbedo.core.glint import compute_solar_position, cook_torrance_specular_brdf
-from openalbedo.core.geometry import calculate_sky_view_factor
+from openalbedo.core.glint import compute_solar_position
+from openalbedo.core.geometry import calculate_roof_sky_view_factor, estimate_neighbour_heights
+from openalbedo.cuda.accelerator import wet_bulb_np
 from openalbedo.models.cnn import RooftopMaterial, MATERIAL_PRIORS
 
 
@@ -48,6 +49,115 @@ _RELEASE_CACHE: Dict[str, Any] = {"tag": None, "fetched_at": 0.0}
 BHUBANESWAR_BBOX = (85.755, 20.205, 85.895, 20.365)
 WORLD_TILE_STEP_DEG = 0.04  # ~4.4 km x 4.4 km persistent city/colony grid cell
 WORLD_TILES_DIR = _REPO_ROOT / "data" / "world_tiles"
+
+
+def bbox_intersection_mask(
+    table: pa.Table,
+    min_lon: float,
+    min_lat: float,
+    max_lon: float,
+    max_lat: float,
+    column: str = "bbox",
+) -> pa.Array:
+    """Boolean mask for footprints whose bbox *intersects* the query rectangle.
+
+    Containment (`xmin >= min_lon and xmax <= max_lon`) drops buildings that
+    straddle a tile boundary; they vanish from every tile. Intersection keeps
+    them in all overlapping tiles without creating duplicates in the final
+    result because downstream de-duplicates by building id.
+    """
+    bb = table[column]
+    xmin = pc.struct_field(bb, "xmin")
+    xmax = pc.struct_field(bb, "xmax")
+    ymin = pc.struct_field(bb, "ymin")
+    ymax = pc.struct_field(bb, "ymax")
+    return pc.and_(
+        pc.and_(pc.less_equal(xmin, max_lon), pc.greater_equal(xmax, min_lon)),
+        pc.and_(pc.less_equal(ymin, max_lat), pc.greater_equal(ymax, min_lat)),
+    )
+
+
+def _wkb_bbox_intersection_mask(
+    table: pa.Table,
+    min_lon: float,
+    min_lat: float,
+    max_lon: float,
+    max_lat: float,
+    column: str = "geometry_wkb",
+) -> pa.Array:
+    """Mask cached rows whose actual footprint geometry intersects the query bbox."""
+    from shapely import from_wkb
+
+    mask: List[bool] = []
+    for wkb in table[column].to_pylist():
+        if not wkb:
+            mask.append(False)
+            continue
+        try:
+            bounds = from_wkb(wkb).bounds
+        except Exception:
+            mask.append(False)
+            continue
+        minx, miny, maxx, maxy = bounds
+        mask.append(
+            maxx >= min_lon and minx <= max_lon and maxy >= min_lat and miny <= max_lat
+        )
+    return pa.array(mask, type=pa.bool_())
+
+
+def combine_tile_footprints(
+    tile_results: List[List[Any]],
+    min_lon: float,
+    min_lat: float,
+    max_lon: float,
+    max_lat: float,
+    max_buildings: int,
+) -> List[Any]:
+    """Combine per-tile footprint lists and apply max_buildings *once globally*.
+
+    Candidates are ranked by distance to the viewport centre so the cap keeps
+    the most central buildings regardless of which tile they came from.
+    """
+    cap = max(0, int(max_buildings))
+    combined: List[Any] = []
+    seen = set()
+    for group in tile_results:
+        for fp in group:
+            # Boundary buildings can appear in both adjacent tiles. Prefer the
+            # stable Overture id; fall back to geometry for id-less callers.
+            building_id = getattr(fp, "building_id", None)
+            geom = getattr(fp, "polygon", None)
+            if building_id:
+                key = ("id", str(building_id))
+            elif geom is not None and hasattr(geom, "wkb"):
+                key = ("geom", geom.wkb.hex())
+            else:
+                key = ("object", id(fp))
+            if key in seen:
+                continue
+            seen.add(key)
+            combined.append(fp)
+    if len(combined) <= cap:
+        return combined
+    def _distance(fp: Any) -> float:
+        geom = getattr(fp, "polygon", None)
+        if geom is not None:
+            centroid = geom.centroid
+            return float(_view_distance(centroid.x, centroid.y, min_lon, min_lat, max_lon, max_lat))
+        return float("inf")
+
+    combined.sort(key=_distance)
+    return combined[:cap]
+
+
+def _view_distance(lon, lat, min_lon, min_lat, max_lon, max_lat):
+    """How far a point is from the view centre, as a share of the view's half-width or
+    half-height, whichever is larger. Keeping the lowest values keeps a centred rectangle
+    shaped like the screen, rather than a circle that leaves the sides of a wide view empty."""
+    half_w = max(1e-9, 0.5 * (max_lon - min_lon))
+    half_h = max(1e-9, 0.5 * (max_lat - min_lat))
+    return np.maximum(np.abs(lon - 0.5 * (min_lon + max_lon)) / half_w,
+                      np.abs(lat - 0.5 * (min_lat + max_lat)) / half_h)
 
 
 def _make_retry_session() -> requests.Session:
@@ -245,16 +355,7 @@ def download_overture_buildings_geoparquet(
 
             for rg_idx in matching_rgs:
                 tbl = pf.read_row_group(rg_idx, columns=cols)
-                bbox_col = tbl["bbox"]
-                xmin_arr = pc.struct_field(bbox_col, "xmin")
-                xmax_arr = pc.struct_field(bbox_col, "xmax")
-                ymin_arr = pc.struct_field(bbox_col, "ymin")
-                ymax_arr = pc.struct_field(bbox_col, "ymax")
-
-                mask = pc.and_(
-                    pc.and_(pc.greater_equal(xmin_arr, min_lon), pc.less_equal(xmax_arr, max_lon)),
-                    pc.and_(pc.greater_equal(ymin_arr, min_lat), pc.less_equal(ymax_arr, max_lat)),
-                )
+                mask = bbox_intersection_mask(tbl, min_lon, min_lat, max_lon, max_lat)
                 sub = tbl.filter(mask)
                 if sub.num_rows > 0:
                     filtered_tables.append(sub)
@@ -362,7 +463,7 @@ def _classify_overture_row(
     elif cls_l in {"commercial", "office", "retail", "hotel", "apartments"}:
         h = 13.5
     elif area_m2 < 48.0:
-        h = 2.7  # Low-rise single-story informal / small dwelling
+        h = 3.2  # small footprint, assume one storey
     elif area_m2 > 450.0:
         h = 11.0
     else:
@@ -373,7 +474,11 @@ def _classify_overture_row(
         typology = "School/Hospital"
     elif cls_l in {"commercial", "office", "retail", "industrial", "warehouse", "supermarket", "hotel"} or sub_l == "commercial":
         typology = "Commercial/Office"
-    elif cls_l in {"hut", "cabin", "shanty", "shed"} or (area_m2 < 42.0 and h <= 3.3):
+    elif cls_l in {"shed", "garage", "farm_auxiliary"}:
+        typology = "Industrial"
+    elif cls_l in {"shanty", "slum", "informal"}:
+        # Only when the map itself says so. A small footprint with no height is far more
+        # often an ordinary one-storey house than a shack, so size alone never decides this.
         typology = "Slum/Informal"
     else:
         typology = "Residential"
@@ -382,7 +487,7 @@ def _classify_overture_row(
     if "green" in mat_l or "grass" in mat_l:
         mat = RooftopMaterial.GREEN_ROOF
         alb = 0.20
-    elif "metal" in mat_l or "zinc" in mat_l or "tin" in mat_l or cls_l in {"industrial", "warehouse", "shed", "hut"} or typology == "Slum/Informal":
+    elif "metal" in mat_l or "zinc" in mat_l or "tin" in mat_l or cls_l in {"industrial", "warehouse", "shed", "hut", "shanty"}:
         mat = RooftopMaterial.CORRUGATED_METAL
         alb = 0.19
     elif "tile" in mat_l or "slate" in mat_l or "terracotta" in mat_l:
@@ -441,19 +546,6 @@ def process_overture_geoparquet(
     zenith_deg, _, solar_vec = compute_solar_position(latitude_deg=mean_lat, day_of_year=day_of_year, solar_hour=14.0)
     cos_theta_z = max(0.15, math.cos(math.radians(zenith_deg)))
 
-    # Precompute solar glint BRDF factor for metallic roofs
-    view_vec = np.array([0.0, 0.0, 1.0])
-    normal_vec = np.array([0.0, 0.0, 1.0])
-    metal_prior = MATERIAL_PRIORS[RooftopMaterial.CORRUGATED_METAL]
-    f_spec_metal = cook_torrance_specular_brdf(
-        normal=normal_vec,
-        solar_vector=solar_vec,
-        view_vector=view_vec,
-        roughness_m=metal_prior.roughness_m,
-        refractive_index_n=metal_prior.refractive_index_n,
-    )
-    i_spec_metal = metal_prior.ks * f_spec_metal * max(0.0, float(np.dot(normal_vec, solar_vec)))
-
     # Pre-allocate output arrays
     out_materials = []
     out_typologies = []
@@ -467,30 +559,45 @@ def process_overture_geoparquet(
     out_t_in_cool = np.empty(n, dtype=np.float64)
     out_t_wb_base = np.empty(n, dtype=np.float64)
     out_t_wb_cool = np.empty(n, dtype=np.float64)
+    out_rh_base = np.empty(n, dtype=np.float64)
+    out_rh_cool = np.empty(n, dtype=np.float64)
     out_relief_t_in = np.empty(n, dtype=np.float64)
     out_relief_t_wb = np.empty(n, dtype=np.float64)
     out_eff_cool_area = np.empty(n, dtype=np.float64)
     out_equity_score = np.empty(n, dtype=np.float64)
     out_actions = []
 
-    t_wb_amb = calc_stull_wet_bulb(t_amb, rh_amb)
+    t_wb_amb = calc_wet_bulb(t_amb, rh_amb)
     e_sat_amb = calc_saturation_vapor_pressure(t_amb)
 
-    for i in range(n):
-        mat, alb_obs, h, street_w, typ = _classify_overture_row(
+    # Pass 1: classify every footprint, so each roof can be compared with its neighbours.
+    classified = [
+        _classify_overture_row(
             classes[i], subtypes[i], roof_mats[i], roof_cols[i],
             float(areas[i]), heights[i], floors[i],
             centroid_lat=lats[i], centroid_lon=lons[i]
         )
+        for i in range(n)
+    ]
+    neighbour_h = estimate_neighbour_heights(
+        lons, lats,
+        [c[2] for c in classified],
+        [c[3] for c in classified],
+        areas,
+    )
+
+    # Pass 2: physics and policy. svf is the ROOF sky view factor (equation review,
+    # Dec 2026): it drives both the canyon gate and the roof's longwave loss.
+    for i in range(n):
+        mat, alb_obs, h, street_w, typ = classified[i]
         prior = MATERIAL_PRIORS[mat]
-        svf = calculate_sky_view_factor(h, street_w)
+        svf = calculate_roof_sky_view_factor(h, float(neighbour_h[i]), street_w)
         is_canyon = svf < 0.35
 
-        # Specular glint removal if corrugated metal
-        if prior.is_specular and i_spec_metal > 0.05:
-            alpha_surf = max(0.10, alb_obs - i_spec_metal)
-        else:
-            alpha_surf = alb_obs
+        # Material values are already surface (diffuse) albedo. Glint is removed only
+        # from satellite readings, where the viewing geometry is known (research
+        # decision, Dec 2026), so nothing is subtracted here.
+        alpha_surf = alb_obs
 
         # Policy routing
         if mat == RooftopMaterial.GREEN_ROOF:
@@ -500,7 +607,7 @@ def process_overture_geoparquet(
         elif is_canyon:
             paint_blocked = True
             alpha_tgt = alpha_surf
-            action = "Canyon Override (SVF < 0.35): Terrace Garden / Retroreflective"
+            action = "Canyon Override (roof sky view < 0.35): Terrace Garden / Retroreflective"
         elif alpha_surf >= 0.65:
             paint_blocked = True
             alpha_tgt = alpha_surf
@@ -524,16 +631,13 @@ def process_overture_geoparquet(
         q_base = (1.0 - alpha_surf) * i_solar * cos_theta_z
         t_in_b = t_amb + pi_ms * (q_base / h_eff_ext)
         rh_in_b = max(1.0, min(100.0, rh_amb * (e_sat_amb / calc_saturation_vapor_pressure(t_in_b))))
-        t_wb_b = calc_stull_wet_bulb(t_in_b, rh_in_b)
 
         # Post-retrofit
         q_cool = (1.0 - alpha_tgt) * i_solar * cos_theta_z
         t_in_c = t_amb + pi_ms * (q_cool / h_eff_ext)
         rh_in_c = max(1.0, min(100.0, rh_amb * (e_sat_amb / calc_saturation_vapor_pressure(t_in_c))))
-        t_wb_c = calc_stull_wet_bulb(t_in_c, rh_in_c)
 
         eff_cool = area_i * max(0.0, alpha_tgt - alpha_surf) if not paint_blocked else 0.0
-        exceedance = t_wb_b - t_wb_amb
 
         out_materials.append(mat.value)
         out_typologies.append(typ)
@@ -545,13 +649,17 @@ def process_overture_geoparquet(
         out_alpha_target[i] = alpha_tgt
         out_t_in_base[i] = t_in_b
         out_t_in_cool[i] = t_in_c
-        out_t_wb_base[i] = t_wb_b
-        out_t_wb_cool[i] = t_wb_c
+        out_rh_base[i] = rh_in_b
+        out_rh_cool[i] = rh_in_c
         out_relief_t_in[i] = t_in_b - t_in_c
-        out_relief_t_wb[i] = t_wb_b - t_wb_c
         out_eff_cool_area[i] = eff_cool
-        out_equity_score[i] = max(0.0, exceedance) * math.sqrt(area_i)
         out_actions.append(action)
+
+    # Exact psychrometric wet-bulb for every building at once (vectorised solver).
+    out_t_wb_base[:] = wet_bulb_np(out_t_in_base, out_rh_base)
+    out_t_wb_cool[:] = wet_bulb_np(out_t_in_cool, out_rh_cool)
+    out_relief_t_wb[:] = out_t_wb_base - out_t_wb_cool
+    out_equity_score[:] = np.maximum(0.0, out_t_wb_base - t_wb_amb) * np.sqrt(areas)
 
     # Save Enriched GeoParquet
     out_path = Path(output_parquet_path)
@@ -592,17 +700,22 @@ def process_overture_geoparquet(
     s1_count = int(np.sum(eligible_mask))
     s1_delta_t = 4.0 * (s1_eff_area / city_area_m2)
 
-    # Scenario II: Top 10% largest roof footprints
-    area_order = np.argsort(-areas)[:top_10_n]
+    # Only roofs that can actually be coated may occupy a top-10% slot.
+    eligible_indices = np.flatnonzero(eligible_mask)
+
+    # Scenario II: Top 10% largest eligible roof footprints
+    area_order = eligible_indices[np.argsort(-areas[eligible_indices])[:top_10_n]]
     s2_eff_area = float(np.sum(out_eff_cool_area[area_order]))
-    s2_count = int(np.sum(eligible_mask[area_order]))
+    s2_count = int(len(area_order))
     s2_delta_t = 4.0 * (s2_eff_area / city_area_m2)
 
-    # Scenario III: Top 10% highest wet-bulb stress (Humanitarian Equity)
-    wb_order = np.argsort(-out_t_wb_base)[:top_10_n]
+    # Scenario III: Top 10% highest wet-bulb stress among eligible roofs
+    wb_order = eligible_indices[np.argsort(-out_t_wb_base[eligible_indices])[:top_10_n]]
     s3_eff_area = float(np.sum(out_eff_cool_area[wb_order]))
-    s3_count = int(np.sum(eligible_mask[wb_order]))
+    s3_count = int(len(wb_order))
     s3_delta_t = 4.0 * (s3_eff_area / city_area_m2)
+    s3_mean_twb_relief = float(np.mean(out_relief_t_wb[wb_order])) if len(wb_order) else 0.0
+    s3_mean_tin_relief = float(np.mean(out_relief_t_in[wb_order])) if len(wb_order) else 0.0
 
     # Substrate breakdown
     mat_counts: Dict[str, int] = {}
@@ -665,8 +778,8 @@ def process_overture_geoparquet(
                 "buildings_retrofitted": s3_count,
                 "effective_cool_area_km2": round(s3_eff_area / 1e6, 3),
                 "citywide_ambient_cooling_c": round(s3_delta_t, 3),
-                "mean_target_twb_relief_c": round(float(np.mean(out_relief_t_wb[wb_order])), 2),
-                "mean_target_t_in_relief_c": round(float(np.mean(out_relief_t_in[wb_order])), 2),
+                "mean_target_twb_relief_c": round(s3_mean_twb_relief, 2),
+                "mean_target_t_in_relief_c": round(s3_mean_tin_relief, 2),
             },
         },
         "performance": {
@@ -722,10 +835,40 @@ def _rows_to_osm_footprints(
                 inferred_material=mat,
                 estimated_albedo=alb_obs,
                 scenario=scen,
-                tags={"source": "overture", "class": classes[i] or ""},
+                tags={
+                    "source": "overture",
+                    "class": classes[i] or "",
+                    "roof_material": rmats[i] or "",
+                    "height_known": "1" if (heights[i] or floors[i]) else "",
+                },
             )
         )
     return footprints
+
+
+_LOCAL_TABLES: Dict[Tuple[str, float], Tuple[pa.Table, np.ndarray]] = {}
+_LOCAL_TABLES_LOCK = threading.Lock()
+
+
+def _local_table_with_bounds(p: Path) -> Tuple[pa.Table, np.ndarray]:
+    """The city's building table and every footprint's bounds, read once and kept in memory.
+    Reading 232,000 outlines on every request took seconds; a bounds lookup takes milliseconds."""
+    key = (str(p), p.stat().st_mtime)
+    with _LOCAL_TABLES_LOCK:
+        if key not in _LOCAL_TABLES:
+            import shapely
+
+            tbl = pq.read_table(str(p), columns=[
+                "id", "name", "subtype", "building_class", "height", "num_floors",
+                "roof_material", "roof_color", "centroid_lon", "centroid_lat", "area_m2", "geometry_wkb",
+            ])
+            wkb = np.array(tbl["geometry_wkb"].to_pylist(), dtype=object)
+            geoms = shapely.from_wkb(wkb, on_invalid="ignore")
+            bounds = shapely.bounds(geoms)
+            bounds[np.isnan(bounds)] = np.inf  # unreadable outlines never match
+            _LOCAL_TABLES.clear()
+            _LOCAL_TABLES[key] = (tbl, bounds)
+        return _LOCAL_TABLES[key]
 
 
 def query_local_bhubaneswar_footprints(
@@ -743,32 +886,20 @@ def query_local_bhubaneswar_footprints(
     if not p.exists():
         return []
 
-    tbl = pq.read_table(
-        str(p),
-        columns=[
-            "id", "name", "subtype", "building_class", "height", "num_floors",
-            "roof_material", "roof_color", "centroid_lon", "centroid_lat",
-            "area_m2", "geometry_wkb",
-        ],
-        filters=[
-            ("centroid_lon", ">=", float(min_lon)),
-            ("centroid_lon", "<=", float(max_lon)),
-            ("centroid_lat", ">=", float(min_lat)),
-            ("centroid_lat", "<=", float(max_lat)),
-        ],
-    )
+    tbl, b = _local_table_with_bounds(p)
     if tbl.num_rows == 0:
         return []
-    sub = tbl
+    # Centroid pushdown silently drops roofs that straddle a viewport edge.
+    # Filter on the actual footprint bounds instead, matching the remote paths.
+    hit = (b[:, 2] >= min_lon) & (b[:, 0] <= max_lon) & (b[:, 3] >= min_lat) & (b[:, 1] <= max_lat)
+    sub = tbl.filter(pa.array(hit))
+    if sub.num_rows == 0:
+        return []
     if sub.num_rows > max_buildings:
         # Prioritize buildings closest to viewport center rather than Parquet row order
-        c_lon = (min_lon + max_lon) * 0.5
-        c_lat = (min_lat + max_lat) * 0.5
-        dlon = pc.subtract(sub["centroid_lon"], c_lon)
-        dlat = pc.subtract(sub["centroid_lat"], c_lat)
-        dist2 = pc.add(pc.multiply(dlon, dlon), pc.multiply(dlat, dlat))
-        sorted_idx = pc.sort_indices(dist2)
-        sub = sub.take(sorted_idx.slice(0, max_buildings))
+        d = _view_distance(sub["centroid_lon"].to_numpy(zero_copy_only=False), sub["centroid_lat"].to_numpy(zero_copy_only=False),
+                           min_lon, min_lat, max_lon, max_lat)
+        sub = sub.take(pa.array(np.argsort(d, kind="stable")[:max_buildings]))
 
     return _rows_to_osm_footprints(
         ids=sub["id"].to_pylist(),
@@ -859,7 +990,10 @@ def get_or_build_world_tile_footprints(
 
     tiles_root = Path(world_tiles_dir) if world_tiles_dir else WORLD_TILES_DIR
     tiles_root.mkdir(parents=True, exist_ok=True)
-    combined_fps: List[Any] = []
+    tile_results: List[List[Any]] = []
+    # Let each tile contribute enough candidates that the *global* cap decides
+    # which buildings survive; a per-tile cap can discard the closest ones.
+    per_tile_cap = min(10_000, max_buildings * max(1, len(tile_coords)))
 
     for t_lon0, t_lat0 in tile_coords:
         tile_bbox = (t_lon0, t_lat0, round(t_lon0 + WORLD_TILE_STEP_DEG, 4), round(t_lat0 + WORLD_TILE_STEP_DEG, 4))
@@ -891,15 +1025,18 @@ def get_or_build_world_tile_footprints(
                     min_lat=min_lat,
                     max_lon=max_lon,
                     max_lat=max_lat,
-                    max_buildings=max_buildings,
+                    max_buildings=per_tile_cap,
                     parquet_path=str(tile_path),
                 )
-                combined_fps.extend(fps)
+                tile_results.append(fps)
             except Exception as exc:
                 logger.warning("Failed reading cached world tile %s: %s", tile_path.name, exc)
 
+    combined_fps = combine_tile_footprints(
+        tile_results, min_lon, min_lat, max_lon, max_lat, max_buildings
+    )
     if combined_fps:
-        return combined_fps[:max_buildings]
+        return combined_fps
 
     return fetch_remote_overture_footprints(
         min_lon=min_lon,
@@ -980,17 +1117,7 @@ def fetch_remote_overture_footprints(
                         continue
 
                     tbl = pf.read_row_group(rg_i, columns=cols)
-                    bb = tbl["bbox"]
-                    mask = pc.and_(
-                        pc.and_(
-                            pc.greater_equal(pc.struct_field(bb, "xmin"), min_lon),
-                            pc.less_equal(pc.struct_field(bb, "xmax"), max_lon),
-                        ),
-                        pc.and_(
-                            pc.greater_equal(pc.struct_field(bb, "ymin"), min_lat),
-                            pc.less_equal(pc.struct_field(bb, "ymax"), max_lat),
-                        ),
-                    )
+                    mask = bbox_intersection_mask(tbl, min_lon, min_lat, max_lon, max_lat)
                     sub = tbl.filter(mask)
                     if sub.num_rows > 0:
                         tables.append(sub)
@@ -1019,10 +1146,7 @@ def fetch_remote_overture_footprints(
 
     # Prioritize center buildings rather than Parquet row order before slicing
     if combined.num_rows > max_buildings:
-        mid_lon = 0.5 * (min_lon + max_lon)
-        mid_lat = 0.5 * (min_lat + max_lat)
-        dist2 = (clon - mid_lon) ** 2 + (clat - mid_lat) ** 2
-        order = np.argsort(dist2)[:max_buildings]
+        order = np.argsort(_view_distance(clon, clat, min_lon, min_lat, max_lon, max_lat), kind="stable")[:max_buildings]
         combined = combined.take(pa.array(order))
         xmin_np, xmax_np = xmin_np[order], xmax_np[order]
         ymin_np, ymax_np = ymin_np[order], ymax_np[order]

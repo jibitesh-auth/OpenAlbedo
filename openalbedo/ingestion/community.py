@@ -116,6 +116,8 @@ class CommunityMapStore:
         roof_material: str = "",
         notes: str = "",
         submitter_id: str = "anon",
+        ground_albedo_measured: Optional[float] = None,
+        thermal_camera_temp_c: Optional[float] = None,
     ) -> Dict[str, Any]:
         clean_name = name.strip()
         clean_cat = category.strip()
@@ -126,7 +128,9 @@ class CommunityMapStore:
         with self._lock, self._connect() as conn:
             dup = conn.execute(
                 """
-                SELECT place_id, confirmations, status, COALESCE(confirmers, '') AS confirmers
+                SELECT place_id, confirmations, status, COALESCE(confirmers, '') AS confirmers,
+                       lat, lon, roof_material, notes, verification_source,
+                       ground_albedo_measured, thermal_camera_temp_c
                 FROM community_places
                 WHERE LOWER(name) = LOWER(?) AND ABS(lat - ?) < 0.0015 AND ABS(lon - ?) < 0.0015
                 LIMIT 1
@@ -139,22 +143,42 @@ class CommunityMapStore:
                 if sub_id not in existing_ids:
                     existing_ids.add(sub_id)
                 cur_status = dup["status"] or "pending"
+                effective_albedo = dup["ground_albedo_measured"]
+                if effective_albedo is None:
+                    effective_albedo = ground_albedo_measured
+                effective_temp = dup["thermal_camera_temp_c"]
+                if effective_temp is None:
+                    effective_temp = thermal_camera_temp_c
                 conn.execute(
-                    "UPDATE community_places SET confirmations = ?, confirmers = ? WHERE place_id = ?",
-                    (new_conf, ",".join(sorted(existing_ids)), dup["place_id"]),
+                    """
+                    UPDATE community_places
+                    SET confirmations = ?, confirmers = ?, ground_albedo_measured = ?, thermal_camera_temp_c = ?
+                    WHERE place_id = ?
+                    """,
+                    (
+                        new_conf,
+                        ",".join(sorted(existing_ids)),
+                        effective_albedo,
+                        effective_temp,
+                        dup["place_id"],
+                    ),
                 )
                 conn.commit()
                 return {
                     "type": "Feature",
                     "id": dup["place_id"],
-                    "geometry": {"type": "Point", "coordinates": [float(lon), float(lat)]},
+                    "geometry": {"type": "Point", "coordinates": [float(dup["lon"]), float(dup["lat"])]},
                     "properties": {
                         "place_id": dup["place_id"],
                         "name": clean_name,
                         "category": clean_cat,
+                        "roof_material": dup["roof_material"],
+                        "notes": dup["notes"],
                         "status": cur_status,
                         "confirmations": new_conf,
-                        "verification_source": "manual_admin_review",
+                        "verification_source": dup["verification_source"],
+                        "ground_albedo_measured": effective_albedo,
+                        "thermal_camera_temp_c": effective_temp,
                         "source": "openalbedo_community",
                     },
                 }
@@ -166,10 +190,14 @@ class CommunityMapStore:
             conn.execute(
                 """
                 INSERT INTO community_places
-                (place_id, name, category, lat, lon, roof_material, notes, created_at, status, confirmations, verification_source, confirmers)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (place_id, name, category, lat, lon, roof_material, notes, created_at, status, confirmations,
+                 verification_source, confirmers, ground_albedo_measured, thermal_camera_temp_c)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (place_id, clean_name, clean_cat, float(lat), float(lon), roof_material.strip(), notes.strip(), now, status_val, 1, ver_src, sub_id),
+                (
+                    place_id, clean_name, clean_cat, float(lat), float(lon), roof_material.strip(), notes.strip(),
+                    now, status_val, 1, ver_src, sub_id, ground_albedo_measured, thermal_camera_temp_c,
+                ),
             )
             conn.commit()
         return {
@@ -186,6 +214,8 @@ class CommunityMapStore:
                 "status": status_val,
                 "confirmations": 1,
                 "verification_source": ver_src,
+                "ground_albedo_measured": ground_albedo_measured,
+                "thermal_camera_temp_c": thermal_camera_temp_c,
                 "source": "openalbedo_community",
             },
         }
@@ -255,6 +285,11 @@ class CommunityMapStore:
                     "roof_material": r["roof_material"],
                     "notes": r["notes"],
                     "created_at": r["created_at"],
+                    "status": r["status"] or "approved",
+                    "confirmations": int(r["confirmations"] or 1),
+                    "verification_source": r["verification_source"],
+                    "ground_albedo_measured": r["ground_albedo_measured"],
+                    "thermal_camera_temp_c": r["thermal_camera_temp_c"],
                     "source": "openalbedo_community",
                 },
             }

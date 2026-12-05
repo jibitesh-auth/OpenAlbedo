@@ -100,10 +100,10 @@ def _rasterize_building_core_mask(
 
 _CACHE_LOCK = threading.Lock()
 _S2_WINDOW_CACHE: Dict[Tuple[str, float, float, float, float, int, int], np.ndarray] = {}
-_STAC_SEARCH_CACHE: Dict[Tuple[float, float, float, float, str], Tuple[float, List[STACItemSummary]]] = {}
+_STAC_SEARCH_CACHE: Dict[Tuple[Any, ...], Tuple[float, List[STACItemSummary]]] = {}
 
 
-def _read_single_band_window(args: Tuple[str, str, Tuple[float, float, float, float], Tuple[int, int]]) -> Tuple[str, np.ndarray]:
+def _read_single_band_window(args: Tuple[str, str, Tuple[float, float, float, float], Tuple[int, int]]) -> Tuple[str, Optional[np.ndarray]]:
     key, href, bbox_wgs84, out_shape = args
     import rasterio
     from rasterio.warp import transform_bounds
@@ -118,24 +118,35 @@ def _read_single_band_window(args: Tuple[str, str, Tuple[float, float, float, fl
             GDAL_HTTP_RETRY_DELAY="0.3",
             GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
             CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.TIF",
+            # Fewer round trips: read the header in one go, merge neighbouring byte ranges.
+            GDAL_INGESTED_BYTES_AT_OPEN="32768",
+            GDAL_HTTP_MERGE_CONSECUTIVE_RANGES="YES",
+            GDAL_HTTP_MULTIPLEX="YES",
+            VSI_CACHE="TRUE",
         ):
             with rasterio.open(href) as src:
                 left, bottom, right, top = transform_bounds(
                     "EPSG:4326", src.crs, min_lon, min_lat, max_lon, max_lat
                 )
                 win = from_bounds(left, bottom, right, top, transform=src.transform)
+                # Boundless reads go through a much slower virtual raster; only use them
+                # when the area runs off the edge of the scene.
+                inside = (win.col_off >= 0 and win.row_off >= 0
+                          and win.col_off + win.width <= src.width and win.row_off + win.height <= src.height)
                 arr = src.read(
                     1,
                     window=win,
                     out_shape=out_shape,
                     resampling=Resampling.bilinear,
-                    boundless=True,
+                    boundless=not inside,
                     fill_value=0,
                 ).astype(np.float64)
                 arr = np.nan_to_num(arr / 10000.0, nan=0.0, posinf=1.0, neginf=0.0)
                 return key, np.clip(arr, 0.0, 1.0)
     except Exception:
-        return key, np.zeros(out_shape, dtype=np.float64)
+        # A transport/decode failure is missing data, not a valid zero-reflectance
+        # observation. Callers must discard the whole scene when any band is absent.
+        return key, None
 
 
 def read_sentinel2_cog_window(
@@ -171,7 +182,7 @@ def read_sentinel2_cog_window(
     except ImportError:
         return None
 
-    bands_data: Dict[str, np.ndarray] = {}
+    bands_data: Dict[str, Optional[np.ndarray]] = {}
     tasks = [(k, item.band_urls[k], bbox_wgs84, out_shape) for k in required]
 
     try:
@@ -179,6 +190,9 @@ def read_sentinel2_cog_window(
             for key, arr in pool.map(_read_single_band_window, tasks):
                 bands_data[key] = arr
     except Exception:
+        return None
+
+    if len(bands_data) != len(required) or any(arr is None for arr in bands_data.values()):
         return None
 
     alb_arr = bonafoni_sekertekin_albedo(
@@ -213,14 +227,17 @@ class LiveSatelliteFusionEngine:
         )
 
     def _search_cached_stac(self, query: STACSearchQuery) -> List[STACItemSummary]:
+        # The exact bbox is part of the identity: rounding to 0.01 degrees lets
+        # distinct viewports in the same cell share scene metadata and stale albedo.
         key = (
-            round(query.min_lon, 2),
-            round(query.min_lat, 2),
-            round(query.max_lon, 2),
-            round(query.max_lat, 2),
+            query.min_lon,
+            query.min_lat,
+            query.max_lon,
+            query.max_lat,
             query.start_date,
             query.end_date,
             query.max_cloud_cover,
+            query.limit,
         )
         now = time.time()
         with _CACHE_LOCK:
