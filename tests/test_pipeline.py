@@ -55,11 +55,12 @@ def test_pipeline_deep_canyon_override():
     pipeline = OpenAlbedoPipeline(backbone="mobilenet_v3_small", pretrained=False)
     poly = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
 
-    # Tall building in narrow corridor: Height = 25m, Street Width = 5m -> SVF ~ 0.10
+    # Low roof facing 25 m-taller buildings across a 5 m street -> roof sky view ~ 0.10
     result = pipeline.evaluate_building(
         building_id="BLD_CANYON",
         footprint_polygon=poly,
-        height_m=25.0,
+        height_m=3.0,
+        neighbour_height_m=28.0,
         street_width_m=5.0,
         observed_albedo=0.20,
         override_material=RooftopMaterial.REINFORCED_CONCRETE,

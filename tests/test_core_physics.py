@@ -326,12 +326,23 @@ def test_sky_view_factor_canyon_gating():
     assert gate_wide.svf >= 0.35
     assert "High-Albedo" in gate_wide.recommended_intervention
 
-    # Deep urban canyon: Height = 25 m, Street Width = 6 m
-    # Aspect ratio = 2*25 / 6 = 8.33 -> arctan(8.33) = 83.1 deg -> cos(83.1 deg) = 0.119
-    gate_narrow = evaluate_canyon_intervention_safety(building_height_meters=25.0, street_width_meters=6.0)
+    # Low roof (3 m) facing 28 m buildings across a 6 m street. Excess height 25 m:
+    # 2*25 / 6 = 8.33 -> arctan(8.33) = 83.1 deg -> roof sky view cos(83.1 deg) = 0.119
+    gate_narrow = evaluate_canyon_intervention_safety(
+        building_height_meters=3.0, street_width_meters=6.0, neighbour_height_meters=28.0
+    )
     assert gate_narrow.is_open_sky is False
-    assert gate_narrow.svf < 0.35
+    assert gate_narrow.svf == pytest.approx(0.119, abs=0.001)
     assert "Terrace Garden" in gate_narrow.recommended_intervention
+
+    # A 25 m roof level with its 25 m neighbours sees the whole sky: its reflection
+    # cannot reach their facades, so it is NOT gated (the street-floor SVF of 0.12
+    # was previously, and wrongly, applied to the roof).
+    gate_level = evaluate_canyon_intervention_safety(
+        building_height_meters=25.0, street_width_meters=6.0, neighbour_height_meters=25.0
+    )
+    assert gate_level.is_open_sky is True
+    assert gate_level.svf == 1.0
 
 
 def test_lambertian_tilt_correction_on_slope():
@@ -448,6 +459,30 @@ def test_crims_nan_input_robustness():
         h_eff_ext=float('nan'),
     )
     assert math.isfinite(t_in)
+
+
+def test_dynamic_wind_coupled_convective_dissipation():
+    """Verifies dynamic h_conv_ext calculation when wind speed is specified."""
+    from openalbedo.core.crims import calc_effective_exterior_dissipation, simulate_building_thermodynamics
+
+    # Wind speed = 2 m/s -> h_conv_ext = 5.7 + 3.8 * 2.0 = 13.3
+    h_eff = calc_effective_exterior_dissipation(v_wind=2.0, svf=1.0)
+    assert pytest.approx(h_eff, 0.01) == 13.3 + 5.2
+
+    # Calm wind speed = 0.2 m/s -> h_conv_ext = 5.7 + 3.8 * 0.2 = 6.46
+    h_eff_calm = calc_effective_exterior_dissipation(v_wind=0.2, svf=1.0)
+    assert pytest.approx(h_eff_calm, 0.01) == 6.46 + 5.2
+
+    res = simulate_building_thermodynamics(
+        albedo=0.20,
+        u_mat=3.2,
+        t_amb=41.5,
+        rh_amb=55.0,
+        i_solar=920.0,
+        cos_theta_z=0.95,
+        v_wind=0.5,
+    )
+    assert res.t_in > 41.5
     wb = calc_stull_wet_bulb(float('nan'), float('nan'))
     assert math.isfinite(wb)
 
@@ -502,4 +537,50 @@ def test_glint_inversion_nan_robustness():
     assert math.isfinite(res.i_obs)
     assert math.isfinite(res.alpha_surface)
     assert 0.0 <= res.alpha_surface <= 1.0
+
+
+def test_24h_transient_indoor_peak_is_in_the_afternoon():
+    """Regression: diurnal ambient curve must peak at 14:00, not at 02:00."""
+    from openalbedo.core.crims import simulate_24h_transient_indoor_microclimate
+
+    res = simulate_24h_transient_indoor_microclimate(
+        albedo=0.20,
+        u_mat=3.5,
+        t_amb_peak=41.5,
+        rh_amb_peak=55.0,
+        i_solar_peak=920.0,
+    )
+
+    peak_t_in_hour = max(range(24), key=lambda h: res.hourly_t_in[h])
+    peak_t_wb_hour = max(range(24), key=lambda h: res.hourly_t_wb_in[h])
+
+    # Thermal mass adds a short lag, so peaks belong in the 12-20 window, never overnight.
+    assert 12 <= peak_t_in_hour <= 20, f"indoor dry-bulb peaked at {peak_t_in_hour:02d}h: {res.hourly_t_in}"
+    assert 12 <= peak_t_wb_hour <= 20, f"indoor wet-bulb peaked at {peak_t_wb_hour:02d}h: {res.hourly_t_wb_in}"
+    assert res.hourly_t_in[14] > res.hourly_t_in[2] + 10.0
+    assert res.hourly_t_wb_in[16] > res.hourly_t_wb_in[3] + 5.0
+    # Thermal mass still keeps the late evening warmer than the pre-dawn minimum.
+    assert res.hourly_t_in[23] > res.hourly_t_in[3]
+
+
+def test_nocturnal_exceedance_uses_same_hour_ambient_rh():
+    """Regression: 11 PM exceedance must compare against 11 PM (night) ambient RH, not peak-day RH."""
+    import math
+    from openalbedo.core.crims import simulate_24h_transient_indoor_microclimate, calc_wet_bulb
+
+    t_amb_peak = 41.5
+    rh_amb_peak = 55.0
+    res = simulate_24h_transient_indoor_microclimate(
+        albedo=0.20,
+        u_mat=3.5,
+        t_amb_peak=t_amb_peak,
+        rh_amb_peak=rh_amb_peak,
+        i_solar_peak=920.0,
+    )
+
+    t_amb_23 = t_amb_peak - 10.0 * (0.5 - 0.5 * math.cos(math.pi * (23 - 14) / 12.0))
+    rh_amb_23 = min(90.0, max(30.0, rh_amb_peak + 15.0))  # zero solar forcing at 23:00
+    expected = max(0.0, res.hourly_t_wb_in[23] - calc_wet_bulb(t_amb_23, rh_amb_23))
+
+    assert res.nocturnal_wet_bulb_stress_exceedance == pytest.approx(round(expected, 2), abs=0.05)
 

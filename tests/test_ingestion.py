@@ -168,8 +168,9 @@ def test_overture_geoparquet_vectorized_processing(tmp_path):
         "num_floors": pa.array([3.0, 1.0, 9.0], type=pa.float64()),
         "roof_material": pa.array(["concrete", "metal", "concrete"]),
         "roof_color": pa.array(["", "", ""]),
-        "centroid_lon": pa.array([85.83, 85.84, 85.82]),
-        "centroid_lat": pa.array([20.29, 20.30, 20.28]),
+        # The tin shack sits ~10 m from the 30 m building: its roof faces a tall wall.
+        "centroid_lon": pa.array([85.83, 85.8200, 85.8201]),
+        "centroid_lat": pa.array([20.29, 20.28, 20.28]),
         "area_m2": pa.array([800.0, 25.0, 350.0]),
     })
     pq.write_table(table, str(in_pq))
@@ -290,4 +291,5 @@ def test_geonames_store_connection_closing_and_replace(tmp_path):
     hits = store.search_localities("Bhuban", limit=5)
     assert len(hits) == 1
     assert hits[0]["name"] == "Bhubaneswar"
-    assert hits[0]["country"] == "IN"
+    assert hits[0]["country"] == "India"
+    assert hits[0]["country_code"] == "IN"

@@ -123,11 +123,12 @@ def test_simulate_batch_and_scenarios_api(client):
             "observed_albedo": 0.18,
             "override_material": "Green / Vegetated Roof",
         },
-        # Deep canyon building
+        # Low roof facing 33 m buildings across a 5 m lane: roof sky view 0.08 -> gated
         {
             "building_id": "CANYON_BLD_01",
             "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]]]},
-            "height_m": 30.0,
+            "height_m": 3.0,
+            "neighbour_height_m": 33.0,
             "street_width_m": 5.0,
             "observed_albedo": 0.20,
             "override_material": "Reinforced Concrete Slab",
@@ -167,16 +168,27 @@ def test_dashboard_and_static_assets(client):
     Verifies that the OpenAlbedo 3D WebGL Dashboard HTML and its static
     assets (CSS, JS, and Bhubaneswar testbed data) are served correctly.
     """
-    # 1. Dashboard HTML page
-    response = client.get("/dashboard")
-    assert response.status_code == 200
-    assert "text/html" in response.headers["content-type"]
-    assert "OpenAlbedo" in response.text
-    assert "Global City Explorer" in response.text
-    assert "city-search-input" in response.text
-    assert "slider-rhamb" in response.text
-    assert "bhubaneswar_data.js" in response.text
-    assert "dashboard.js" in response.text
+    # 1. Explorer: the area-analysis workspace, plus the full research workspace
+    simple = client.get("/explorer")
+    assert simple.status_code == 200
+    assert "data-explorer" in simple.text
+    assert "/static/js/explorer.js" in simple.text
+    assert "logo-wordmark-light.png" in simple.text
+
+    # The old research console moved behind sign-in; /explorer/advanced now points to Deep Explorer.
+    assert client.get("/explorer/advanced", follow_redirects=False).headers["location"] == "/explorer/deep"
+    response = client.get("/explorer/legacy", follow_redirects=False)
+    assert response.status_code == 302 and response.headers["location"].startswith("/signin")
+    from pathlib import Path
+
+    legacy = (Path(__file__).resolve().parents[1] / "openalbedo/web/templates/index.html").read_text(encoding="utf-8")
+    for marker in ("OpenAlbedo", "Global City Explorer", "city-search-input", "slider-rhamb", "bhubaneswar_data.js", "dashboard.js"):
+        assert marker in legacy
+
+    # Verify legacy /dashboard redirects to /explorer
+    res_dash = client.get("/dashboard", follow_redirects=False)
+    assert res_dash.status_code == 301
+    assert res_dash.headers["location"] == "/explorer"
 
     # 2. CSS Stylesheet
     res_css = client.get("/static/css/style.css")
@@ -201,15 +213,20 @@ def test_dashboard_and_static_assets(client):
     assert res_logo_icon.status_code == 200
     res_logo_wm = client.get("/static/img/logo-wordmark-dark.png")
     assert res_logo_wm.status_code == 200
-    assert "logo-wordmark-dark.png" in response.text
+    assert "logo-wordmark-dark.png" in legacy
 
-    res_report_html = client.get("/report")
+    res_report_html = client.get("/reports/bhubaneswar")
     assert res_report_html.status_code == 200
     assert "Bhubaneswar Citywide Heat Relief" in res_report_html.text
 
-    assert "btn-basemap-sat" in response.text
-    assert "btn-calibrate-live" in response.text
-    assert "btn-gee-modal" in response.text
+    # Verify legacy /report redirects to /reports/bhubaneswar
+    res_legacy_report = client.get("/report", follow_redirects=False)
+    assert res_legacy_report.status_code == 301
+    assert res_legacy_report.headers["location"] == "/reports/bhubaneswar"
+
+    assert "btn-basemap-sat" in legacy
+    assert "btn-calibrate-live" in legacy
+    assert "btn-gee-modal" in legacy
 
     res_report_json = client.get("/api/v1/reports/bhubaneswar")
     assert res_report_json.status_code == 200
@@ -352,7 +369,7 @@ def test_global_autocomplete_and_weather_mocked(client, tmp_path, monkeypatch):
     monkeypatch.setattr(
         GlobalOSMClient,
         "autocomplete_places",
-        lambda self, q, limit=6: [
+        lambda self, q, limit=6, **kw: [
             {"display_name": "ITER Boys Hostel 1, Jagamara, Bhubaneswar", "lon": 85.8008, "lat": 20.2499, "country": "India"}
         ],
     )
@@ -415,6 +432,29 @@ def test_community_map_pin_and_search(client, tmp_path, monkeypatch):
     assert abs(geo_res.json()["lat"] - 22.2512) < 1e-4
 
 
+def test_community_dedup_ignores_untrusted_x_forwarded_for(client, tmp_path, monkeypatch):
+    """Regression: spoofed X-Forwarded-For must not inflate duplicate confirmations."""
+    import sys
+    from openalbedo.ingestion.community import CommunityMapStore
+
+    store = CommunityMapStore(db_path=tmp_path / "test_comm_xff.db")
+    monkeypatch.setattr(sys.modules["openalbedo.api.app"], "_community_store", store)
+    monkeypatch.delenv("OPENALBEDO_TRUST_PROXY", raising=False)
+    sys.modules["openalbedo.api.app"]._RATE_LIMIT_BUCKETS.clear()
+
+    payload = {
+        "name": "Spoofed Confirmation Shop",
+        "category": "Store / Shop",
+        "lat": 20.2500,
+        "lon": 85.8200,
+    }
+    first = client.post("/api/v1/community/places", json=payload, headers={"X-Forwarded-For": "1.2.3.4"})
+    second = client.post("/api/v1/community/places", json=payload, headers={"X-Forwarded-For": "9.8.7.6"})
+    assert first.status_code == second.status_code == 200
+    # Both requests came from the same real client IP; no extra confirmation allowed.
+    assert second.json()["properties"]["confirmations"] == 1
+
+
 def test_sovereign_pmtiles_range_server_and_geonames(client, tmp_path, monkeypatch):
     """Verifies Phase 1 Sovereign Map infrastructure: HTTP 206 PMTiles Range + GeoNames FTS5."""
     import sys
@@ -452,7 +492,7 @@ def test_sovereign_pmtiles_range_server_and_geonames(client, tmp_path, monkeypat
 
     geo_res = client.get("/api/v1/explore/geocode?q=Rourkela")
     assert geo_res.status_code == 200
-    assert "OpenAlbedo Atlas" in geo_res.json()["display_name"]
+    assert geo_res.json()["display_name"] == "Rourkela, India"  # from our own gazetteer
     assert abs(geo_res.json()["lat"] - 22.2604) < 1e-4
 
 
@@ -479,19 +519,38 @@ def test_live_calibrate_building_endpoint_mocked(client, monkeypatch):
 
     monkeypatch.setattr(LiveSatelliteFusionEngine, "calibrate_building", fake_cal)
 
-    resp = client.post(
-        "/api/v1/calibrate/building",
-        json={
-            "building_id": "BBSR_CAL_TEST",
-            "geometry": {
-                "type": "Polygon",
-                "coordinates": [[[85.8389, 20.2979], [85.8391, 20.2979], [85.8391, 20.2981], [85.8389, 20.2981], [85.8389, 20.2979]]],
-            },
-            "height_m": 12.0,
-            "street_width_m": 20.0,
-            "override_material": "Reinforced Concrete Slab",
-        },
+    from openalbedo.api.deps import require_authenticated_user
+    from openalbedo.storage.auth import AuthenticatedUser
+
+    fake_user = AuthenticatedUser(
+        user_id="test-calibration-user",
+        email="cal@example.org",
+        full_name="Calibration Tester",
+        role="public_homeowner",
+        jurisdiction="GLOBAL",
+        department="",
+        designation="",
+        employee_id="",
+        is_active=True,
     )
+    app.dependency_overrides[require_authenticated_user] = lambda: fake_user
+    try:
+        resp = client.post(
+            "/api/v1/calibrate/building",
+            json={
+                "building_id": "BBSR_CAL_TEST",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[85.8389, 20.2979], [85.8391, 20.2979], [85.8391, 20.2981], [85.8389, 20.2981], [85.8389, 20.2979]]],
+                },
+                "height_m": 12.0,
+                "street_width_m": 20.0,
+                "override_material": "Reinforced Concrete Slab",
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(require_authenticated_user, None)
+
     assert resp.status_code == 200
     data = resp.json()
     assert data["building_id"] == "BBSR_CAL_TEST"
@@ -592,14 +651,19 @@ def test_admin_moderation_dashboard_and_approve_reject(client, tmp_path, monkeyp
     monkeypatch.setattr(sys.modules["openalbedo.api.app"], "_community_store", store)
     monkeypatch.setenv("OPENALBEDO_ADMIN_KEY", "secret-admin-123")
 
-    page = client.get("/admin")
-    assert page.status_code == 200
-    assert "Community Pin Moderation" in page.text
+    # The console is for signed-in founders only; to anyone else it does not exist.
+    assert client.get("/admin").status_code == 404
 
     pin = store.add_place("Fake Shop", "Store / Shop", 20.29, 85.83, submitter_id="ip1")
     pid = pin["id"]
 
     assert client.get("/api/v1/admin/community/places").status_code == 401
+    # Non-ASCII header input must return 401, not a TypeError/500 from compare_digest.
+    # httpx requires header values as bytes for non-ASCII; ASGI decodes them as latin-1.
+    assert client.get(
+        "/api/v1/admin/community/places",
+        headers={"X-Admin-Key": "é".encode("latin-1")},
+    ).status_code == 401
     lst = client.get("/api/v1/admin/community/places?status_filter=pending", headers={"X-Admin-Key": "secret-admin-123"})
     assert lst.status_code == 200
     assert len(lst.json()["places"]) == 1

@@ -119,7 +119,7 @@ def test_rooftop_material_predictor_end_to_end():
 
     assert isinstance(res.material, RooftopMaterial)
     assert 0.0 <= res.confidence <= 1.0
-    assert len(res.probabilities) == 5
+    assert len(res.probabilities) == len(MATERIAL_PRIORS) == 6
     assert pytest.approx(sum(res.probabilities.values())) == 1.0
     assert res.prior.u_mat > 0.0
 
