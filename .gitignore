@@ -34,6 +34,17 @@ data/places/
 
 # Local tools and generated files
 .claude/
+CLAUDE.md
+.cursor/
+.cursorrules
+.aider*
+.continue/
+.windsurf/
+.codeium/
+.gemini/
+GEMINI.md
+AGENTS.md
+.github/copilot-instructions.md
 .idea/
 data/sources/
 data/hf/

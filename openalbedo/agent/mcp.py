@@ -1,8 +1,7 @@
 """
 Model Context Protocol (MCP) Server & AI Agent Tool Schema.
 Exposes semantic tool definitions and execution handlers following the Model Context Protocol
-(MCP) specification, enabling AI agents (such as Google Gemini, Claude, and Android System AI)
-to natively query building microclimates, calculate carbon ROIs, and issue early warnings.
+(MCP) specification, so other software can query building microclimates, calculate carbon ROIs, and issue early warnings.
 """
 
 import json
