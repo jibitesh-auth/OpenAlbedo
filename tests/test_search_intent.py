@@ -50,3 +50,9 @@ def test_a_small_town_far_away_does_not_beat_the_local_place():
         {"name": "Patia", "lat": 20.348, "lon": 85.841, "kind": "railway=halt"},
     ]
     assert app._rank_suggestions("patia", hits, 20.29, 85.82)[0]["lat"] == 20.348
+
+
+def test_a_name_and_a_kind():
+    assert si.named_kind("bhubaneswar railway station")[0] == "bhubaneswar"
+    assert si.named_kind("biju patnaik airport")[0] == "biju patnaik"
+    assert si.named_kind("railway station") is None and si.named_kind("aiims") is None

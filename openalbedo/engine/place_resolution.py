@@ -24,9 +24,10 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Set
 
 GROUP_KM = 10.0
-# Exactly the same name of two or more distinctive words ("Puri Jagannath", "Bhubaneswar
-# Railway Station") this far from an agreeing group is a mistake too. One-word names
-# ("Jagannath Temple", "Shiv Temple") are shared by many real places, so they are not.
+# Exactly the same name with two or more distinctive words ("Puri Jagannath Temple") this far
+# from an agreeing group is a mistake too. One-word names ("Jagannath Temple", "Shiv Temple")
+# are shared by many real places, and so are names made only of a city and a kind
+# ("Bhubaneswar Railway Station": wrong records of it sit 45 km away, two of them), so they are not.
 SAME_NAME_KM = 100.0
 CORE_KM = 2.5   # a campus or hospital compound can be 2 km across
 
@@ -95,6 +96,7 @@ def resolve(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     out = [dict(h) for h in hits]
     idx = [i for i, h in enumerate(out) if _has_point(h) and is_landmark(h)]
     words = {i: identity(out[i].get("name") or "") for i in idx}
+    distinct = {i: len(core_words(out[i].get("name") or "")) >= 2 for i in idx}
     parent = {i: i for i in idx}
 
     def find(i: int) -> int:
@@ -108,7 +110,7 @@ def resolve(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             d = km(out[i], out[j])
             # Similar names nearby, or exactly the same name a little further away.
             if (d <= GROUP_KM and same_name(words[i], words[j])) or (
-                    d <= SAME_NAME_KM and words[i] == words[j] and len(words[i]) >= 2):
+                    d <= SAME_NAME_KM and words[i] == words[j] and distinct[i]):
                 parent[find(i)] = find(j)
     groups: Dict[int, List[int]] = {}
     for i in idx:

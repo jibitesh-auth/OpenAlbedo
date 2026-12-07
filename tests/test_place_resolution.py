@@ -86,3 +86,13 @@ def test_records_that_do_not_agree_are_all_shown():
         {"name": "Bhubaneswar Railway Station", "category": "train_station", "lat": 19.896, "lon": 85.400},
     ]
     assert all("_entity" not in h and "moved_km" not in h for h in pr.resolve(split))
+
+
+def test_a_city_and_a_kind_is_not_a_distinctive_name():
+    # Two wrong records 45 km away must not pull the real station to them.
+    recs = [
+        {"name": "Bhubaneswar Railway Station", "category": "train_station", "lat": 20.265, "lon": 85.843},
+        {"name": "Bhubaneswar Railway Station", "category": "train_station", "lat": 19.899, "lon": 85.404},
+        {"name": "Bhubaneswar Railway Station", "category": "train_station", "lat": 19.893, "lon": 85.397},
+    ]
+    assert "moved_km" not in pr.resolve(recs)[0]

@@ -79,6 +79,49 @@ def intent(query: str) -> Optional[Tuple[str, Tuple[str, ...], float]]:
     return None
 
 
+def named_kind(query: str) -> Optional[Tuple[str, Tuple[str, ...], float]]:
+    """(the name, the kind's categories, how far to look in km) for "<name> <kind>" or
+    "<kind> <name>": "bhubaneswar railway station", "biju patnaik airport". None otherwise."""
+    q = _fold(query)
+    if intent(q) is not None:
+        return None  # "railway station" is a kind, not a station named "railway"
+    best = None
+    for phrases, cats, radius in _INTENTS:
+        for p in phrases:
+            for name in (q[: -len(p)].strip() if q.endswith(" " + p) else "",
+                         q[len(p):].strip() if q.startswith(p + " ") else ""):
+                if name and (best is None or len(p) > best[3]):
+                    best = (name, cats, radius, len(p))
+    return None if best is None else best[:3]
+
+
+def named_of_kind(places, query: str, lat: float, lon: float, limit: int = 3) -> List[Dict[str, Any]]:
+    """OpenStreetMap places of the kind in the search whose name holds the rest of it, nearest first: "bhubaneswar railway station" is the station OpenStreetMap
+    calls "Bhubaneswar", not an Overture record of that full name placed 45 km away. Empty when
+    the search is not "<name> <kind>" or nothing near matches."""
+    found = named_kind(query)
+    if found is None:
+        return []
+    name, cats, radius = found
+    words = name.split()
+    out = []
+    for row in places.near(lat, lon, max(radius, 30.0), cats, 0.0):
+        n, cat, addr, plat, plon, conf, *rest = row
+        if conf is None or conf < 0.95:
+            continue  # only OpenStreetMap: other records go through the normal ranking, checked
+        text = _fold(n)
+        if not all(re.search(r"\b" + re.escape(w), text) for w in words):
+            continue
+        d = distance_m(lat, lon, plat, plon)
+        out.append({"name": n, "display_name": f"{n}, {addr}" if addr else n, "lat": plat, "lon": plon,
+                    "category": cat, "kind": cat, "confidence": conf, "distance_m": round(d),
+                    "_osm": conf is not None and conf >= 0.95})
+    out.sort(key=lambda h: h["distance_m"])
+    for h in out:
+        h.pop("_osm", None)
+    return out[:limit]
+
+
 def nearest_of_kind(places, query: str, lat: float, lon: float, limit: int = 6) -> Optional[List[Dict[str, Any]]]:
     """The nearest places of the kind searched for, closest first, or None if the search is a name.
     An empty list means it is a kind, but none is near."""

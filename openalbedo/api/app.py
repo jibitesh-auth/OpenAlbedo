@@ -2271,6 +2271,19 @@ def _suggest(q: str, limit: int, lat: Optional[float], lon: Optional[float], com
 
     local_hits = local(clean_q)
     ranked_local = _rank_suggestions(clean_q, local_hits, lat, lon)
+    # "bhubaneswar railway station": the station named Bhubaneswar, from OpenStreetMap first.
+    named: List[Dict[str, Any]] = []
+    if lat is not None and lon is not None:
+        try:
+            named = search_intent.named_of_kind(get_places_index(), clean_q, lat, lon)
+        except Exception:
+            named = []
+    if named:
+        rest = [h for h in ranked_local if not any(
+            abs(h["lat"] - n["lat"]) < 0.01 and abs(h["lon"] - n["lon"]) < 0.01 for n in named)]
+        result = {"suggestions": (named[:1] + rest + named[1:])[:limit]}
+        _cache_set(key, result)
+        return result
     def strong(h: Dict[str, Any]) -> bool:
         """The name is exactly what was typed and it is a place people look for (a town,
         temple, college), not a shop or hotel. A longer name is not enough: "Lingaraj Temple
