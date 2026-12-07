@@ -157,3 +157,61 @@ def test_a_square_is_downloaded_when_a_search_lands_outside_local_files(tmp_path
     # The region's OpenStreetMap names are fetched too, once (openalbedo-names-<region>.db.gz).
     names = [u for u in asked if "/places/" not in u]
     assert len(set(names)) <= 1 and all(u.startswith(base + "openalbedo-names-") for u in names)
+
+
+def test_a_wide_country_file_does_not_stop_a_neighbours_square_from_loading(tmp_path, monkeypatch):
+    # The India file's box reaches Dhaka; Bangladesh's own square must still be fetched.
+    conn = places_index.create(tmp_path / "places_in.db")
+    conn.execute("INSERT INTO meta VALUES ('bbox', '68.1,6.5,97.5,35.7')")
+    conn.commit()
+    conn.close()
+    started = []
+    monkeypatch.setattr(places_index, "_download_from_hub", lambda: True)
+    idx = places_index.PlacesIndex(tmp_path)
+    monkeypatch.setattr(idx, "_fetch_cell", lambda name, url=None: started.append(name))
+    import threading
+    monkeypatch.setattr(threading, "Thread", lambda target, args, **k: type("T", (), {"start": lambda self: target(*args)})())
+    idx._ensure_cell(23.81, 90.41)
+    assert started == ["n20e090"]
+
+
+def test_two_downloads_of_one_square_become_one(tmp_path, monkeypatch):
+    import gzip
+    import io
+    import threading
+    import time
+
+    import requests
+
+    src = tmp_path / "src.db"
+    conn = places_index.create(src)
+    conn.execute("INSERT INTO meta VALUES ('bbox', '170,-20,180,-10')")
+    conn.commit()
+    conn.close()
+    payload = gzip.compress(src.read_bytes())
+    calls = []
+
+    class Resp(io.BytesIO):
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, n):
+            time.sleep(0.3)  # slow enough for the second caller to arrive mid-download
+            yield self.getvalue()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(requests, "get", lambda url, **k: calls.append(url) or Resp(payload))
+    live = tmp_path / "live"
+    idx = places_index.PlacesIndex(live)
+    ts = [threading.Thread(target=idx._fetch_cell, args=("s20e170",)) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join(10) for t in ts]
+    assert len(calls) == 1 and (live / "places_s20e170.db").exists()
+    assert not list(live.glob("*.part")) and len(idx._open()) == 1

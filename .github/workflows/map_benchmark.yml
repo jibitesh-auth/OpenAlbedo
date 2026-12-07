@@ -1,0 +1,55 @@
+name: Map benchmark
+
+# How good the map is, everywhere (openalbedo/maps/quality/):
+#   search    well-known places in 57 cities on six continents, answer key from Wikidata
+#   coverage  about a thousand towns of 15,000 people or more: roads and buildings at the centre
+# Every Monday after the daily map update, and on demand. The report goes to the dataset as
+# benchmark.json (latest) and benchmark/<date>.json (history), and to this run's page.
+#
+# Needs the repository secrets HF_TOKEN (or HF_TOKEN_ANKITA) and HF_DATASET_REPO.
+
+on:
+  schedule:
+    - cron: "41 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "both, search or coverage"
+        required: false
+        default: "both"
+        type: choice
+        options: [both, search, coverage]
+
+concurrency:
+  group: map-benchmark
+  cancel-in-progress: false
+
+env:
+  HF_TOKEN: ${{ secrets.HF_TOKEN_ANKITA || secrets.HF_TOKEN }}
+  HF_DATASET_REPO: ${{ secrets.HF_DATASET_REPO }}
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space (search reads the places files of every test city)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install "pmtiles>=3.4,<4" "mapbox-vector-tile>=2.1,<3"
+      - name: Run the tests on the map
+        run: |
+          ONLY="${{ inputs.only || 'both' }}"
+          ARGS=""
+          if [ "$ONLY" != "both" ]; then ARGS="--only $ONLY"; fi
+          python scripts/map_benchmark.py $ARGS --out data/map_benchmark.json --summary "$GITHUB_STEP_SUMMARY"
+      - name: Publish the report
+        run: |
+          python scripts/cloud_publish_hf.py --file data/map_benchmark.json --path-in-repo benchmark.json
+          python scripts/cloud_publish_hf.py --file data/map_benchmark.json --path-in-repo "benchmark/$(date -u +%F).json"
