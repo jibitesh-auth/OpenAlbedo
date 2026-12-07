@@ -135,6 +135,8 @@ class PlacesIndex:
         self._lock = threading.Lock()
         self._dbs: Optional[List[Tuple[sqlite3.Connection, Tuple[float, float, float, float]]]] = None
         self._tried: set = set()
+        self._inflight: Dict[str, threading.Event] = {}
+        self._paths: set = set()  # files open for search, by path
         self._contact: Dict[int, bool] = {}   # files built before phone and website were kept
 
     def _open(self):
@@ -151,6 +153,7 @@ class PlacesIndex:
                         b = c.execute("SELECT value FROM meta WHERE key='bbox'").fetchone()
                         bbox = tuple(float(x) for x in b[0].split(",")) if b else (-180, -90, 180, 90)
                         dbs.append((c, bbox))
+                        self._paths.add(str(p))
                     except sqlite3.Error as exc:
                         logger.warning("Places index %s skipped: %s", p.name, exc)
                 self._dbs = dbs
@@ -164,9 +167,11 @@ class PlacesIndex:
         """Start downloading the square around a search if no local file covers it."""
         if not _download_from_hub() or not (-90 <= lat <= 90 and -180 <= lon <= 180):
             return
-        if any(x0 <= lon <= x1 and y0 <= lat <= y1 for _, (x0, y0, x1, y1) in self._open()):
-            return
+        # Its own square's file, not any file whose box reaches here: the India file's box
+        # holds Dhaka, Kathmandu and Colombo, and used to keep their squares from loading.
         name = cell_name(lat, lon)
+        if (self.directory / f"places_{name}.db").exists():
+            return
         with self._lock:
             if name in self._tried:
                 return
@@ -185,18 +190,62 @@ class PlacesIndex:
             return
         if not hits:
             return
-        remote = world_map.names_file_for(hits[0]["id"])           # openalbedo-names-<slug>.db.gz
-        local = f"osm_{remote[len(world_map.NAMES_PREFIX):-len('.db.gz')]}"  # places_osm_<slug>.db
+        local, url = self._names_target(hits[0]["id"])
         if (self.directory / f"places_{local}.db").exists():
             return
         with self._lock:
             if local in self._tried:
                 return
             self._tried.add(local)
-        url = f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/{remote}"
         threading.Thread(target=self._fetch_cell, args=(local, url), name=f"places-{local}", daemon=True).start()
 
+    @staticmethod
+    def _names_target(region_id: str) -> Tuple[str, str]:
+        from openalbedo.engine import world_map
+
+        remote = world_map.names_file_for(region_id)                          # openalbedo-names-<slug>.db.gz
+        local = f"osm_{remote[len(world_map.NAMES_PREFIX):-len('.db.gz')]}"  # places_osm_<slug>.db
+        return local, f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/{remote}"
+
+    def prepare(self, lat: float, lon: float) -> None:
+        """Download, and wait for, everything search reads around a point: its 10-degree square
+        and the OpenStreetMap names of its regions. For warming a server and for the map
+        benchmark's warm run; searches themselves never wait for a download."""
+        if not _download_from_hub():
+            return
+        name = cell_name(lat, lon)
+        if not (self.directory / f"places_{name}.db").exists():
+            self._fetch_cell(name)
+        try:
+            from openalbedo.engine import world_map
+
+            hits = world_map.regions_at(world_map.get_manifest(), lon, lat)
+        except Exception:
+            hits = []
+        for region in hits[:2]:
+            local, url = self._names_target(region["id"])
+            if not (self.directory / f"places_{local}.db").exists():
+                self._fetch_cell(local, url)
+
     def _fetch_cell(self, name: str, url: Optional[str] = None) -> None:
+        """Download one file and add it to search. Once per file at a time in this process: a
+        second caller waits for the first. Temporary files are this process's own, so two
+        servers sharing a folder never write the same file; the first to finish wins."""
+        with self._lock:
+            running = self._inflight.get(name)
+            if running is None:
+                self._inflight[name] = done = threading.Event()
+        if running is not None:
+            running.wait(900)
+            return
+        try:
+            self._download(name, url)
+        finally:
+            with self._lock:
+                self._inflight.pop(name, None)
+            done.set()
+
+    def _download(self, name: str, url: Optional[str]) -> None:
         import gzip
         import shutil
 
@@ -204,33 +253,46 @@ class PlacesIndex:
 
         url = url or f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/places/places_{name}.db.gz"
         final = self.directory / f"places_{name}.db"
-        gz = self.directory / f"places_{name}.gz.part"
-        tmp = self.directory / f"places_{name}.tmp.db"
+        mine = f"{os.getpid()}-{threading.get_ident()}"
+        gz = self.directory / f"places_{name}.{mine}.gz.part"
+        tmp = self.directory / f"places_{name}.{mine}.db.part"
         try:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            with requests.get(url, stream=True, timeout=(15, 300)) as r:
-                if r.status_code == 404:
-                    return  # no places there (open sea), or not published yet
-                r.raise_for_status()
-                with open(gz, "wb") as f:
-                    for chunk in r.iter_content(1 << 20):
-                        f.write(chunk)
-            with gzip.open(gz, "rb") as src, open(tmp, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-            tmp.replace(final)
+            if not final.exists():
+                self.directory.mkdir(parents=True, exist_ok=True)
+                with requests.get(url, stream=True, timeout=(15, 300)) as r:
+                    if r.status_code == 404:
+                        return  # no places there (open sea), or not published yet
+                    r.raise_for_status()
+                    with open(gz, "wb") as f:
+                        for chunk in r.iter_content(1 << 20):
+                            f.write(chunk)
+                with gzip.open(gz, "rb") as src, open(tmp, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                try:
+                    tmp.replace(final)
+                except OSError:
+                    if not final.exists():  # not another process finishing first: a real failure
+                        raise
+            current = list(self._open())  # outside the lock: _open takes it on first use
+            if str(final) in self._paths:
+                return  # already open for search (it was here when this process started)
             c = sqlite3.connect(f"file:{final}?mode=ro", uri=True, check_same_thread=False)
             b = c.execute("SELECT value FROM meta WHERE key='bbox'").fetchone()
             bbox = tuple(float(x) for x in b[0].split(","))
             with self._lock:
-                self._dbs = list(self._open()) + [(c, bbox)]
-            logger.info("Places for %s downloaded (%.0f MB)", name, final.stat().st_size / 1e6)
+                self._dbs = (self._dbs if self._dbs is not None else current) + [(c, bbox)]
+                self._paths.add(str(final))
+            logger.info("Places for %s ready (%.0f MB)", name, final.stat().st_size / 1e6)
         except Exception as exc:  # search simply goes on without it
             logger.warning("Places for %s not downloaded: %s", name, exc)
             with self._lock:
                 self._tried.discard(name)  # try again on a later search
         finally:
-            gz.unlink(missing_ok=True)
-            tmp.unlink(missing_ok=True)
+            for part in (gz, tmp):
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def count(self) -> int:
         return sum(c.execute("SELECT COUNT(*) FROM places").fetchone()[0] for c, _ in self._open())
