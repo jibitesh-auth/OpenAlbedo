@@ -170,12 +170,27 @@ def find_region(manifest: Dict[str, Any], region_id: str) -> Optional[Dict[str, 
     return None
 
 
+def list_dataset(repo: str = HF_DATASET_REPO, sess: Optional[requests.Session] = None,
+                 timeout: float = 15.0, headers: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """Every file of the dataset. Hugging Face lists 1000 files per page and gives the next page in
+    the Link header; the dataset has more than 1000 files (regions, roads, buildings, names)."""
+    sess = sess or requests.Session()
+    url: Optional[str] = f"https://huggingface.co/api/datasets/{repo}/tree/main"
+    out: List[Dict[str, Any]] = []
+    for _ in range(100):   # 100,000 files at most
+        if not url:
+            break
+        r = sess.get(url, headers=headers or {}, timeout=timeout)
+        r.raise_for_status()
+        out += [f for f in r.json() if isinstance(f, dict)]
+        url = (getattr(r, "links", None) or {}).get("next", {}).get("url")
+    return out
+
+
 def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: float = 15.0) -> Dict[str, Any]:
     """Lists the dataset and reads every archive header. Takes about a minute."""
     sess = requests.Session()
-    listing = sess.get(f"https://huggingface.co/api/datasets/{repo}/tree/main", timeout=timeout)
-    listing.raise_for_status()
-    every = [f for f in listing.json() if isinstance(f, dict)]
+    every = list_dataset(repo, sess=sess, timeout=timeout)
     roads = {Path(str(f.get("path", ""))).name: f for f in every if Path(str(f.get("path", ""))).name.startswith(ROADS_PREFIX)}
     files = [f for f in every if str(f.get("path", "")).endswith(".pmtiles")]
     buildings = {Path(f["path"]).name: f for f in files if is_buildings_file(f["path"])}
