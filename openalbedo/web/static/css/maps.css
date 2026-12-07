@@ -44,3 +44,28 @@
 }
 .mp-sug-note { padding: 8px 12px; font-size: 13px; color: var(--mute); }
 .mp-sugs .mp-sug-add { color: var(--blue, #1252cf); font-weight: 500; }
+
+/* Place card: tap the map */
+.mp-card { position: absolute; top: 112px; left: 16px; z-index: 2; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 180px); overflow: auto; padding: 18px 18px 14px; background: #fff; border-radius: 16px; box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 8px 28px rgba(0, 0, 0, .12); }
+.mp-card[hidden] { display: none; }
+.mp-card h2 { margin: 0 28px 4px 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+.mp-card-text { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.45; }
+.mp-card-code { margin: 10px 0 0; font: 500 14px var(--f-mono, ui-monospace, monospace); color: var(--ink); }
+.mp-card-close { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border: 0; border-radius: 16px; background: none; font-size: 22px; line-height: 1; color: var(--mute); cursor: pointer; }
+.mp-card-close:hover { background: var(--paper-2); }
+.mp-link { border: 0; background: none; padding: 0 4px; font: 500 13px var(--f-sans); color: var(--link, #1252cf); cursor: pointer; }
+.mp-card-near { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.mp-chip { height: 32px; padding: 0 12px; border: 1px solid var(--rule-2, #ddd); border-radius: 16px; background: #fff; font: 500 13px var(--f-sans); color: var(--ink); cursor: pointer; }
+.mp-chip:hover { background: var(--paper-2); }
+.mp-chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.mp-card-list { margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--rule, #eee); }
+.mp-card-list[hidden] { display: none; }
+.mp-card-list li { border-bottom: 1px solid var(--rule, #eee); }
+.mp-card-list button { display: grid; gap: 2px; width: 100%; padding: 10px 2px; border: 0; background: none; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+.mp-card-list button:hover { background: var(--paper-2); }
+.mp-card-list small { color: var(--mute); font-size: 13px; }
+.mp-card-list b { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.mp-card-list .mp-sug-note { padding: 10px 2px; }
+@media (max-width: 600px) {
+  .mp-card { top: auto; bottom: 16px; max-height: 55%; }
+}

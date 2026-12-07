@@ -73,7 +73,7 @@ from openalbedo.ingestion.climate import local_design_afternoon
 from openalbedo.core import heat_dose
 from openalbedo.cuda import get_cuda_accelerator
 from openalbedo.engine import batch_calibration as batch_cal
-from openalbedo.engine import world_map
+from openalbedo.engine import map_lookup, world_map
 from openalbedo.engine.economics import AC_COP, AC_HOURS_PER_DAY, COATING_USD_PER_M2, cool_roof_economics, calculate_carbon_and_economic_roi
 from openalbedo.engine.pipeline import OpenAlbedoPipeline, BuildingAssessment
 from openalbedo.engine.policy import screen_municipal_intervention
@@ -199,6 +199,8 @@ _RATE_LIMITED_GET_PATHS = {
     "/api/v1/explore/climate",
     "/api/v1/explore/streetview",
     "/api/v1/map/regions/at",
+    "/api/v1/map/where",
+    "/api/v1/map/nearby",
 }
 _RATE_LIMIT_GET_MAX_REQ = int(os.environ.get("OPENALBEDO_RATE_LIMIT_GET_MAX", "120"))
 # Largest request body accepted (bytes). Analysis payloads are small JSON documents.
@@ -1725,7 +1727,14 @@ def map_place_search(
     lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
     lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
 ):
-    """Place search for the map: name, coordinates and context. Free, no key."""
+    """Place search for the map: name, coordinates and context. Free, no key.
+
+    Plus Codes work too: a full code (7MG77RWF+CR), or a short one with a town (7RWF+CR Bhubaneswar)
+    or near the lat and lon you pass.
+    """
+    code = _plus_code_place(q, lat, lon)
+    if code is not None:
+        return JSONResponse({"query": q, "places": [code]}, headers=_MAP_PUBLIC_HEADERS)
     res = suggest_global_places(q=q, limit=limit, lat=lat, lon=lon, commercial_fallback=False)
     note = res.get("note")
     places = [
@@ -1739,6 +1748,88 @@ def map_place_search(
     return JSONResponse(body, headers=_MAP_PUBLIC_HEADERS)
 
 
+def _plus_code_place(q: str, lat: Optional[float], lon: Optional[float]) -> Optional[Dict[str, Any]]:
+    """A search result for a Plus Code, or None when the text is not one."""
+    first, _, rest = q.strip().partition(" ")
+    try:
+        if map_lookup.is_full(first) and not rest:
+            full = first.upper()
+        elif map_lookup.is_short(first):
+            ref = None
+            if rest.strip():
+                towns = get_geonames_store().search_localities(rest.strip(), limit=1)
+                ref = (towns[0]["lat"], towns[0]["lon"]) if towns else None
+            if ref is None and lat is not None and lon is not None:
+                ref = (lat, lon)
+            if ref is None:
+                return None
+            full = map_lookup.recover(first, *ref)
+        else:
+            return None
+        cell = map_lookup.decode(full)
+    except ValueError:
+        return None
+    return {"name": full, "label": f"Plus Code {full}" + (f" ({rest.strip()})" if rest.strip() else ""),
+            "lat": cell["lat"], "lon": cell["lon"], "country": None}
+
+
+@app.get("/api/v1/map/where", tags=["OpenAlbedo Maps"])
+def map_where(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+):
+    """Where a point is: nearest road, a landmark, area, town, state, country, and a Plus Code.
+
+    One line of text in "text", to read out or send by SMS. Free, no key.
+    """
+    hits = world_map.regions_at(world_map.get_manifest(), lon, lat)
+    body = map_lookup.where(lat, lon, places=get_places_index(), gazetteer=get_geonames_store(),
+                            map_url=hits[0]["url"] if hits else None)
+    return JSONResponse(body, headers=_MAP_PUBLIC_HEADERS)
+
+
+@app.get("/api/v1/map/nearby", tags=["OpenAlbedo Maps"])
+def map_nearby(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    type: Optional[str] = Query(default=None, pattern="^(" + "|".join(map_lookup.NEARBY_KINDS) + ")$"),
+    radius_km: float = Query(default=5.0, gt=0.0, le=25.0),
+    limit: int = Query(default=10, ge=1, le=50),
+):
+    """Places around a point, closest first: hospitals, police, fuel, pharmacies and more. Free, no key.
+
+    Each place has its distance in metres, the direction to it and its Plus Code.
+    """
+    places = map_lookup.nearby(get_places_index(), lat, lon, type, radius_km, limit)
+    return JSONResponse({"lat": lat, "lon": lon, "type": type, "radius_km": radius_km, "places": places,
+                         "kinds": list(map_lookup.NEARBY_KINDS), "credit": "Overture Maps Foundation"},
+                        headers=_MAP_PUBLIC_HEADERS)
+
+
+@app.get("/api/v1/map/code", tags=["OpenAlbedo Maps"])
+def map_plus_code(
+    code: Optional[str] = Query(default=None, max_length=32),
+    lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+):
+    """Plus Codes both ways: ?lat=&lon= gives the code; ?code= gives the place (a short code also needs lat and lon)."""
+    try:
+        if code:
+            full = code.strip().upper()
+            if not map_lookup.is_full(full):
+                if lat is None or lon is None:
+                    raise ValueError("A short code needs lat and lon of a place near it.")
+                full = map_lookup.recover(full, lat, lon)
+            cell = map_lookup.decode(full)
+            return JSONResponse({"code": full, "lat": cell["lat"], "lon": cell["lon"], "size_deg": cell["size"]},
+                                headers=_MAP_PUBLIC_HEADERS)
+        if lat is None or lon is None:
+            raise ValueError("Pass code, or lat and lon.")
+        return JSONResponse({"code": map_lookup.encode(lat, lon), "lat": lat, "lon": lon}, headers=_MAP_PUBLIC_HEADERS)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
 @app.get("/api/v1/map/regions/at", tags=["OpenAlbedo Maps"])
 def map_regions_at(
     lon: float = Query(..., ge=-180.0, le=180.0),
@@ -1750,9 +1841,17 @@ def map_regions_at(
 
 
 @app.get("/api/v1/map/layers", tags=["OpenAlbedo Maps"])
-def map_layers(theme: str = Query(default="light", pattern="^(light|dark)$"), source: str = Query(default="openalbedo", pattern="^[A-Za-z0-9_-]{1,64}$")):
-    """MapLibre layers (OpenMapTiles schema) for one archive source, to add to your own style."""
-    return JSONResponse({"layers": world_map.style_layers(source, theme)}, headers=_MAP_PUBLIC_HEADERS)
+def map_layers(
+    theme: str = Query(default="light", pattern="^(light|dark)$"),
+    source: str = Query(default="openalbedo", pattern="^[A-Za-z0-9_-]{1,64}$"),
+    buildings: Optional[str] = Query(default=None, pattern="^[A-Za-z0-9_-]{1,64}$"),
+):
+    """MapLibre layers (OpenMapTiles schema) for one archive source, to add to your own style.
+
+    Pass buildings=<source id> when the region has an Overture buildings file (its buildings_url
+    in /api/v1/map/regions): buildings are then drawn from that source from zoom 13.
+    """
+    return JSONResponse({"layers": world_map.style_layers(source, theme, buildings)}, headers=_MAP_PUBLIC_HEADERS)
 
 
 @app.get("/api/v1/map/style.json", tags=["OpenAlbedo Maps"])
@@ -1769,8 +1868,11 @@ async def get_maplibre_style(
     straight from the open CDN with the pmtiles protocol. No API key, no cost.
     """
     if lon is not None and lat is not None:
-        hits = world_map.regions_at(world_map.get_manifest(), lon, lat)
-        style = world_map.build_style(hits[0] if hits else None, "dark" if theme.strip().lower() == "dark" else "light")
+        hits = world_map.regions_at(world_map.with_public_fields(world_map.get_manifest()), lon, lat)
+        region = dict(hits[0]) if hits else None
+        if region and str(region.get("buildings_url", "")).startswith("/"):
+            region["buildings_url"] = _canonical_public_origin(request) + region["buildings_url"]
+        style = world_map.build_style(region, "dark" if theme.strip().lower() == "dark" else "light")
         return JSONResponse(style, headers=_MAP_PUBLIC_HEADERS)
     base_url = _canonical_public_origin(request)
     is_light = theme.strip().lower() == "light"

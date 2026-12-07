@@ -295,6 +295,43 @@ class GeoNamesStore:
             tmp_gz.unlink(missing_ok=True)
             tmp_db.unlink(missing_ok=True)
 
+    def locate(self, lat: float, lon: float) -> Dict[str, Any]:
+        """The places a point is in: nearest village or neighbourhood, the town or city it belongs
+        to, the state and the country. Missing parts are left out."""
+        import math
+
+        def km(r) -> float:
+            return math.hypot((r["lon"] - lon) * 111.32 * math.cos(math.radians(lat)), (r["lat"] - lat) * 110.57)
+
+        cols = "name, lat, lon, feature_code, country_code, admin1_code, population"
+        try:
+            with closing(self._connect()) as conn:
+                near = conn.execute(
+                    f"SELECT {cols} FROM geonames_places WHERE feature_class = 'P' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                    (lat - 0.3, lat + 0.3, lon - 0.3, lon + 0.3)).fetchall()
+                if not near:
+                    return {}
+                near = sorted(near, key=km)
+                local = near[0]
+                # The town: the biggest place close enough to be the one people name.
+                towns = [r for r in near if r["population"] >= 10000 and km(r) <= 8 + 10 * math.log10(max(r["population"], 1) / 10000 + 1)]
+                town = max(towns, key=lambda r: r["population"]) if towns else None
+                state = conn.execute(
+                    "SELECT name FROM geonames_places WHERE feature_code = 'ADM1' AND country_code = ? AND admin1_code = ? LIMIT 1",
+                    ((town or local)["country_code"], (town or local)["admin1_code"])).fetchone()
+        except sqlite3.Error as exc:
+            logger.debug("GeoNames locate failed: %s", exc)
+            return {}
+        cc = (town or local)["country_code"]
+        out: Dict[str, Any] = {"country_code": cc, "country": _country_names().get(cc, cc) or None}
+        if state:
+            out["state"] = re.sub(r"^(State|Province|Region|Republic) of ", "", state["name"])
+        if km(local) <= 5 and (town is None or local["name"] != town["name"]):
+            out["locality"] = {"name": local["name"], "lat": local["lat"], "lon": local["lon"]}
+        if town is not None:
+            out["city"] = {"name": town["name"], "lat": town["lat"], "lon": town["lon"]}
+        return out
+
     def search_localities(self, query: str, limit: int = 6) -> List[Dict[str, Any]]:
         """Sub-10 ms Unicode-safe FTS5 prefix & multi-token locality search."""
         safe_limit = max(1, min(50, int(limit)))

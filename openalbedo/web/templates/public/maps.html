@@ -26,6 +26,20 @@
       <a class="mp-btn mp-btn-link" href="#developers">Map API</a>
     </div>
   </div>
+  <aside class="mp-card" data-mp-card aria-live="polite" hidden>
+    <button type="button" class="mp-card-close" data-mp-card-close aria-label="Close">&times;</button>
+    <h2 data-mp-card-title>This place</h2>
+    <p class="mp-card-text" data-mp-card-text></p>
+    <p class="mp-card-code"><span data-mp-card-code></span> <button type="button" class="mp-link" data-mp-card-copy>Copy</button></p>
+    <div class="mp-card-near" role="group" aria-label="Find nearby">
+      <button type="button" class="mp-chip" data-mp-near="hospital">Hospitals</button>
+      <button type="button" class="mp-chip" data-mp-near="police">Police</button>
+      <button type="button" class="mp-chip" data-mp-near="fuel">Fuel</button>
+      <button type="button" class="mp-chip" data-mp-near="pharmacy">Pharmacies</button>
+      <button type="button" class="mp-chip" data-mp-card-share>Share</button>
+    </div>
+    <ol class="mp-card-list" data-mp-card-list hidden></ol>
+  </aside>
   <button type="button" class="mp-fix" data-mp-fix-open>Suggest an edit</button>
   <form class="mp-fix-form" data-mp-fix hidden>
     <h2>Suggest an edit</h2>
@@ -68,7 +82,7 @@
   <div class="oa-wrap dv">
     <nav class="dv-toc" aria-label="Map API">
       <b>Map API</b>
-      <a href="#embed">Embed</a><a href="#search">Search</a><a href="#limits">Limits</a><a href="#credit">Credit</a><a href="#data">Data</a>
+      <a href="#embed">Embed</a><a href="#search">Search</a><a href="#where">Where and nearby</a><a href="#limits">Limits</a><a href="#credit">Credit</a><a href="#data">Data</a>
     </nav>
     <div class="dv-body">
       <h2 id="embed">Add the map to your app</h2>
@@ -92,6 +106,8 @@
           <tr><td><code>GET /api/v1/map/regions</code></td><td>Every region: name, bounds, zoom range and file URL.</td></tr>
           <tr><td><code>GET /api/v1/map/regions/at?lon=&amp;lat=</code></td><td>The regions that cover a point, most detailed first.</td></tr>
           <tr><td><code>GET /api/v1/map/layers?source=&amp;theme=</code></td><td>Our map layers, to add to a style of your own.</td></tr>
+          <tr><td><code>GET /api/v1/map/where?lat=&amp;lon=</code></td><td>Road, landmark, area, town, state, country and Plus Code for a point.</td></tr>
+          <tr><td><code>GET /api/v1/map/nearby?lat=&amp;lon=&amp;type=</code></td><td>Hospitals, police, fuel and other places, closest first.</td></tr>
         </tbody>
       </table>
 
@@ -101,12 +117,25 @@
 { "query": "Lingaraj Temple",
   "places": [ { "name": "Lingaraj Temple", "label": "Lingaraj Temple, Bhubaneswar, India",
                 "lat": 20.2382, "lon": 85.8338, "country": "India" } ] }</code></pre>
-      <p>Pass <code>lat</code> and <code>lon</code> to rank nearby places first. Up to 20 results with <code>limit</code>.</p>
+      <p>Pass <code>lat</code> and <code>lon</code> to rank nearby places first. Up to 20 results with <code>limit</code>. Plus Codes work in search too: <code>7MG77RWF+CR</code>, or <code>7RWF+CR Bhubaneswar</code>.</p>
+
+      <h2 id="where">Where is this, and what is near it?</h2>
+      <p>Send a GPS point and get back one line to read out or send by SMS: the nearest road, a landmark, the area, town, state and country, with a Plus Code that works without internet.</p>
+<pre><code>GET {{ origin }}/api/v1/map/where?lat=20.2961&amp;lon=85.8245
+
+{ "text": "Nandankanan Road, near OSAP 7th Battalion High School, Bhubaneswar, Odisha, India",
+  "plus_code": "7MG77RWF+CR", "short_code": "7RWF+CR Bhubaneswar",
+  "road": { "name": "Nandankanan Road", "class": "primary", "distance_m": 5 }, ... }</code></pre>
+<pre><code>GET {{ origin }}/api/v1/map/nearby?lat=20.2961&amp;lon=85.8245&amp;type=hospital&amp;radius_km=5
+
+{ "places": [ { "name": "Santosh Memorial Hospital", "distance_m": 517, "direction": "NW",
+                "plus_code": "7MG77RXC+72", "lat": 20.2982, "lon": 85.8201 }, ... ] }</code></pre>
+      <p><code>type</code> is one of hospital, clinic, police, fire, fuel, ev_charging, pharmacy, atm, bank, hotel, train_station, bus_station, school, college or toilet. Leave it out for every kind of place. <code>GET /api/v1/map/code?lat=&amp;lon=</code> gives a Plus Code, and <code>?code=</code> turns one back into a place.</p>
 
       <h2 id="limits">Limits</h2>
       <ul>
         <li>No key. Map tiles have no limit, because they come from Hugging Face.</li>
-        <li>Search: 120 requests a minute per IP address.</li>
+        <li>Search, where and nearby: 120 requests a minute per IP address.</li>
         <li>The full reference is at <a href="/docs">/docs</a>.</li>
         <li>If you get <code>429</code>, wait for the number of seconds in <code>Retry-After</code>.</li>
         <li>Need more? Host the map yourself: every region is a single file on Hugging Face (below).</li>
@@ -116,6 +145,7 @@
       <h2 id="credit">Credit</h2>
       <p>Wherever the map or the data appears, show:</p>
       <p class="dv-credit">OpenAlbedo Maps · © OpenStreetMap contributors</p>
+      <p>Where the map shows buildings from our buildings files, also credit Overture Maps Foundation. Places and nearby results come from Overture Maps; towns from GeoNames (CC BY 4.0).</p>
       <p>The map is open data under the Open Database License. Satellite view in our own apps uses Esri World Imagery, which has its own <a href="https://www.esri.com/en-us/legal/terms/full-master-agreement" rel="noopener">terms</a>; it is not part of the free map files.</p>
 
       <h2 id="data">Take the whole dataset</h2>
