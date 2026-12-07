@@ -74,7 +74,7 @@ from openalbedo.ingestion.climate import local_design_afternoon
 from openalbedo.core import heat_dose
 from openalbedo.cuda import get_cuda_accelerator
 from openalbedo.engine import batch_calibration as batch_cal
-from openalbedo.engine import map_lookup, world_map
+from openalbedo.engine import map_lookup, place_resolution, search_intent, world_map
 from openalbedo.engine.economics import AC_COP, AC_HOURS_PER_DAY, COATING_USD_PER_M2, cool_roof_economics, calculate_carbon_and_economic_roi
 from openalbedo.engine.pipeline import OpenAlbedoPipeline, BuildingAssessment
 from openalbedo.engine.policy import screen_municipal_intervention
@@ -2246,7 +2246,10 @@ def _suggest(q: str, limit: int, lat: Optional[float], lon: Optional[float], com
         hits = get_community_store().search_places(text, limit=sub_limit)
         hits += get_geonames_store().search_localities(text, limit=max(sub_limit, 6))
         try:
-            hits += get_places_index().search(text, limit=max(sub_limit, 6), lat=lat, lon=lon)
+            idx = get_places_index()
+            found = idx.search(text, limit=max(sub_limit, 6), lat=lat, lon=lon)
+            hits += found
+            hits += _landmark_evidence(idx, found, lat, lon)
         except Exception:
             pass
         return hits
@@ -2255,8 +2258,32 @@ def _suggest(q: str, limit: int, lat: Optional[float], lon: Optional[float], com
         words = _fold(text).replace(",", " ").split()
         return any(all(w in _fold(f"{h.get('name', '')} {h.get('display_name', '')}") for w in words) for h in hits)
 
+    # "airport", "hospital near me": the nearest of that kind, not a place named so.
+    if lat is not None and lon is not None:
+        try:
+            nearest = search_intent.nearest_of_kind(get_places_index(), clean_q, lat, lon, limit)
+        except Exception:
+            nearest = None
+        if nearest:
+            result = {"suggestions": nearest}
+            _cache_set(key, result)
+            return result
+
     local_hits = local(clean_q)
     ranked_local = _rank_suggestions(clean_q, local_hits, lat, lon)
+    # "bhubaneswar railway station": the station named Bhubaneswar, from OpenStreetMap first.
+    named: List[Dict[str, Any]] = []
+    if lat is not None and lon is not None:
+        try:
+            named = search_intent.named_of_kind(get_places_index(), clean_q, lat, lon)
+        except Exception:
+            named = []
+    if named:
+        rest = [h for h in ranked_local if not any(
+            abs(h["lat"] - n["lat"]) < 0.01 and abs(h["lon"] - n["lon"]) < 0.01 for n in named)]
+        result = {"suggestions": (named[:1] + rest + named[1:])[:limit]}
+        _cache_set(key, result)
+        return result
     def strong(h: Dict[str, Any]) -> bool:
         """The name is exactly what was typed and it is a place people look for (a town,
         temple, college), not a shop or hotel. A longer name is not enough: "Lingaraj Temple
@@ -2341,6 +2368,26 @@ def _kind_weight(h: Dict[str, Any]) -> float:
     return 1.2 if kind else 1.5  # community places and other sources carry no kind
 
 
+def _landmark_evidence(idx: Any, found: List[Dict[str, Any]], lat: Optional[float], lon: Optional[float]) -> List[Dict[str, Any]]:
+    """Other records of the landmarks just found, to tell where each really is.
+
+    "ITER SOA university" matches only the records with all three words; the records named
+    "ITER" or "ITER , S.O.A University - I.E.T" are what show that one of them is 4 km off.
+    They are found by the landmark's most distinctive word and used as evidence; the ranking
+    still shows only what matches the search."""
+    out: List[Dict[str, Any]] = []
+    asked: set = set()
+    for h in found:
+        if len(asked) >= 2 or not place_resolution.is_landmark(h):
+            continue
+        words = sorted(place_resolution.core_words(h.get("name") or ""), key=len, reverse=True)
+        if not words or words[0] in asked or len(words[0]) < 3:
+            continue
+        asked.add(words[0])
+        out += idx.search(words[0], limit=20, lat=h.get("lat", lat), lon=h.get("lon", lon))
+    return out
+
+
 def _rank_suggestions(query: str, hits: List[Dict[str, Any]], lat: Optional[float], lon: Optional[float]) -> List[Dict[str, Any]]:
     """
     One ranked list from all sources. A score adds up how well the name matches what was
@@ -2352,6 +2399,8 @@ def _rank_suggestions(query: str, hits: List[Dict[str, Any]], lat: Optional[floa
     q_words = [w for w in q.replace(",", " ").split() if w]
     scored = []
     seen: set = set()
+    # Records of the same landmark agree on where it is; one far from the rest is moved there.
+    hits = place_resolution.resolve(hits)
     for order, h in enumerate(hits):
         try:
             h_lat, h_lon = float(h.get("lat")), float(h.get("lon"))
@@ -2366,15 +2415,23 @@ def _rank_suggestions(query: str, hits: List[Dict[str, Any]], lat: Optional[floa
             continue
         seen.add((n, h_lat, h_lon))
         context = _fold(display)
-        if n == q:
-            match = 3.0
-        elif n.startswith(q) or f" {q}" in f" {n}":
-            # Each extra word makes it less likely to be the place itself: "Lord Lingaraj
-            # Temple" over "Lingaraj Temple Road railway station".
-            extra = max(0, len(n.split()) - len(q_words))
-            match = max(1.5, 2.0 - 0.15 * extra) if n.startswith(q) else max(1.2, 1.8 - 0.15 * extra)
-        elif q in n or any(w.startswith(q) for w in n.split()):
-            match = 1.5
+
+        def name_match(n: str) -> float:
+            if n == q:
+                return 3.0
+            if n.startswith(q) or f" {q}" in f" {n}":
+                # Each extra word makes it less likely to be the place itself: "Lord Lingaraj
+                # Temple" over "Lingaraj Temple Road railway station".
+                extra = max(0, len(n.split()) - len(q_words))
+                return max(1.5, 2.0 - 0.15 * extra) if n.startswith(q) else max(1.2, 1.8 - 0.15 * extra)
+            if q in n or any(w.startswith(q) for w in n.split()):
+                return 1.5
+            return 0.0
+
+        # Its other names count almost as much: "ITER" is the short name of the institute.
+        match = max([name_match(n)] + [0.95 * name_match(_fold(a)) for a in h.get("alt_names") or []])
+        if match > 0:
+            pass
         elif q_words and all(w in context for w in q_words):
             match = 1.0  # "Mumbai airport" -> the airport, whose name lacks "Mumbai"
         elif h.get("geonameid") and not all(ord(c) < 0x250 for c in q):
@@ -2395,7 +2452,10 @@ def _rank_suggestions(query: str, hits: List[Dict[str, Any]], lat: Optional[floa
             near = 4.0 / (1.0 + km / 20.0)
             if km > 500 and pop < 300_000:
                 size /= 2.0  # a small town far away is rarely what someone means
-        score = 2.0 * match + _kind_weight(h) + size + near
+            far = 2.0 if km > 1000 and pop < 300_000 else 0.0  # "Patia" is the one here, not in Colombia
+        else:
+            far = 0.0
+        score = 2.0 * match + _kind_weight(h) + size + near - far
         scored.append((score, -order, match, {**h, "name": name, "lat": h_lat, "lon": h_lon}))
     if any(t[2] > 0 for t in scored):  # never pad good answers with places that share no word
         scored = [t for t in scored if t[2] > 0]
@@ -2404,7 +2464,16 @@ def _rank_suggestions(query: str, hits: List[Dict[str, Any]], lat: Optional[floa
         # once anything matches what was actually typed.
         scored = [t for t in scored if t[2] >= 1.0]
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
-    return [t[3] for t in scored]
+    # One landmark, one result: the best-named of its records.
+    out, entities = [], set()
+    for t in scored:
+        e = t[3].get("_entity")
+        if e is not None:
+            if e in entities:
+                continue
+            entities.add(e)
+        out.append({k: v for k, v in t[3].items() if k != "_entity"})
+    return out
 
 
 @app.get("/api/v1/explore/climate", tags=["Global Explorer"])

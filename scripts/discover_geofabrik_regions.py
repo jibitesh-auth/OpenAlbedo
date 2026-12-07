@@ -45,6 +45,7 @@ MAX_PBF_MB = 2200  # what a free runner builds within its disk and time limits
 MAP_PREFIX = "openalbedo-"
 BUILDINGS_PREFIX = "openalbedo-buildings-"
 ROADS_PREFIX = "openalbedo-roads-"
+NAMES_PREFIX = "openalbedo-names-"  # built by the roads job from the same download
 
 # Geofabrik bundles that repeat smaller regions we already build one by one.
 BUNDLES = {
@@ -109,9 +110,11 @@ def load_regions(sess: requests.Session) -> List[Dict[str, str]]:
 
 
 def file_kind(name: str) -> Optional[str]:
-    """'map', 'buildings', 'roads', or None for a file name on the dataset."""
+    """'map', 'buildings', 'roads', 'names', or None for a file name on the dataset."""
     if name.startswith(ROADS_PREFIX) and name.endswith(".bin"):
         return "roads"
+    if name.startswith(NAMES_PREFIX) and name.endswith(".db.gz"):
+        return "names"
     if not name.endswith(".pmtiles"):
         return None
     if name.startswith(BUILDINGS_PREFIX):
@@ -122,8 +125,9 @@ def file_kind(name: str) -> Optional[str]:
 def slug_of(name: str) -> str:
     """'openalbedo-buildings-europe-malta.pmtiles', 'openalbedo-roads-europe-malta.bin' -> 'europe-malta'."""
     kind = file_kind(name)
-    prefix = {"buildings": BUILDINGS_PREFIX, "roads": ROADS_PREFIX}.get(kind or "", MAP_PREFIX)
-    return name[len(prefix):name.rindex(".")]
+    prefix = {"buildings": BUILDINGS_PREFIX, "roads": ROADS_PREFIX, "names": NAMES_PREFIX}.get(kind or "", MAP_PREFIX)
+    end = len(name) - len(".db.gz") if kind == "names" else name.rindex(".")
+    return name[len(prefix):end]
 
 
 def published_dates(repo_id: str, token: str, kind: str = "map") -> Dict[str, dt.datetime]:
@@ -197,6 +201,11 @@ def plan_buildings(mode: str, batch_size: int, chunk: int, chunks: int, max_age_
     try:
         maps = published_dates(repo, token, "map")
         buildings = published_dates(repo, token, kind)
+        if kind == "roads":
+            # The roads job also writes the names for search; a region with roads but no names
+            # file is not done yet. Count the older of the two.
+            names = published_dates(repo, token, "names")
+            buildings = {s: min(d, names[s]) for s, d in buildings.items() if s in names}
     except Exception as exc:  # cannot tell which maps exist: build nothing rather than guess
         logger.warning("Could not list %s: %s", repo, exc)
         return []

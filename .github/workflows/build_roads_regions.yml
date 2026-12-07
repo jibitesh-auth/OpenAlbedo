@@ -12,6 +12,13 @@ on:
       regions:
         required: true
         type: string
+  # By hand, for chosen regions: a JSON list such as ["asia/india/eastern-zone"].
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: 'Geofabrik regions as a JSON list, e.g. ["asia/india/eastern-zone"]'
+        required: true
+        type: string
 
 env:
   HF_TOKEN: ${{ secrets.HF_TOKEN_ANKITA || secrets.HF_TOKEN }}
@@ -48,3 +55,9 @@ jobs:
           echo "SLUG=$SLUG" >> "$GITHUB_ENV"
       - name: Publish, replacing the old file
         run: python scripts/cloud_publish_hf.py --file "data/sovereign_tiles/openalbedo-roads-${SLUG}.bin" --path-in-repo "openalbedo-roads-${SLUG}.bin"
+      # Same download, second product: every named place in the region, for search
+      # (neighbourhoods, campuses and their blocks, temples, stations).
+      - name: Build the names for search
+        run: python scripts/build_osm_names.py --pbf "data/sovereign_tiles/${SLUG}-latest.osm.pbf" --slug "$SLUG"
+      - name: Publish the names
+        run: python scripts/cloud_publish_hf.py --file "data/sovereign_tiles/openalbedo-names-${SLUG}.db.gz" --path-in-repo "openalbedo-names-${SLUG}.db.gz"

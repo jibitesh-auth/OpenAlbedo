@@ -173,13 +173,36 @@ class PlacesIndex:
             self._tried.add(name)
         threading.Thread(target=self._fetch_cell, args=(name,), name=f"places-{name}", daemon=True).start()
 
-    def _fetch_cell(self, name: str) -> None:
+    def _ensure_names(self, lat: float, lon: float) -> None:
+        """Start downloading the OpenStreetMap names of the region around a search
+        (openalbedo-names-<region>.db.gz), once per region, if this server does not have them."""
+        if not _download_from_hub() or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return
+        try:
+            from openalbedo.engine import world_map
+            hits = world_map.regions_at(world_map.get_manifest(), lon, lat)
+        except Exception:
+            return
+        if not hits:
+            return
+        remote = world_map.names_file_for(hits[0]["id"])           # openalbedo-names-<slug>.db.gz
+        local = f"osm_{remote[len(world_map.NAMES_PREFIX):-len('.db.gz')]}"  # places_osm_<slug>.db
+        if (self.directory / f"places_{local}.db").exists():
+            return
+        with self._lock:
+            if local in self._tried:
+                return
+            self._tried.add(local)
+        url = f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/{remote}"
+        threading.Thread(target=self._fetch_cell, args=(local, url), name=f"places-{local}", daemon=True).start()
+
+    def _fetch_cell(self, name: str, url: Optional[str] = None) -> None:
         import gzip
         import shutil
 
         import requests
 
-        url = f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/places/places_{name}.db.gz"
+        url = url or f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/places/places_{name}.db.gz"
         final = self.directory / f"places_{name}.db"
         gz = self.directory / f"places_{name}.gz.part"
         tmp = self.directory / f"places_{name}.tmp.db"
@@ -250,12 +273,13 @@ class PlacesIndex:
             return []
         # Every word must match; the last one may be half typed.
         match = " ".join(f'"{w}"' for w in words[:-1]) + (" " if len(words) > 1 else "") + f'"{words[-1]}"*'
-        sql = ("SELECT p.name, p.kind, p.category, p.address, p.lat, p.lon, p.confidence FROM places_fts f "
+        sql = ("SELECT p.name, p.kind, p.category, p.address, p.lat, p.lon, p.confidence, {alt} FROM places_fts f "
                "JOIN places p ON p.id = f.rowid WHERE places_fts MATCH ?")
         # A common name ("Apollo Pharmacy") matches thousands of places across India. Look
         # close by first and widen only when too little is found nearby.
         if lat is not None and lon is not None:
             self._ensure_cell(lat, lon)
+            self._ensure_names(lat, lon)
         windows = [0.5, 3.0, None] if lat is not None and lon is not None else [None]
         out: List[Dict[str, Any]] = []
         seen: set = set()
@@ -264,14 +288,16 @@ class PlacesIndex:
                 if w is not None and (lon + w < x0 or lon - w > x1 or lat + w < y0 or lat - w > y1):
                     continue
                 try:
+                    # OpenStreetMap names files keep other names ("ITER" for the institute).
+                    q_sql = sql.format(alt="p.alt" if self._has_alt(conn) else "NULL")
                     if w is None:
-                        rows = conn.execute(sql + " LIMIT 200", (match,)).fetchall()
+                        rows = conn.execute(q_sql + " LIMIT 200", (match,)).fetchall()
                     else:
-                        rows = conn.execute(sql + " AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ? LIMIT 500",
+                        rows = conn.execute(q_sql + " AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ? LIMIT 500",
                                             (match, lat - w, lat + w, lon - w, lon + w)).fetchall()
                 except sqlite3.Error:
                     continue
-                for name, kind, cat, addr, plat, plon, conf in rows:
+                for name, kind, cat, addr, plat, plon, conf, alt in rows:
                     key = (fold(name), round(plat, 3), round(plon, 3))  # the same place in two files
                     if key in seen:
                         continue
@@ -279,17 +305,28 @@ class PlacesIndex:
                     km = 0.0
                     if lat is not None and lon is not None:
                         km = math.hypot((plon - lon) * 111 * math.cos(math.radians(lat)), (plat - lat) * 111)
-                    out.append({"name": name, "display_name": f"{name}, {addr}" if addr else name, "lat": plat,
-                                "lon": plon, "kind": kind, "category": cat, "confidence": conf,
-                                "source": "overture", "_km": km})
-            if sum(1 for h in out if self._name_tier(h["name"], words) < 2) >= limit:
+                    h = {"name": name, "display_name": f"{name}, {addr}" if addr else name, "lat": plat,
+                         "lon": plon, "kind": kind, "category": cat, "confidence": conf,
+                         "source": "openstreetmap" if alt is not None else "overture",
+                         "_km": km}
+                    if alt:
+                        h["alt_names"] = [a for a in alt.split(";") if a]
+                    out.append(h)
+            if sum(1 for h in out if min(self._name_tier(n, words) for n in [h["name"], *h.get("alt_names", [])]) < 2) >= limit:
                 break
         # Places whose own name matches come before places that only have the words in their
         # address ("KIIT University" before a salon "near KIIT Road"), then the nearest first.
-        out.sort(key=lambda h: (self._name_tier(h["name"], words), h["_km"], -(h["confidence"] or 0)))
+        out.sort(key=lambda h: (min(self._name_tier(n, words) for n in [h["name"], *h.get("alt_names", [])]),
+                                h["_km"], -(h["confidence"] or 0)))
         for h in out:
             h.pop("_km", None)
         return out[:limit]
+
+    def _has_alt(self, conn: sqlite3.Connection) -> bool:
+        key = ("alt", id(conn))
+        if key not in self._contact:
+            self._contact[key] = "alt" in {r[1] for r in conn.execute("PRAGMA table_info(places)")}
+        return self._contact[key]
 
     @staticmethod
     def _name_tier(name: str, words: List[str]) -> int:
