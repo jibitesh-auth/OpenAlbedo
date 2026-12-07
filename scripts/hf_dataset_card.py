@@ -116,7 +116,12 @@ It opens in QGIS and in any PMTiles viewer.
 {chr(10).join(rows)}
 
 - `openalbedo-<continent>-<region>.pmtiles`: one region, zoom 0 to 14, OpenMapTiles schema.
-- `regions.json`: every region with its name, bounds, centre, zoom range, size and download URL.
+- `openalbedo-buildings-<continent>-<region>.pmtiles`: building footprints for the same region
+  from Overture Maps (OpenStreetMap joined with Microsoft and Google Open Buildings), one layer
+  `buildings`, zoom 13 to 15, with `height` and `num_floors` where known. The map draws these
+  in place of OpenStreetMap's buildings, which miss most roofs in India and much of Africa and Asia.
+- `regions.json`: every region with its name, bounds, centre, zoom range, size and download URL
+  (`buildings_url` when a buildings file exists).
 - `region_shapes.json`: the true outline of every region, to find the right file for a point
   (bounding boxes overlap: Manhattan sits inside New Jersey's box).
 - `openalbedo_geonames.db.gz`: a worldwide place-name search index (SQLite, from GeoNames).
@@ -132,7 +137,8 @@ Some files cover an area that smaller files also cover. Skip these unless you wa
 
 A GitHub Action rebuilds the regions published longest ago every day and writes each one over
 its old file, so links never change. The whole world is renewed about every two weeks; place
-search data monthly. `regions.json` and this page are rewritten after every run.
+search data monthly. Buildings files are rebuilt from each monthly Overture release.
+`regions.json` and this page are rewritten after every run.
 
 ## Licence and credit
 
@@ -140,6 +146,8 @@ The map data is under the [Open Database License (ODbL 1.0)](https://opendatacom
 When you show the map, credit:
 
 > OpenAlbedo Maps · © OpenStreetMap contributors
+
+With the buildings files, also credit Overture Maps Foundation (ODbL 1.0).
 
 The place-name index is from [GeoNames](https://www.geonames.org/) under CC BY 4.0. The places
 squares are from [Overture Maps](https://overturemaps.org/) under CDLA Permissive 2.0.

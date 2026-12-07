@@ -13,10 +13,15 @@
    place no region covers yet, a free world overview (OpenFreeMap) is drawn; once our own map
    covers the whole screen, the overview stops downloading.
 
+   Buildings: where a region also has an Overture Maps buildings file (OpenStreetMap joined with
+   Microsoft and Google Open Buildings), buildings from zoom 13 come from that file instead of
+   the base map, which misses most roofs in India and much of Africa and Asia.
+
    OpenAlbedoMaps.attach(map, options) does the same for a MapLibre map you made yourself.
    Options: theme "light" | "dark", api (our origin, found automatically), onStatus(text, region).
-   Show "OpenAlbedo Maps · © OpenStreetMap contributors" wherever the map appears; the
-   attribution control does it for you. */
+   Show "OpenAlbedo Maps · © OpenStreetMap contributors" wherever the map appears, and
+   "Overture Maps Foundation" where buildings files are shown; the attribution control does it
+   for you. */
 (function (global) {
   "use strict";
   const SCRIPT_ORIGIN = (() => {
@@ -25,7 +30,8 @@
   const OVERVIEW = "https://tiles.openfreemap.org/styles/liberty";
   const MIN_Z = 5, MAX_LOADED = 8, MAX_IN_VIEW = 4;
   const CREDIT = "OpenAlbedo Maps · © OpenStreetMap contributors";
-  const VERSION = "1.1.0"; // also busts cached layer lists when the map style changes
+  const CREDIT_BUILDINGS = "Overture Maps Foundation";
+  const VERSION = "1.2.0"; // also busts cached layer lists when the map style changes
   let protocolAdded = false;
 
   function ensureProtocol() {
@@ -51,11 +57,20 @@
 
     const say = (text, region) => { if (opts.onStatus) opts.onStatus(text, region || null); };
 
-    async function layersFor(t) {
-      if (!tpl[t]) tpl[t] = (await (await fetch(`${api}/api/v1/map/layers?theme=${t}&source=SRC&v=${VERSION}`)).json()).layers;
-      return tpl[t];
+    // Two templates per theme: with and without a buildings file.
+    async function layersFor(t, withBuildings) {
+      const key = `${t}|${withBuildings ? 1 : 0}`;
+      if (!tpl[key]) {
+        const b = withBuildings ? "&buildings=BLD" : "";
+        tpl[key] = (await (await fetch(`${api}/api/v1/map/layers?theme=${t}&source=SRC${b}&v=${VERSION}`)).json()).layers;
+      }
+      return tpl[key];
     }
-    const cloneFor = (layers, id) => JSON.parse(JSON.stringify(layers).replaceAll('"SRC"', JSON.stringify(id)).replaceAll('"SRC-', `"${id}-`));
+    const buildingsId = (id) => `${id}-buildings`;
+    const cloneFor = (layers, id) => JSON.parse(JSON.stringify(layers)
+      .replaceAll('"BLD"', JSON.stringify(buildingsId(id)))
+      .replaceAll('"SRC"', JSON.stringify(id)).replaceAll('"SRC-', `"${id}-`));
+    const absolute = (url) => new URL(url, api + "/").href; // a server's own file comes as /tiles/...
 
     // Our fills and lines go just above the overview, under anything the app added; our
     // labels go on top of everything.
@@ -66,16 +81,21 @@
     async function addRegion(r) {
       if (map.getSource(r.id)) { loaded.set(r.id, Date.now()); return; }
       map.addSource(r.id, { type: "vector", url: `pmtiles://${r.url}`, attribution: CREDIT });
+      const withBuildings = Boolean(r.buildings_url);
+      if (withBuildings) {
+        map.addSource(buildingsId(r.id), { type: "vector", url: `pmtiles://${absolute(r.buildings_url)}`, attribution: CREDIT_BUILDINGS });
+      }
       const before = firstAppLayer();
-      cloneFor(await layersFor(theme), r.id).forEach((l) => {
+      cloneFor(await layersFor(theme, withBuildings), r.id).forEach((l) => {
         // One layer this MapLibre version cannot draw must not take the rest of the map with it.
         try { map.addLayer(l, l.type === "symbol" ? undefined : before); owned.add(l.id); } catch (_) { /* skipped */ }
       });
       loaded.set(r.id, Date.now());
     }
     function removeRegion(id) {
-      (map.getStyle().layers || []).filter((l) => l.source === id).forEach((l) => { map.removeLayer(l.id); owned.delete(l.id); });
-      if (map.getSource(id)) map.removeSource(id);
+      const mine = [id, buildingsId(id)];
+      (map.getStyle().layers || []).filter((l) => mine.includes(l.source)).forEach((l) => { map.removeLayer(l.id); owned.delete(l.id); });
+      mine.forEach((s) => { if (map.getSource(s)) map.removeSource(s); });
       loaded.delete(id);
     }
 

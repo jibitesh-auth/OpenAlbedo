@@ -12,6 +12,11 @@ starting it.
     python scripts/discover_geofabrik_regions.py --mode update --batch-size 40
     python scripts/discover_geofabrik_regions.py --mode full --chunk 0 --chunks 3
     python scripts/discover_geofabrik_regions.py --save-list      # refresh data/geofabrik_regions.json
+    python scripts/discover_geofabrik_regions.py --kind buildings --batch-size 20
+
+--kind buildings plans the Overture buildings layer (openalbedo-buildings-<slug>.pmtiles) the same
+way, for regions whose base map is already published. Overture releases monthly, so a buildings
+file is rebuilt once it is 30 days old.
 
 GitHub's runners are sometimes refused by Geofabrik. The region list is then read from
 data/geofabrik_regions.json, saved in the repository, so a run never stops at this step.
@@ -36,6 +41,8 @@ GEOFABRIK_INDEX_URL = "https://download.geofabrik.de/index-v1-nogeom.json"
 SAVED_LIST = ROOT / "data" / "geofabrik_regions.json"
 USER_AGENT = "OpenAlbedoMaps/1.0 (+https://github.com/jibitesh-auth/OpenAlbedo)"
 MAX_PBF_MB = 2200  # what a free runner builds within its disk and time limits
+MAP_PREFIX = "openalbedo-"
+BUILDINGS_PREFIX = "openalbedo-buildings-"
 
 # Geofabrik bundles that repeat smaller regions we already build one by one.
 BUNDLES = {
@@ -98,20 +105,44 @@ def load_regions(sess: requests.Session) -> List[Dict[str, str]]:
     return json.loads(SAVED_LIST.read_text(encoding="utf-8"))["regions"]
 
 
-def published_dates(repo_id: str, token: str) -> Dict[str, dt.datetime]:
-    """slug -> when its .pmtiles file was last written on Hugging Face."""
+def file_kind(name: str) -> Optional[str]:
+    """'map', 'buildings', or None for a file name on the dataset."""
+    if not name.endswith(".pmtiles"):
+        return None
+    if name.startswith(BUILDINGS_PREFIX):
+        return "buildings"
+    return "map" if name.startswith(MAP_PREFIX) else None
+
+
+def slug_of(name: str) -> str:
+    """'openalbedo-buildings-europe-malta.pmtiles' and 'openalbedo-europe-malta.pmtiles' -> 'europe-malta'."""
+    prefix = BUILDINGS_PREFIX if file_kind(name) == "buildings" else MAP_PREFIX
+    return name[len(prefix):-len(".pmtiles")]
+
+
+def published_dates(repo_id: str, token: str, kind: str = "map") -> Dict[str, dt.datetime]:
+    """slug -> when its .pmtiles file of this kind ('map' or 'buildings') was last written on Hugging Face."""
     from huggingface_hub import HfApi
 
     api = HfApi(token=token or None)
     out = {}
     for f in api.list_repo_tree(repo_id, repo_type="dataset", expand=True):
         name = Path(getattr(f, "path", "")).name
-        if not (name.startswith("openalbedo-") and name.endswith(".pmtiles")):
+        if file_kind(name) != kind:
             continue
         commit = getattr(f, "last_commit", None)
         when = getattr(commit, "date", None) or dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
-        out[name[len("openalbedo-"):-len(".pmtiles")]] = when
+        out[slug_of(name)] = when
     return out
+
+
+def oldest_first(regions: List[Dict[str, str]], dates: Dict[str, dt.datetime], max_age_days: float,
+                 now: dt.datetime) -> List[Dict[str, str]]:
+    """Regions with no file first, then files older than max_age_days, oldest first."""
+    missing = [r for r in regions if _published_as(r, dates) is None]
+    stale = sorted((r for r in regions if _published_as(r, dates) is not None), key=lambda r: _published_as(r, dates))
+    stale = [r for r in stale if (now - _published_as(r, dates)).total_seconds() > max_age_days * 86400]
+    return missing + stale
 
 
 def _published_as(region: Dict[str, str], dates: Dict[str, dt.datetime]) -> Optional[dt.datetime]:
@@ -141,11 +172,8 @@ def plan(mode: str, batch_size: int, chunk: int, chunks: int, max_age_days: floa
         return ids[chunk::chunks]
 
     now = dt.datetime.now(dt.timezone.utc)
-    missing = [r for r in regions if _published_as(r, dates) is None]
-    stale = sorted((r for r in regions if _published_as(r, dates) is not None), key=lambda r: _published_as(r, dates))
-    stale = [r for r in stale if (now - _published_as(r, dates)).total_seconds() > max_age_days * 86400]
     picked: List[str] = []
-    for r in missing + stale:
+    for r in oldest_first(regions, dates, max_age_days, now):
         if len(picked) >= batch_size:
             break
         if 0 <= _size_mb(sess, r["pbf_url"]) > MAX_PBF_MB:
@@ -154,11 +182,34 @@ def plan(mode: str, batch_size: int, chunk: int, chunks: int, max_age_days: floa
     return picked
 
 
+def plan_buildings(mode: str, batch_size: int, chunk: int, chunks: int, max_age_days: float) -> List[str]:
+    """Regions whose Overture buildings file is missing or oldest, among regions with a published base map."""
+    regions = load_regions(_session())
+    repo = os.environ.get("HF_DATASET_REPO", "").strip() or "openalbedo/openalbedo-world-map"
+    token = os.environ.get("HF_TOKEN", "").strip()
+    try:
+        maps = published_dates(repo, token, "map")
+        buildings = published_dates(repo, token, "buildings")
+    except Exception as exc:  # cannot tell which maps exist: build nothing rather than guess
+        logger.warning("Could not list %s: %s", repo, exc)
+        return []
+    with_map = [r for r in regions if _published_as(r, maps) is not None]
+    if mode == "full":
+        return [r["id"] for r in with_map][chunk::chunks]
+    # Buildings files always use the full slug, so the short legacy name does not count here.
+    dates = {r["slug"]: buildings[r["slug"]] for r in with_map if r["slug"] in buildings}
+    now = dt.datetime.now(dt.timezone.utc)
+    return [r["id"] for r in oldest_first(with_map, dates, max_age_days, now)][:batch_size]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mode", choices=["update", "full"], default="update")
     ap.add_argument("--batch-size", type=int, default=40, help="update mode: regions per run (max 250)")
-    ap.add_argument("--max-age-days", type=float, default=7.0, help="update mode: leave files newer than this")
+    ap.add_argument("--kind", choices=["map", "buildings"], default="map",
+                    help="map = OpenStreetMap base map; buildings = Overture buildings layer")
+    ap.add_argument("--max-age-days", type=float, default=None,
+                    help="update mode: leave files newer than this (default 7 for map, 30 for buildings)")
     ap.add_argument("--chunk", type=int, default=0, help="full mode: which part of the list")
     ap.add_argument("--chunks", type=int, default=1, help="full mode: in how many parts")
     ap.add_argument("--save-list", action="store_true", help="save Geofabrik's region list to data/geofabrik_regions.json")
@@ -169,7 +220,9 @@ def main():
                                           "regions": regions}, indent=1), encoding="utf-8")
         print(f"Saved {len(regions)} regions to {SAVED_LIST}")
         return
-    print(json.dumps(plan(a.mode, max(1, min(250, a.batch_size)), a.chunk, max(1, a.chunks), a.max_age_days)))
+    planner = plan_buildings if a.kind == "buildings" else plan
+    max_age = a.max_age_days if a.max_age_days is not None else (30.0 if a.kind == "buildings" else 7.0)
+    print(json.dumps(planner(a.mode, max(1, min(250, a.batch_size)), a.chunk, max(1, a.chunks), max_age)))
 
 
 if __name__ == "__main__":

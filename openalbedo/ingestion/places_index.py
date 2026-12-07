@@ -76,6 +76,9 @@ def create(path: Path) -> sqlite3.Connection:
                              lat REAL, lon REAL, confidence REAL);
         CREATE VIRTUAL TABLE places_fts USING fts5(folded, content='', tokenize='unicode61');
         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+        -- "What is near here?" reads a small box of places, by kind or of any kind.
+        CREATE INDEX places_lat ON places (lat, lon);
+        CREATE INDEX places_cat ON places (category, lat);
         """
     )
     return conn
@@ -93,6 +96,33 @@ def add_rows(conn: sqlite3.Connection, rows: Iterable[Tuple[str, str, str, float
         cur.execute("INSERT INTO places_fts (rowid, folded) VALUES (?, ?)", (cur.lastrowid, fold(f"{name} {addr or ''}")))
         n += 1
     return n
+
+
+def _has_location_index(path: Path) -> bool:
+    try:
+        c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return c.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='places_lat'").fetchone() is not None
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return True  # unreadable: leave it alone
+
+
+def add_location_index(paths: Iterable[Path]) -> None:
+    """Adds the indexes "what is near here?" needs to files built before they existed. Runs once per file."""
+    for path in paths:
+        try:
+            c = sqlite3.connect(str(path), timeout=60)
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS places_lat ON places (lat, lon)")
+                c.execute("CREATE INDEX IF NOT EXISTS places_cat ON places (category, lat)")
+                c.commit()
+            finally:
+                c.close()
+            logger.info("Places %s: location index added", path.name)
+        except sqlite3.Error as exc:
+            logger.warning("Places %s: location index not added: %s", path.name, exc)
 
 
 class PlacesIndex:
@@ -121,6 +151,10 @@ class PlacesIndex:
                     except sqlite3.Error as exc:
                         logger.warning("Places index %s skipped: %s", p.name, exc)
                 self._dbs = dbs
+                missing = [p for p in sorted(self.directory.glob("places_*.db"))
+                           if not p.name.endswith(".tmp.db") and not _has_location_index(p)]
+                if missing and not os.environ.get("PYTEST_CURRENT_TEST"):
+                    threading.Thread(target=add_location_index, args=(missing,), name="places-index", daemon=True).start()
         return self._dbs
 
     def _ensure_cell(self, lat: float, lon: float) -> None:
@@ -174,6 +208,34 @@ class PlacesIndex:
 
     def count(self) -> int:
         return sum(c.execute("SELECT COUNT(*) FROM places").fetchone()[0] for c, _ in self._open())
+
+    def near(self, lat: float, lon: float, radius_km: float, categories: Optional[Iterable[str]] = None,
+             min_confidence: float = 0.0) -> List[Tuple[str, str, str, float, float, float]]:
+        """Places in a box around a point: (name, category, address, lat, lon, confidence)."""
+        self._ensure_cell(lat, lon)
+        dlat = radius_km / 111.0
+        dlon = radius_km / max(1e-6, 111.0 * math.cos(math.radians(lat)))
+        sql = ("SELECT name, category, address, lat, lon, confidence FROM places "
+               "WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND COALESCE(confidence, 0) >= ?")
+        args: List[Any] = [lat - dlat, lat + dlat, lon - dlon, lon + dlon, min_confidence]
+        cats = list(categories or [])
+        if cats:
+            sql += f" AND category IN ({','.join('?' * len(cats))})"
+            args += cats
+        out, seen = [], set()
+        for conn, (x0, y0, x1, y1) in self._open():
+            if lon + dlon < x0 or lon - dlon > x1 or lat + dlat < y0 or lat - dlat > y1:
+                continue
+            try:
+                rows = conn.execute(sql + " LIMIT 5000", args).fetchall()
+            except sqlite3.Error:
+                continue
+            for r in rows:
+                key = (fold(r[0]), round(r[3], 4), round(r[4], 4))  # the same place in two files
+                if r[0] and key not in seen:
+                    seen.add(key)
+                    out.append(tuple(r))
+        return out
 
     def search(self, q: str, limit: int = 8, lat: Optional[float] = None, lon: Optional[float] = None) -> List[Dict[str, Any]]:
         words = fold(q).split()
