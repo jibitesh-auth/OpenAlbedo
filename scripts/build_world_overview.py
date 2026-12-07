@@ -34,10 +34,22 @@ from typing import Dict, List, Optional, Tuple
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from openalbedo.engine.pmtiles_index import FIRST_READ, parse_header, read_directory  # noqa: E402
-from openalbedo.engine.tile_join import Layer, join_tiles  # noqa: E402
+
+def _module(name: str):
+    """One module of openalbedo/engine, loaded by its path: the package itself imports the
+    rooftop models (numpy, torch), which the build machine does not need or install."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(f"_oa_{name}", ROOT / "openalbedo" / "engine" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_index, _join = _module("pmtiles_index"), _module("tile_join")
+FIRST_READ, parse_header, read_directory = _index.FIRST_READ, _index.parse_header, _index.read_directory
+Layer, join_tiles = _join.Layer, _join.join_tiles
 
 MAX_Z = 8
 LIMIT = sum(4 ** z for z in range(MAX_Z + 1))   # tile ids below this are zooms 0-8
