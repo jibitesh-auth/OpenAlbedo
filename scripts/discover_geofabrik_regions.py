@@ -16,7 +16,8 @@ starting it.
 
 --kind buildings plans the Overture buildings layer (openalbedo-buildings-<slug>.pmtiles) the same
 way, for regions whose base map is already published. Overture releases monthly, so a buildings
-file is rebuilt once it is 30 days old.
+file is rebuilt once it is 30 days old. --kind roads plans the road networks for directions
+(openalbedo-roads-<slug>.bin) the same way; they are rebuilt once 14 days old.
 
 GitHub's runners are sometimes refused by Geofabrik. The region list is then read from
 data/geofabrik_regions.json, saved in the repository, so a run never stops at this step.
@@ -43,6 +44,7 @@ USER_AGENT = "OpenAlbedoMaps/1.0 (+https://github.com/jibitesh-auth/OpenAlbedo)"
 MAX_PBF_MB = 2200  # what a free runner builds within its disk and time limits
 MAP_PREFIX = "openalbedo-"
 BUILDINGS_PREFIX = "openalbedo-buildings-"
+ROADS_PREFIX = "openalbedo-roads-"
 
 # Geofabrik bundles that repeat smaller regions we already build one by one.
 BUNDLES = {
@@ -106,7 +108,9 @@ def load_regions(sess: requests.Session) -> List[Dict[str, str]]:
 
 
 def file_kind(name: str) -> Optional[str]:
-    """'map', 'buildings', or None for a file name on the dataset."""
+    """'map', 'buildings', 'roads', or None for a file name on the dataset."""
+    if name.startswith(ROADS_PREFIX) and name.endswith(".bin"):
+        return "roads"
     if not name.endswith(".pmtiles"):
         return None
     if name.startswith(BUILDINGS_PREFIX):
@@ -115,9 +119,10 @@ def file_kind(name: str) -> Optional[str]:
 
 
 def slug_of(name: str) -> str:
-    """'openalbedo-buildings-europe-malta.pmtiles' and 'openalbedo-europe-malta.pmtiles' -> 'europe-malta'."""
-    prefix = BUILDINGS_PREFIX if file_kind(name) == "buildings" else MAP_PREFIX
-    return name[len(prefix):-len(".pmtiles")]
+    """'openalbedo-buildings-europe-malta.pmtiles', 'openalbedo-roads-europe-malta.bin' -> 'europe-malta'."""
+    kind = file_kind(name)
+    prefix = {"buildings": BUILDINGS_PREFIX, "roads": ROADS_PREFIX}.get(kind or "", MAP_PREFIX)
+    return name[len(prefix):name.rindex(".")]
 
 
 def published_dates(repo_id: str, token: str, kind: str = "map") -> Dict[str, dt.datetime]:
@@ -182,14 +187,15 @@ def plan(mode: str, batch_size: int, chunk: int, chunks: int, max_age_days: floa
     return picked
 
 
-def plan_buildings(mode: str, batch_size: int, chunk: int, chunks: int, max_age_days: float) -> List[str]:
-    """Regions whose Overture buildings file is missing or oldest, among regions with a published base map."""
+def plan_buildings(mode: str, batch_size: int, chunk: int, chunks: int, max_age_days: float,
+                   kind: str = "buildings") -> List[str]:
+    """Regions whose buildings (or roads) file is missing or oldest, among regions with a published base map."""
     regions = load_regions(_session())
     repo = os.environ.get("HF_DATASET_REPO", "").strip() or "openalbedo/openalbedo-world-map"
     token = os.environ.get("HF_TOKEN", "").strip()
     try:
         maps = published_dates(repo, token, "map")
-        buildings = published_dates(repo, token, "buildings")
+        buildings = published_dates(repo, token, kind)
     except Exception as exc:  # cannot tell which maps exist: build nothing rather than guess
         logger.warning("Could not list %s: %s", repo, exc)
         return []
@@ -206,8 +212,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mode", choices=["update", "full"], default="update")
     ap.add_argument("--batch-size", type=int, default=40, help="update mode: regions per run (max 250)")
-    ap.add_argument("--kind", choices=["map", "buildings"], default="map",
-                    help="map = OpenStreetMap base map; buildings = Overture buildings layer")
+    ap.add_argument("--kind", choices=["map", "buildings", "roads"], default="map",
+                    help="map = OpenStreetMap base map; buildings = Overture buildings layer; roads = road network for directions")
     ap.add_argument("--max-age-days", type=float, default=None,
                     help="update mode: leave files newer than this (default 7 for map, 30 for buildings)")
     ap.add_argument("--chunk", type=int, default=0, help="full mode: which part of the list")
@@ -220,9 +226,9 @@ def main():
                                           "regions": regions}, indent=1), encoding="utf-8")
         print(f"Saved {len(regions)} regions to {SAVED_LIST}")
         return
-    planner = plan_buildings if a.kind == "buildings" else plan
-    max_age = a.max_age_days if a.max_age_days is not None else (30.0 if a.kind == "buildings" else 7.0)
-    print(json.dumps(planner(a.mode, max(1, min(250, a.batch_size)), a.chunk, max(1, a.chunks), max_age)))
+    max_age = a.max_age_days if a.max_age_days is not None else {"buildings": 30.0, "roads": 14.0}.get(a.kind, 7.0)
+    args = (a.mode, max(1, min(250, a.batch_size)), a.chunk, max(1, a.chunks), max_age)
+    print(json.dumps(plan(*args) if a.kind == "map" else plan_buildings(*args, kind=a.kind)))
 
 
 if __name__ == "__main__":

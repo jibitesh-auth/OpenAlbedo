@@ -1967,12 +1967,28 @@ def serve_sovereign_pmtiles(archive_name: str, request: Request):
     tile_file = SOVEREIGN_TILES_DIR / f"{safe_name}.pmtiles"
     if not tile_file.exists() or not tile_file.is_file():
         raise HTTPException(status_code=404, detail=f"Sovereign archive '{safe_name}.pmtiles' not found.")
+    return _serve_byte_ranges(tile_file, request, "application/vnd.pmtiles")
 
+
+@app.get("/tiles/{archive_name}.bin", tags=["OpenAlbedo Maps"])
+@app.head("/tiles/{archive_name}.bin", include_in_schema=False)
+def serve_road_network(archive_name: str, request: Request):
+    """A region's road network file (openalbedo-roads-<slug>.bin) on this server, by byte range, for directions."""
+    safe_name = _sanitize_archive_name(archive_name)
+    road_file = SOVEREIGN_TILES_DIR / f"{safe_name}.bin"
+    if not safe_name.startswith("openalbedo-roads-") or not road_file.is_file():
+        raise HTTPException(status_code=404, detail=f"Road file '{safe_name}.bin' not found.")
+    return _serve_byte_ranges(road_file, request, "application/octet-stream")
+
+
+def _serve_byte_ranges(tile_file: Path, request: Request, content_type: str):
+    """The whole file, or the byte range the request asks for (HTTP 206)."""
     file_size = tile_file.stat().st_size
     base_headers = {
         "Accept-Ranges": "bytes",
-        "Content-Type": "application/vnd.pmtiles",
+        "Content-Type": content_type,
         "Cache-Control": "public, max-age=86400",
+        "Access-Control-Allow-Origin": "*",
     }
 
     if request.method == "HEAD":

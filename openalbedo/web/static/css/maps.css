@@ -58,6 +58,15 @@
 .mp-chip { height: 32px; padding: 0 12px; border: 1px solid var(--rule-2, #ddd); border-radius: 16px; background: #fff; font: 500 13px var(--f-sans); color: var(--ink); cursor: pointer; }
 .mp-chip:hover { background: var(--paper-2); }
 .mp-chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.mp-chip-main { background: #1252cf; border-color: #1252cf; color: #fff; }
+.mp-chip-main:hover { background: #0e45ad; }
+.mp-dir { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule, #eee); }
+.mp-dir[hidden] { display: none; }
+.mp-dir-ends { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink); }
+.mp-dir-ends span { display: inline-block; width: 44px; color: var(--mute); }
+.mp-dir-sum { margin: 12px 0 0; font-size: 15px; color: var(--ink); }
+.mp-dir-sum b { font-size: 20px; font-weight: 600; color: #127a3a; }
+.mp-dir .mp-link { margin-left: auto; }
 .mp-card-list { margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--rule, #eee); }
 .mp-card-list[hidden] { display: none; }
 .mp-card-list li { border-bottom: 1px solid var(--rule, #eee); }

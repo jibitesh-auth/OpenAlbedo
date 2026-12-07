@@ -49,6 +49,8 @@ def _validate_artifact(local_path: Path) -> None:
         magic = f.read(7)
     if local_path.suffix == ".pmtiles" and not magic.startswith(b"PMTiles"):
         raise ValueError(f"Invalid PMTiles header in {local_path} (got {magic!r})")
+    if local_path.name.startswith("openalbedo-roads-") and magic != b"OAROADS":
+        raise ValueError(f"Invalid road network header in {local_path} (got {magic!r})")
     if local_path.suffix == ".gz" and not magic.startswith(b"\x1f\x8b"):
         raise ValueError(f"Invalid gzip header in {local_path} (got {magic[:2]!r})")
 

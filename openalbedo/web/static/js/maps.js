@@ -211,5 +211,116 @@
     } catch (_) { note("No connection. Try again."); }
   }));
 
+  /* directions: worked out on this device from the region's road file, no server */
+  const dir = $("[data-mp-dir]"), dirA = $("[data-mp-dir-a]"), dirB = $("[data-mp-dir-b]");
+  const dirSum = $("[data-mp-dir-sum]"), dirSteps = $("[data-mp-dir-steps]");
+  const ROUTE = "mp-route";
+  const roadFiles = new Map();          // url -> OpenAlbedoRouting road file, kept for the next route
+  let from = null, to = null, mode = "car", routeData = null, routeRun = 0;
+  const startPin = new maplibregl.Marker({ color: "#127a3a", scale: 0.8 });
+  const endPin = new maplibregl.Marker({ color: "#d4351c", scale: 0.8 });
+  const nameOf = (p) => p.title || (p.where && p.where.text) || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
+  const duration = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+
+  function drawRoute() {
+    if (!routeData) return;
+    if (!map.getSource(ROUTE)) map.addSource(ROUTE, { type: "geojson", data: routeData });
+    else map.getSource(ROUTE).setData(routeData);
+    if (!map.getLayer(ROUTE + "-casing")) {
+      map.addLayer({ id: ROUTE + "-casing", type: "line", source: ROUTE, layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#0b3d91", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 5, 16, 11] } });
+      map.addLayer({ id: ROUTE, type: "line", source: ROUTE, layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#3b82f6", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 3, 16, 7] } });
+    }
+  }
+  function clearRoute() {
+    routeData = null; routeRun++;
+    [ROUTE, ROUTE + "-casing"].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
+    if (map.getSource(ROUTE)) map.removeSource(ROUTE);
+    dirSum.textContent = ""; dirSteps.hidden = true; dirSteps.replaceChildren();
+  }
+  // Region layers and satellite imagery are added as the map moves; keep the route on top of them.
+  map.on("idle", () => {
+    if (!routeData) return;
+    if (!map.getLayer(ROUTE)) { drawRoute(); return; }
+    const layers = map.getStyle().layers;
+    if (layers[layers.length - 1].id !== ROUTE) { map.moveLayer(ROUTE + "-casing"); map.moveLayer(ROUTE); }
+  });
+
+  async function roadsFor(a, b) {
+    const at = async (p) => {
+      const res = await fetch(`/api/v1/map/regions/at?lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}`);
+      return res.ok ? (await res.json()).regions || [] : [];
+    };
+    const [ra, rb] = await Promise.all([at(a), at(b)]);
+    const ids = new Set(rb.map((r) => r.id));
+    const both = ra.filter((r) => r.roads_url && ids.has(r.id));
+    if (!both.length) return null;
+    const url = both[0].roads_url;
+    if (!roadFiles.has(url)) roadFiles.set(url, OpenAlbedoRouting.open(url));
+    return roadFiles.get(url);
+  }
+
+  async function findRoute() {
+    dir.hidden = false;
+    dirA.textContent = from ? nameOf(from) : "Your location";
+    dirB.textContent = to ? nameOf(to) : "Tap the map, then Directions";
+    if (from) startPin.setLngLat([from.lon, from.lat]).addTo(map); else startPin.remove();
+    if (to) endPin.setLngLat([to.lon, to.lat]).addTo(map); else endPin.remove();
+    clearRoute();
+    if (!from || !to) { dirSum.textContent = !from ? "Tap where you start, then Start here." : ""; return; }
+    const run = routeRun;
+    dirSum.textContent = "Finding the way…";
+    try {
+      const roads = await roadsFor(from, to);
+      if (run !== routeRun) return;
+      if (!roads) { dirSum.textContent = "Directions are not ready for this area yet."; return; }
+      const r = await roads.route(from, to, mode);
+      if (run !== routeRun) return;
+      routeData = { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: r.coordinates } };
+      drawRoute();
+      dirSum.replaceChildren();
+      const b = document.createElement("b"); b.textContent = duration(r.duration_s);
+      dirSum.append(b, ` · ${metres(r.distance_m)}`);
+      // Short pieces between two parts of the same road are folded into it.
+      const steps = [];
+      r.steps.filter((s) => s.distance_m >= 40).forEach((s) => {
+        const last = steps[steps.length - 1];
+        if (last && last.name === s.name) last.distance_m += s.distance_m; else steps.push({ ...s });
+      });
+      const rows = steps.map((s) => {
+        const li = document.createElement("li"); li.className = "mp-sug-note";
+        li.textContent = `${s.name || "Unnamed road"} · ${metres(s.distance_m)}`;
+        return li;
+      });
+      dirSteps.replaceChildren(...rows); dirSteps.hidden = !rows.length;
+      const bb = new maplibregl.LngLatBounds(r.coordinates[0], r.coordinates[0]);
+      r.coordinates.forEach((c) => bb.extend(c));
+      map.fitBounds(bb, { padding: { top: 80, bottom: 80, left: Math.min(420, window.innerWidth / 2), right: 80 }, maxZoom: 17 });
+    } catch (e) {
+      if (run === routeRun) dirSum.textContent = e.message || "No route found.";
+    }
+  }
+  const herePoint = () => ({ lat: here.lat, lon: here.lon, where: here.where, title: cardTitle.textContent !== "This place" ? cardTitle.textContent : null });
+  $("[data-mp-dir-to]").addEventListener("click", () => {
+    if (!here) return;
+    to = herePoint();
+    if (from || !navigator.geolocation) { findRoute(); return; }
+    dirSum.textContent = "Finding your location…"; dir.hidden = false;
+    navigator.geolocation.getCurrentPosition(
+      (p) => { from = { lat: p.coords.latitude, lon: p.coords.longitude, title: "Your location" }; findRoute(); },
+      () => { from = null; findRoute(); },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 });
+  });
+  $("[data-mp-dir-from]").addEventListener("click", () => { if (here) { from = herePoint(); findRoute(); } });
+  dir.querySelectorAll("[data-mp-mode]").forEach((b) => b.addEventListener("click", () => {
+    mode = b.dataset.mpMode;
+    dir.querySelectorAll("[data-mp-mode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    findRoute();
+  }));
+  $("[data-mp-dir-clear]").addEventListener("click", () => {
+    from = to = null; clearRoute(); startPin.remove(); endPin.remove(); dir.hidden = true;
+  });
+
   q.addEventListener("keydown", (e) => { if (e.key === "Enter") { const b = list.querySelector("button"); if (b) b.click(); } if (e.key === "Escape") list.hidden = true; });
 })();
