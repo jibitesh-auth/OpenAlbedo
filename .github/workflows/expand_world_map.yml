@@ -11,10 +11,10 @@ name: Build OpenAlbedo Maps
 # Buildings: a second file per region, openalbedo-buildings-<slug>.pmtiles, from Overture Maps
 # (OpenStreetMap joined with Microsoft and Google Open Buildings). Every day the regions with a
 # base map but no buildings file go first, then files older than 30 days (Overture releases
-# monthly). 20 a day; set buildings_batch to 0 to skip. single-region builds every file.
+# monthly). 40 a day; set buildings_batch to 0 to skip. single-region builds every file.
 #
 # Roads: openalbedo-roads-<slug>.bin, the road network for directions worked out on the user's
-# own device. Missing first, then files older than 14 days. 20 a day; set roads_batch to 0 to skip.
+# own device. Missing first, then files older than 14 days. 40 a day; set roads_batch to 0 to skip.
 #
 # Needs the repository secrets HF_TOKEN (or HF_TOKEN_ANKITA) and HF_DATASET_REPO.
 # Free: the repository is public, so GitHub Actions minutes cost nothing.
