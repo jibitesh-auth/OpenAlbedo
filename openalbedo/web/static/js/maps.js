@@ -51,6 +51,73 @@
     await map.openalbedo.setTheme(next);
   });
 
+  /* 3D: tilt the map; buildings stand up from zoom 15 */
+  $("[data-mp-3d]").addEventListener("click", (e) => {
+    const on = map.getPitch() < 10;
+    e.currentTarget.setAttribute("aria-pressed", String(on));
+    map.easeTo(on ? { pitch: 60, zoom: Math.max(map.getZoom(), 16.5) } : { pitch: 0, bearing: 0 });
+  });
+  map.on("pitchend", () => $("[data-mp-3d]").setAttribute("aria-pressed", String(map.getPitch() >= 10)));
+
+  /* offline: maps-sw.js keeps what is read; Save offline reads every tile of the view now */
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/maps-sw.js", { scope: "/maps" }).catch(() => {});
+  const MAX_SAVE = 2500;
+  const tileXY = (lon, lat, z) => {
+    const n = 2 ** z, r = (Math.max(-85.05, Math.min(85.05, lat)) * Math.PI) / 180;
+    return [Math.floor(((lon + 180) / 360) * n), Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n)];
+  };
+  function tilesIn(b, z0, z1) {
+    const out = [];
+    for (let z = z0; z <= z1; z++) {
+      const [x0, y0] = tileXY(b.getWest(), b.getNorth(), z), [x1, y1] = tileXY(b.getEast(), b.getSouth(), z);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push([z, x, y]);
+    }
+    return out;
+  }
+  const saveBtn = $("[data-mp-save]");
+  saveBtn.addEventListener("click", async () => {
+    if (!navigator.serviceWorker || !navigator.serviceWorker.controller) {
+      status.textContent = "Saving needs this page to be opened once more. Reload, then try again."; return;
+    }
+    if (map.getZoom() < 10) { status.textContent = "Zoom in to a city or smaller to save it."; return; }
+    const b = map.getBounds(), c = map.getCenter();
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/v1/map/regions/at?lat=${c.lat.toFixed(5)}&lon=${c.lng.toFixed(5)}`);
+      const r = ((await res.json()).regions || [])[0];
+      if (!r) { status.textContent = "There is no map here to save yet."; return; }
+      const abs = (u) => new URL(u, location.href).href;
+      const jobs = tilesIn(b, Math.max(0, Math.floor(map.getZoom()) - 1), r.maxzoom || 14).map((t) => [abs(r.url), t]);
+      if (r.buildings_url) tilesIn(b, 13, 15).forEach((t) => jobs.push([abs(r.buildings_url), t]));
+      if (jobs.length > MAX_SAVE) { status.textContent = "This view is too big to save. Zoom in a little."; return; }
+      const files = new Map();
+      let done = 0;
+      const next = async () => {
+        while (jobs.length) {
+          const [url, [z, x, y]] = jobs.pop();
+          if (!files.has(url)) files.set(url, new pmtiles.PMTiles(url));
+          try { await files.get(url).getZxy(z, x, y); } catch (_) { /* a tile that is not there */ }
+          done++;
+          if (done % 25 === 0) status.textContent = `Saving the map for offline use… ${done} pieces`;
+        }
+      };
+      await Promise.all([next(), next(), next(), next(), next(), next()]);
+      // The road squares of the view, for directions without a connection.
+      if (r.roads_url) {
+        const roads = OpenAlbedoRouting.open(abs(r.roads_url));
+        const idx = await roads.ready();
+        const d = idx.cell_deg;
+        // The squares of the view and one ring around them: a route often runs a little outside.
+        for (let ix = Math.floor(b.getWest() / d) - 1; ix <= Math.floor(b.getEast() / d) + 1; ix++) {
+          for (let iy = Math.floor(b.getSouth() / d) - 1; iy <= Math.floor(b.getNorth() / d) + 1; iy++) await roads.square(`${ix}_${iy}`);
+        }
+      }
+      status.textContent = `Saved. This area${r.roads_url ? " and its directions" : ""} now work without a connection.`;
+    } catch (_) {
+      status.textContent = "Saving stopped. Check your connection and try again.";
+    } finally { saveBtn.disabled = false; }
+  });
+
   /* search */
   const q = $("[data-mp-q]"), list = $("[data-mp-sugs]");
   const fix = $("[data-mp-fix]"), fixStatus = $("[data-mp-fix-status]");

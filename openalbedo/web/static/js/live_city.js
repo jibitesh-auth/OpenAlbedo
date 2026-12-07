@@ -26,7 +26,7 @@
 
     const style = await fetch(`/api/v1/map/style.json?lon=${lon}&lat=${lat}&theme=dark`, { cache: "no-cache" }).then((r) => r.json());
     if (!style.sources || !style.sources.openalbedo) return;
-    style.layers = style.layers.filter((l) => l.id !== "openalbedo-building");
+    style.layers = style.layers.filter((l) => l.id !== "openalbedo-building" && l.id !== "openalbedo-building-3d");
     if (satellite) {
       // Real ground from the air, with only labels from our map on top.
       style.sources.esri = ESRI;

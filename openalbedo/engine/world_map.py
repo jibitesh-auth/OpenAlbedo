@@ -310,6 +310,14 @@ def regions_at(manifest: Dict[str, Any], lon: float, lat: float) -> List[Dict[st
 SPRITE = "https://tiles.openfreemap.org/sprites/ofm_f384/ofm"
 
 
+# Building height in metres: Overture's height, or 3 m a floor, or OpenMapTiles' render_height, or 6 m.
+BUILDING_HEIGHT = ["case",
+                   ["has", "height"], ["to-number", ["get", "height"], 6],
+                   ["has", "num_floors"], ["*", 3, ["to-number", ["get", "num_floors"], 2]],
+                   ["has", "render_height"], ["to-number", ["get", "render_height"], 6],
+                   6]
+
+
 def style_layers(source: str, theme: str = "light", buildings_source: Optional[str] = None) -> List[Dict[str, Any]]:
     """OpenMapTiles-schema layers for one archive source (used by the style and the web page).
 
@@ -317,6 +325,8 @@ def style_layers(source: str, theme: str = "light", buildings_source: Optional[s
     from zoom 13; the base map's own, sparser OpenStreetMap buildings are not drawn.
     """
     dark = theme == "dark"
+    bsrc = ({"source": buildings_source, "source-layer": BUILDINGS_LAYER} if buildings_source
+            else {"source": source, "source-layer": "building"})
     # Light is a full-colour general map. Dark is neutral grey, for heat overlays and night use.
     c = {
         "water": "#1b2a36" if dark else "#9ccff2",
@@ -378,10 +388,16 @@ def style_layers(source: str, theme: str = "light", buildings_source: Optional[s
         {"id": pre + "water", "type": "fill", "source": s, "source-layer": "water", "paint": {"fill-color": c["water"]}},
         {"id": pre + "waterway", "type": "line", "source": s, "source-layer": "waterway", "minzoom": 8,
          "paint": {"line-color": c["water"], "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.5, 16, 3]}},
-        {"id": pre + "building", "type": "fill", "minzoom": 13,
-         **({"source": buildings_source, "source-layer": BUILDINGS_LAYER} if buildings_source
-            else {"source": s, "source-layer": "building"}),
+        {"id": pre + "building", "type": "fill", "minzoom": 13, "maxzoom": 15,
+         **bsrc,
          "paint": {"fill-color": c["building"], "fill-outline-color": c["building_line"]}},
+        # From zoom 15 buildings stand up to their height (flat seen from above, 3D when the map
+        # is tilted): the height in metres, else 3 m a floor, else 6 m.
+        {"id": pre + "building-3d", "type": "fill-extrusion", "minzoom": 15,
+         **bsrc,
+         "paint": {"fill-extrusion-color": c["building"],
+                   "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 15, 0, 16, BUILDING_HEIGHT],
+                   "fill-extrusion-opacity": 0.85}},
         {"id": pre + "road-case", "type": "line", "source": s, "source-layer": "transportation", "minzoom": 6, "filter": major,
          "layout": {"line-cap": "round", "line-join": "round"},
          "paint": {"line-color": c["road_major_case"], "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 6, 1, 18, 22]}},

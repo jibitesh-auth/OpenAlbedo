@@ -12,8 +12,8 @@
 .mp-sugs button:hover, .mp-sugs button:focus { background: var(--paper-2); outline: none; }
 .mp-sugs small { color: var(--mute); font-size: 13px; }
 
-.mp-actions { display: flex; gap: 8px; margin-top: 10px; }
-.mp-btn { height: 34px; padding: 0 14px; border: 0; border-radius: 17px; background: #fff; font: 500 13.5px var(--f-sans); color: var(--ink); cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .06); }
+.mp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mp-btn { height: 34px; padding: 0 14px; border: 0; border-radius: 17px; background: #fff; font: 500 13.5px var(--f-sans); color: var(--ink); cursor: pointer; white-space: nowrap; box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .06); }
 .mp-btn:hover { background: var(--paper-2); }
 .mp-btn[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .mp-btn-link { display: inline-flex; align-items: center; text-decoration: none; }

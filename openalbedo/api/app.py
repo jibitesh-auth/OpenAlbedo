@@ -834,6 +834,13 @@ def favicon():
                         media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
 
 
+@app.get("/maps-sw.js", include_in_schema=False)
+def maps_service_worker():
+    """The offline helper for the /maps page (served from the root so it may look after /maps)."""
+    return FileResponse(PROJECT_ROOT / "openalbedo" / "web" / "static" / "js" / "maps-sw.js",
+                        media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/maps", response_class=HTMLResponse, tags=["Public Website"])
 def maps_page(request: Request):
     m = world_map.get_manifest()

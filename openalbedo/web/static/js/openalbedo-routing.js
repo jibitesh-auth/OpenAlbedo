@@ -74,7 +74,10 @@
   }
 
   class Roads {
-    constructor(url) { this.url = url; this.squares = new Map(); this.loading = new Map(); this.index = null; }
+    constructor(url) {
+      this.url = url; this.squares = new Map(); this.loading = new Map(); this.index = null;
+      this.minReach = 300;   // a node that reaches fewer nodes than this is on a road cut off from the rest
+    }
 
     async ready() {
       if (this.index) return this.index;
@@ -119,6 +122,12 @@
 
     async nodeSquare(id) { return this.square(this.squareOfNode(id).key); }
 
+    /* The node's square, or null when it cannot be read (no connection and not saved): the
+       search then treats that square as a dead end and finds a way through what it has. */
+    async nodeSquareOrNull(id) {
+      try { return await this.nodeSquare(id); } catch (_) { this.loading.delete(this.squareOfNode(id).key); return null; }
+    }
+
     /* The nearest node to a point with a road the mode may use. */
     async snap(lat, lon, bit) {
       await this.ready();
@@ -128,19 +137,45 @@
       const near = 0.02, fx = lon / d - ix, fy = lat / d - iy, m = near / d;
       const xs = [0].concat(fx < m ? [-1] : [], fx > 1 - m ? [1] : []);
       const ys = [0].concat(fy < m ? [-1] : [], fy > 1 - m ? [1] : []);
-      let best = null;
+      const near8 = [];                     // the 8 nearest usable nodes, nearest first
       for (const dx of xs) for (const dy of ys) {
-        const s = await this.square(`${ix + dx}_${iy + dy}`);
+        let s = null;
+        try { s = await this.square(`${ix + dx}_${iy + dy}`); } catch (_) { this.loading.delete(`${ix + dx}_${iy + dy}`); }
         if (!s) continue;
         for (let i = 0; i < s.n; i++) {
           let ok = false;
           for (let e = s.firstEdge[i]; e < s.firstEdge[i + 1]; e++) if (s.modes[e] & bit) { ok = true; break; }
           if (!ok) continue;
           const dist = metres(lat, lon, s.lat[i] / 1e6, s.lon[i] / 1e6);
-          if (!best || dist < best.dist) best = { id: s.first + i, dist, lat: s.lat[i] / 1e6, lon: s.lon[i] / 1e6 };
+          if (near8.length === 8 && dist >= near8[7].dist) continue;
+          near8.push({ id: s.first + i, dist, lat: s.lat[i] / 1e6, lon: s.lon[i] / 1e6 });
+          near8.sort((p, q) => p.dist - q.dist);
+          if (near8.length > 8) near8.pop();
         }
       }
-      return best;
+      // Skip a road cut off from the rest (a closed compound, a broken bit of map): the nearest
+      // node that leads somewhere wins.
+      for (const c of near8) if (await this.leadsSomewhere(c.id)) return c;
+      return near8[0] || null;
+    }
+
+    /* True when at least `enough` nodes can be reached from this one by any way of travel. Any
+       mode, so that the far end of a one-way street does not look cut off: a closed compound is
+       cut off for everyone. */
+    async leadsSomewhere(start, enough = this.minReach) {
+      const seen = new Set([start]), todo = [start];
+      while (todo.length) {
+        const u = todo.pop();
+        const s = await this.nodeSquareOrNull(u);
+        if (!s) return true;                  // runs into a square not loaded: assume it goes on
+        const i = u - s.first;
+        for (let e = s.firstEdge[i]; e < s.firstEdge[i + 1]; e++) {
+          if (!s.modes[e] || seen.has(s.to[e])) continue;
+          seen.add(s.to[e]); todo.push(s.to[e]);
+          if (seen.size >= enough) return true;
+        }
+      }
+      return false;
     }
 
     /* A route between two points: { distance_m, duration_s, coordinates, steps } or throws. */
@@ -166,7 +201,8 @@
         if (u === b.id) break;
         done.add(u);
         if (++visits > maxVisits) throw new Error("This route is too long to work out on this device yet.");
-        const s = await this.nodeSquare(u);
+        const s = await this.nodeSquareOrNull(u);
+        if (!s) continue;
         const i = u - s.first;
         for (let e = s.firstEdge[i]; e < s.firstEdge[i + 1]; e++) {
           if (!(s.modes[e] & bit)) continue;
@@ -178,7 +214,7 @@
           prev.set(v, [u, s.key, e]);
           let c = coord.get(v);
           if (!c) {
-            const vs = await this.nodeSquare(v);
+            const vs = await this.nodeSquareOrNull(v);
             if (!vs) continue;
             c = [vs.lat[v - vs.first] / 1e6, vs.lon[v - vs.first] / 1e6];
             coord.set(v, c);

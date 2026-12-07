@@ -26,7 +26,7 @@ from openalbedo.engine import world_map  # noqa: E402
 #                     |                 | NH 16, one way north
 #                     4 ----------------5
 #              (Park Walk, foot)   (unnamed)
-P = {1: (20.29, 85.745), 10: (20.291, 85.752), 2: (20.29, 85.76), 3: (20.29, 85.775), 4: (20.30, 85.76), 5: (20.30, 85.775)}
+P = {6: (20.2905, 85.7452), 7: (20.2908, 85.7458), 1: (20.29, 85.745), 10: (20.291, 85.752), 2: (20.29, 85.76), 3: (20.29, 85.775), 4: (20.30, 85.76), 5: (20.30, 85.775)}
 
 
 def _ways():
@@ -36,6 +36,7 @@ def _ways():
     w.add({"highway": "primary", "ref": "NH 16", "oneway": "yes"}, node(3, 5))
     w.add({"highway": "footway", "name": "Park Walk"}, node(2, 4))
     w.add({"highway": "residential"}, node(4, 5))
+    w.add({"highway": "service", "name": "Compound Lane"}, node(6, 7))  # cut off from the rest
     w.add({"highway": "building"}, node(1, 2))             # not a road
     w.add({"highway": "service", "access": "private"}, node(1, 3))  # nobody may use it
     return w
@@ -106,15 +107,16 @@ def test_file_names():
 
 def test_junctions_become_nodes_and_shape_points_stay_in_the_line(roads_file):
     index, squares = _read(roads_file)
-    assert index["nodes"] == 5 and index["edges"] == 10
+    assert index["nodes"] == 7 and index["edges"] == 12
     assert index["region"] == "asia-india-test" and index["cell_deg"] == 0.25
     assert "OpenStreetMap" in index["source"]
     assert set(index["cells"]) == {"342_81", "343_81"}               # node 1 is west of 85.75
     west, east = squares["342_81"], squares["343_81"]
-    assert west["first"] == 0 and west["n"] == 1 and east["first"] == 1 and east["n"] == 4
+    assert west["first"] == 0 and west["n"] == 3 and east["first"] == 3 and east["n"] == 4
     assert (west["lat"][0], west["lon"][0]) == (20290000, 85745000)
     # Node 1's only edge runs east along Main Road through the shape point.
-    assert west["m"] == 1 and west["names"][west["name"][0]] == "Main Road"
+    assert west["first_edge"][1] - west["first_edge"][0] == 1
+    assert west["names"][west["name"][0]] == "Main Road"
     pts = west["points"].reshape(-1, 2).tolist()
     assert pts == [[20291000, 85752000]]
     assert 1500 < west["length_dm"][0] / 10 < 1700
@@ -130,7 +132,7 @@ def test_one_way_roads_and_footways_carry_the_right_modes(roads_file):
     assert sorted(by_name["NH 16"]) == [rg.FOOT, rg.CAR | rg.BIKE | rg.FOOT]
     assert by_name["Park Walk"] == [rg.FOOT, rg.FOOT]
     assert sorted(by_name[None]) == [7, 7]
-    assert sum(sq["m"] for sq in squares.values()) == 10
+    assert sum(sq["m"] for sq in squares.values()) == 12
 
 
 def test_name_and_number_together():
@@ -161,12 +163,15 @@ globalThis.fetch = async (url, opts) => {
 require(process.argv[3]);
 (async () => {
   const roads = OpenAlbedoRouting.open("roads.bin");
+  roads.minReach = 3;
   const out = {};
   out.car = await roads.route({ lat: 20.2901, lon: 85.7449 }, { lat: 20.3, lon: 85.775 }, "car");
   try { await roads.route({ lat: 20.3, lon: 85.775 }, { lat: 20.29, lon: 85.745 }, "car"); out.back = "found"; }
   catch (e) { out.back = e.message; }
   out.foot = await roads.route({ lat: 20.29, lon: 85.745 }, { lat: 20.3, lon: 85.76 }, "walk");
   out.reads = reads;
+  // Nearest to Compound Lane, which leads nowhere: the route starts from Main Road instead.
+  out.island = await roads.route({ lat: 20.2906, lon: 85.7455 }, { lat: 20.3, lon: 85.775 }, "car");
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """, encoding="utf-8")
@@ -183,6 +188,7 @@ require(process.argv[3]);
     assert out["back"] == "No route found between these points."   # NH 16 is one way; the walk is foot only
     assert [s["name"] for s in out["foot"]["steps"]] == ["Main Road", "Park Walk"]
     assert out["reads"] == 4                                         # header, index, two squares
+    assert out["island"]["steps"][0]["name"] == "Main Road"
 
 
 # ------------------------------------------------------------------ publishing, planning, serving
@@ -250,3 +256,30 @@ def test_road_files_are_served_by_byte_range(tmp_path, monkeypatch, roads_file):
 def test_maps_page_offers_directions():
     html = (ROOT / "openalbedo/web/templates/public/maps.html").read_text(encoding="utf-8")
     assert "openalbedo-routing.js" in html and "data-mp-dir-to" in html and 'data-mp-mode="foot"' in html
+
+
+# ------------------------------------------------------------------ 3D and offline
+
+def test_buildings_stand_up_from_zoom_15():
+    layers = {l["id"]: l for l in world_map.style_layers("src", "light", "src-b")}
+    flat, tall = layers["src-building"], layers["src-building-3d"]
+    assert flat["type"] == "fill" and flat["maxzoom"] == 15
+    assert tall["type"] == "fill-extrusion" and tall["minzoom"] == 15
+    assert tall["source"] == "src-b" and tall["source-layer"] == "buildings"
+    height = json.dumps(tall["paint"]["fill-extrusion-height"])
+    assert '"height"' in height and '"num_floors"' in height and '"render_height"' in height
+    assert layers["src-building"]["source"] == "src-b"
+    plain = {l["id"]: l for l in world_map.style_layers("src", "dark")}
+    assert plain["src-building-3d"]["source"] == "src" and plain["src-building-3d"]["source-layer"] == "building"
+
+
+def test_the_offline_helper_is_served_for_the_maps_page():
+    from fastapi.testclient import TestClient
+    app_module = importlib.import_module("openalbedo.api.app")
+    res = TestClient(app_module.app).get("/maps-sw.js")
+    assert res.status_code == 200 and "javascript" in res.headers["content-type"]
+    assert "openalbedo-map-v1" in res.text and "206" in res.text
+    js = (ROOT / "openalbedo/web/static/js/maps.js").read_text(encoding="utf-8")
+    assert 'register("/maps-sw.js", { scope: "/maps" })' in js and "getZxy" in js
+    html = (ROOT / "openalbedo/web/templates/public/maps.html").read_text(encoding="utf-8")
+    assert "data-mp-3d" in html and "data-mp-save" in html
