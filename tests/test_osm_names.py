@@ -31,7 +31,7 @@ OSM = """<?xml version='1.0' encoding='UTF-8'?>
   <way id="100" version="1">
     <nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="2"/>
     <tag k="amenity" v="university"/><tag k="name" v="Institute of Technical Education and Research"/>
-    <tag k="short_name" v="ITER"/>
+    <tag k="short_name" v="ITER"/><tag k="wikidata" v="Q6040513"/>
   </way>
   <way id="101" version="1">
     <nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="9"/><nd ref="6"/>
@@ -65,6 +65,17 @@ def test_named_places_are_kept_and_the_rest_left_out(names_db):
     assert campus[1] == "amenity=university"
     assert abs(campus[4] - 20.253) < 0.002 and abs(campus[5] - 85.798) < 0.002   # middle of its outline
     assert "iter" in campus[6].split()                                            # short name searchable
+    assert campus[8] == "Q6040513" and names["C Block"][8] == ""                  # linked to Wikidata
+
+
+def test_the_wikidata_link_is_kept_and_looked_up_fast(names_db):
+    import sqlite3
+
+    folder, _, _ = names_db
+    c = sqlite3.connect(folder / "places_osm_test.db")
+    assert c.execute("SELECT name FROM places WHERE wikidata = 'Q6040513'").fetchone()[0].startswith("Institute")
+    plan = " ".join(str(r) for r in c.execute("EXPLAIN QUERY PLAN SELECT * FROM places WHERE wikidata = 'Q1'"))
+    assert "places_wikidata" in plan
 
 
 def test_search_finds_neighbourhoods_and_blocks(names_db):
