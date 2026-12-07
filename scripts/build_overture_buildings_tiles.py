@@ -137,7 +137,9 @@ def tippecanoe_command(out: Path, name: str, description: str, tippecanoe: str =
     """Footprints from standard input into one .pmtiles file."""
     cmd = shlex.split(tippecanoe)
     in_wsl = cmd[0].lower() in ("wsl", "wsl.exe")
-    out_arg = to_wsl_path(out.resolve()) if in_wsl else str(out)
+    # A Windows path such as D:/x is already absolute; resolve() would prefix it on Linux.
+    absolute = str(out)[1:2] == ":" or out.is_absolute()
+    out_arg = to_wsl_path(out if absolute else out.resolve()) if in_wsl else str(out)
     # Temporary files go where TMPDIR points (the runner's largest disk).
     temp = [] if in_wsl else ["-t", tempfile.gettempdir()]
     return cmd + temp + [
