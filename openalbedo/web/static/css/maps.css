@@ -67,7 +67,7 @@
 .mp-dir-sum { margin: 12px 0 0; font-size: 15px; color: var(--ink); }
 .mp-dir-sum b { font-size: 20px; font-weight: 600; color: #127a3a; }
 .mp-dir .mp-link { margin-left: auto; }
-.mp-help { bottom: 104px; background: #1252cf; color: #fff; }
+.mp-help { bottom: 148px; background: #1252cf; color: #fff; }
 .mp-help:hover { background: #0e45ad; }
 .mp-game-score { margin: 14px 0 0; font-size: 13px; color: var(--mute); }
 .mp-game-score span:first-child { font-weight: 600; color: var(--ink); }

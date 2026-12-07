@@ -30,6 +30,7 @@ import argparse
 import io
 import json
 import os
+import random
 import shlex
 import shutil
 import struct
@@ -206,20 +207,27 @@ def feature_lines(batches: Iterable[Any], outline: Optional[Dict[str, Any]] = No
                 yield feature_line(g, h, f)
 
 
+def _patiently(what: str, fn, attempts: int = 6):
+    """Calls fn until it works. Overture's catalogue answers "Too Many Requests" when many
+    jobs start at once, and one dropped connection fails a read; both pass if we wait."""
+    for attempt in range(1, attempts + 1):
+        try:
+            out = fn()
+            if out is not None:
+                return out
+            print(f"  {what}: no answer; attempt {attempt} of {attempts}", flush=True)
+        except Exception as exc:  # the library wraps HTTP 429 and network errors in plain Exception
+            print(f"  {what} failed ({exc}); attempt {attempt} of {attempts}", flush=True)
+        if attempt < attempts:
+            time.sleep(min(300, 20 * 2 ** (attempt - 1)) + random.uniform(0, 15))
+    raise SystemExit(f"{what} did not work after {attempts} tries. The next run tries again.")
+
+
 def overture_batches(bbox: BBox, release: Optional[str] = None):
     from overturemaps import core
 
-    # Opening the dataset reads hundreds of file headers from cloud storage; one dropped
-    # connection fails it, so try a few times.
-    for attempt in range(1, 5):
-        try:
-            reader = core.record_batch_reader("building", bbox, release=release)
-            if reader is not None:
-                return reader
-        except OSError as exc:
-            print(f"  opening Overture failed ({exc}); attempt {attempt} of 4", flush=True)
-        time.sleep(20 * attempt)
-    raise SystemExit("Overture could not be read for this area. Try again later.")
+    # Opening the dataset reads hundreds of file headers from cloud storage.
+    return _patiently("opening Overture", lambda: core.record_batch_reader("building", bbox, release=release))
 
 
 def write_lines(lines: Iterable[str], sink: IO[str]) -> int:
@@ -237,7 +245,7 @@ def build(slug: str, bbox: BBox, outline: Optional[Dict[str, Any]], out_dir: Pat
     """Returns (the .pmtiles path, or None when only GeoJSON was asked for or there are no buildings; count)."""
     from overturemaps import core
 
-    release = release or core.get_latest_release()
+    release = release or _patiently("finding Overture's latest release", core.get_latest_release)
     out = Path(out_dir) / buildings_file_name(slug)
     started = time.time()
     print(f"{slug}: reading Overture {release} buildings in {bbox}", flush=True)

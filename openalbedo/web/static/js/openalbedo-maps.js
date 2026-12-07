@@ -31,7 +31,7 @@
   const MIN_Z = 5, MAX_LOADED = 8, MAX_IN_VIEW = 4;
   const CREDIT = "OpenAlbedo Maps · © OpenStreetMap contributors";
   const CREDIT_BUILDINGS = "Overture Maps Foundation";
-  const VERSION = "1.2.0"; // also busts cached layer lists when the map style changes
+  const VERSION = "1.3.0"; // also busts cached layer lists when the map style changes
   let protocolAdded = false;
 
   function ensureProtocol() {
@@ -41,9 +41,11 @@
     protocolAdded = true;
   }
 
-  const area = (r) => (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]);
-  const intersects = (r, b) => !(r.bounds[2] < b.getWest() || r.bounds[0] > b.getEast() || r.bounds[3] < b.getSouth() || r.bounds[1] > b.getNorth());
-  const contains = (r, lon, lat) => r.bounds[0] <= lon && lon <= r.bounds[2] && r.bounds[1] <= lat && lat <= r.bounds[3];
+  // A region that crosses the 180th meridian comes with one box per part ("boxes").
+  const boxesOf = (r) => r.boxes || [r.bounds];
+  const area = (r) => boxesOf(r).reduce((s, x) => s + (x[2] - x[0]) * (x[3] - x[1]), 0);
+  const intersects = (r, b) => boxesOf(r).some((x) => !(x[2] < b.getWest() || x[0] > b.getEast() || x[3] < b.getSouth() || x[1] > b.getNorth()));
+  const contains = (r, lon, lat) => boxesOf(r).some((x) => x[0] <= lon && lon <= x[2] && x[1] <= lat && lat <= x[3]);
 
   function attach(map, options) {
     ensureProtocol();
@@ -125,7 +127,7 @@
       if (!regions.length) return;
       const z = map.getZoom(), b = map.getBounds(), c = map.getCenter();
       if (z < MIN_Z) { setBaseHidden(false); say("Search a place or zoom in"); return; }
-      const inView = regions.filter((r) => r.bounds[2] - r.bounds[0] < 300 && intersects(r, b))
+      const inView = regions.filter((r) => (r.boxes || r.bounds[2] - r.bounds[0] < 300) && intersects(r, b))
         .sort((x, y) => area(x) - area(y)).slice(0, MAX_IN_VIEW);
       for (const r of inView) await addRegion(r);
       if (loaded.size > MAX_LOADED) {

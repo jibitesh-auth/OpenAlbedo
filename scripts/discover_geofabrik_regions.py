@@ -51,6 +51,7 @@ BUNDLES = {
     "europe/alps", "europe/britain-and-ireland", "europe/dach", "asia/sea",
     "north-america/us-midwest", "north-america/us-northeast", "north-america/us-pacific",
     "north-america/us-south", "north-america/us-west",
+    "africa/south-africa",  # inside africa/south-africa-and-lesotho
 }
 
 # Geofabrik drops some runners' IPv6; ask for IPv4 only.
