@@ -178,7 +178,7 @@
   /* search */
   const q = $("[data-mp-q]"), list = $("[data-mp-sugs]");
   const fix = $("[data-mp-fix]"), fixStatus = $("[data-mp-fix-status]");
-  let sAbort, sTimer;
+  let sAbort, sTimer, wantFirst = null, shownFor = "";
   const seen = new Map(); // answers already fetched: going back a letter is instant
   function openFixFor(name) {
     list.hidden = true;
@@ -197,8 +197,8 @@
       const sm = document.createElement("small"); sm.textContent = s.label || s.country || "";
       btn.append(b, sm);
       btn.addEventListener("click", () => {
-        list.hidden = true; q.value = b.textContent;
-        map.flyTo({ center: [+s.lon, +s.lat], zoom: 17 });
+        list.hidden = true; q.value = b.textContent; q.blur();
+        goTo(+s.lon, +s.lat, +s.zoom || 17);
         openCard(+s.lon, +s.lat, b.textContent);
       });
       li.append(btn); rows.push(li);
@@ -209,10 +209,20 @@
     add.addEventListener("click", () => openFixFor(text));
     li.append(add); rows.push(li);
     list.replaceChildren(...rows);
-    list.hidden = false;
+    list.hidden = false; shownFor = text;
+    // Enter was pressed before the answer came: take the first place now.
+    if (wantFirst && wantFirst === text) { wantFirst = null; const first = list.querySelector("button:not(.mp-sug-add)"); if (first) first.click(); }
+  }
+  // A city is shown whole, a shop up close. Far jumps go quickly instead of a long flight.
+  function goTo(lon, lat, zoom) {
+    const from = map.getCenter();
+    const km = 111 * Math.hypot(lat - from.lat, (lon - from.lng) * Math.cos(lat * Math.PI / 180));
+    if (km > 2000) map.flyTo({ center: [lon, lat], zoom, speed: 2.4, curve: 1.6, maxDuration: 2500, essential: true });
+    else map.flyTo({ center: [lon, lat], zoom, maxDuration: 2000, essential: true });
   }
   q.addEventListener("input", () => {
     clearTimeout(sTimer);
+    wantFirst = null;
     const text = q.value.trim();
     if (text.length < 2) { list.hidden = true; return; }
     const c = map.getCenter();
@@ -223,10 +233,17 @@
       try {
         const res = await fetch(`/api/v1/map/search?q=${encodeURIComponent(text)}&limit=6&lat=${c.lat}&lon=${c.lng}`, { signal: sAbort.signal });
         const body = await res.json();
+        if (!res.ok) throw new Error(body.detail || "search failed");
         seen.set(key, body);
         if (q.value.trim() === text) show(text, body);
-      } catch (_) { /* aborted */ }
-    }, 150);
+      } catch (err) {
+        if (err.name !== "AbortError" && q.value.trim() === text) {
+          const li = document.createElement("li"); li.className = "mp-sug-note";
+          li.textContent = "Search is not answering. Check your connection and try again.";
+          list.replaceChildren(li); list.hidden = false;
+        }
+      }
+    }, 120);
   });
   /* suggest an edit */
   $("[data-mp-fix-open]").addEventListener("click", () => { fix.hidden = false; fixStatus.textContent = ""; $("[data-mp-fix-kind]").focus(); });
@@ -455,5 +472,14 @@
     from = to = null; clearRoute(); startPin.remove(); endPin.remove(); dir.hidden = true;
   });
 
-  q.addEventListener("keydown", (e) => { if (e.key === "Enter") { const b = list.querySelector("button"); if (b) b.click(); } if (e.key === "Escape") list.hidden = true; });
+  q.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      // Only the answer for exactly what is typed now; an older list may still be showing.
+      const b = list.hidden || shownFor !== q.value.trim() ? null : list.querySelector("button:not(.mp-sug-add)");
+      if (b) b.click(); else wantFirst = q.value.trim();  // picked when the answer comes
+    }
+    if (e.key === "Escape") list.hidden = true;
+  });
+  q.addEventListener("focus", () => { if (q.value.trim().length >= 2 && list.children.length) list.hidden = false; });
 })();

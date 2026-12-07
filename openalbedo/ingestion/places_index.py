@@ -282,12 +282,26 @@ class PlacesIndex:
                     out.append({"name": name, "display_name": f"{name}, {addr}" if addr else name, "lat": plat,
                                 "lon": plon, "kind": kind, "category": cat, "confidence": conf,
                                 "source": "overture", "_km": km})
-            if len(out) >= limit:
+            if sum(1 for h in out if self._name_tier(h["name"], words) < 2) >= limit:
                 break
-        out.sort(key=lambda h: (h["_km"], -(h["confidence"] or 0)))
+        # Places whose own name matches come before places that only have the words in their
+        # address ("KIIT University" before a salon "near KIIT Road"), then the nearest first.
+        out.sort(key=lambda h: (self._name_tier(h["name"], words), h["_km"], -(h["confidence"] or 0)))
         for h in out:
             h.pop("_km", None)
         return out[:limit]
+
+    @staticmethod
+    def _name_tier(name: str, words: List[str]) -> int:
+        """0: the name starts with what was typed; 1: every word typed starts a word of the
+        name; 2: the words are only in the address."""
+        n = fold(name)
+        if n.startswith(" ".join(words)):
+            return 0
+        name_words = n.replace(",", " ").replace("-", " ").split()
+        if all(any(nw.startswith(w) for nw in name_words) for w in words):
+            return 1
+        return 2
 
 
 _index: Optional[PlacesIndex] = None

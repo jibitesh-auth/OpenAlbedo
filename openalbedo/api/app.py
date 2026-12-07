@@ -1746,17 +1746,41 @@ def map_place_search(
     code = _plus_code_place(q, lat, lon)
     if code is not None:
         return JSONResponse({"query": q, "places": [code]}, headers=_MAP_PUBLIC_HEADERS)
-    res = suggest_global_places(q=q, limit=limit, lat=lat, lon=lon, commercial_fallback=False)
+    # The map answers as you type: our own data at once, OpenStreetMap only if it is quick.
+    res = _suggest(q, limit, lat, lon, commercial_fallback=False, budget_s=1.2)
     note = res.get("note")
     places = [
         {"name": s.get("name"), "label": str(s.get("display_name") or s.get("name") or "").replace(" · OpenAlbedo Atlas", ""),
-         "lat": s.get("lat"), "lon": s.get("lon"), "country": s.get("country")}
+         "lat": s.get("lat"), "lon": s.get("lon"), "country": s.get("country"), "zoom": _zoom_for(s)}
         for s in res.get("suggestions", [])
     ]
     body: Dict[str, Any] = {"query": q, "places": places}
     if note:
         body["note"] = note
     return JSONResponse(body, headers=_MAP_PUBLIC_HEADERS)
+
+
+def _zoom_for(h: Dict[str, Any]) -> int:
+    """How close to show a search result: a country whole, a city at city size, a shop up close."""
+    code = str(h.get("feature_code") or "")
+    kind = str(h.get("kind") or "")
+    pop = float(h.get("population") or 0)
+    if code.startswith("PCL") or kind == "place=country":
+        return 5
+    if code == "ADM1" or kind == "place=state":
+        return 7
+    if code.startswith("ADM") or kind == "boundary=administrative":
+        return 9
+    if code in ("PPLC", "PPLA") or pop >= 500_000 or kind == "place=city":
+        return 11
+    if kind in ("place=town", "place=municipality") or (code.startswith("PPL") and pop >= 20_000):
+        return 13
+    if code.startswith("PPL"):
+        return 14
+    if kind in ("place=suburb", "place=quarter", "place=neighbourhood", "place=village", "place=borough",
+                "aeroway=aerodrome", "leisure=park", "amenity=university"):
+        return 15
+    return 17
 
 
 def _plus_code_place(q: str, lat: Optional[float], lon: Optional[float]) -> Optional[Dict[str, Any]]:
@@ -2134,6 +2158,56 @@ def create_community_place(payload: CommunityPlaceCreate, request: Request):
     )
 
 
+# OpenStreetMap names come from Photon, a free service run by others. It can be slow or
+# unreachable; a search must never wait on it for long. Each lookup runs in the background
+# and its answer is kept, so the next letter typed (or the same search again) has it.
+_PHOTON_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="photon")
+_PHOTON_LOCK = threading.Lock()
+_PHOTON_PENDING: Dict[Any, Any] = {}
+_PHOTON_DOWN_UNTIL = 0.0
+_PHOTON_SLOW_S = 5.0     # an empty answer this slow means Photon is not answering
+_PHOTON_REST_S = 300.0   # then searches go on without it for five minutes
+
+
+def _external_places(text: str, kwargs: Dict[str, Any], budget_s: float) -> Tuple[List[Dict[str, Any]], bool]:
+    """(OpenStreetMap places from Photon, whether that answer is complete), within budget_s."""
+    global _PHOTON_DOWN_UNTIL
+    key = ("photon", _fold(text), kwargs.get("limit"), kwargs.get("commercial_fallback", True),
+           None if kwargs.get("lat") is None else round(kwargs["lat"], 1),
+           None if kwargs.get("lon") is None else round(kwargs["lon"], 1))
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached, True
+    if time.monotonic() < _PHOTON_DOWN_UNTIL:
+        return [], False
+
+    def run() -> List[Dict[str, Any]]:
+        global _PHOTON_DOWN_UNTIL
+        started = time.monotonic()
+        try:
+            hits = get_osm_client().autocomplete_places(text, **kwargs)
+        except Exception:
+            hits = []
+        took = time.monotonic() - started
+        if hits or took < _PHOTON_SLOW_S:
+            _cache_set(key, hits)
+        else:
+            _PHOTON_DOWN_UNTIL = time.monotonic() + _PHOTON_REST_S
+            logger.warning("Photon did not answer in %.0f s; searching without it for %.0f s", took, _PHOTON_REST_S)
+        with _PHOTON_LOCK:
+            _PHOTON_PENDING.pop(key, None)
+        return hits
+
+    with _PHOTON_LOCK:
+        fut = _PHOTON_PENDING.get(key)
+        if fut is None:
+            fut = _PHOTON_PENDING[key] = _PHOTON_POOL.submit(run)
+    try:
+        return fut.result(timeout=max(0.0, budget_s)), True
+    except FuturesTimeoutError:
+        return [], False
+
+
 @app.get("/api/v1/explore/suggest", tags=["Global Explorer"])
 def suggest_global_places(
     q: str,
@@ -2144,9 +2218,17 @@ def suggest_global_places(
 ):
     """Place suggestions from three sources at once: places people added to our map, our own
     gazetteer (every city in the world, every Indian village) and OpenStreetMap via Photon."""
+    return _suggest(q, limit, lat, lon, commercial_fallback, budget_s=4.0)
+
+
+def _suggest(q: str, limit: int, lat: Optional[float], lon: Optional[float], commercial_fallback: bool,
+             budget_s: float) -> Dict[str, Any]:
+    """The search behind both endpoints. Our own data answers in milliseconds; OpenStreetMap
+    (Photon) is waited for at most budget_s in all."""
     if not q or len(q.strip()) < 2:
         return {"suggestions": []}
     clean_q = q.strip()
+    deadline = time.monotonic() + budget_s
     key = ("suggest", _fold(clean_q), limit, None if lat is None else round(lat, 1),
            None if lon is None else round(lon, 1), commercial_fallback)
     cached = _cache_get(key)
@@ -2187,10 +2269,7 @@ def suggest_global_places(
         _cache_set(key, result)
         return result
 
-    try:
-        ext_hits = get_osm_client().autocomplete_places(clean_q, **kwargs)
-    except Exception:
-        ext_hits = []
+    ext_hits, ext_done = _external_places(clean_q, kwargs, deadline - time.monotonic())
     hits = local_hits + ext_hits
     note = None
     if not complete(hits, clean_q):
@@ -2204,10 +2283,9 @@ def suggest_global_places(
             shorter = " ".join(words)
             more = local(shorter)
             if not complete(more, shorter):
-                try:
-                    more += get_osm_client().autocomplete_places(shorter, **kwargs)
-                except Exception:
-                    pass
+                extra, done = _external_places(shorter, kwargs, deadline - time.monotonic())
+                more += extra
+                ext_done = ext_done and done
             if complete(more, shorter):
                 hits, note = more, f"No exact match for \"{clean_q}\". Showing \"{shorter}\"."
                 clean_q = shorter
@@ -2215,7 +2293,7 @@ def suggest_global_places(
     result = {"suggestions": _rank_suggestions(clean_q, hits, lat, lon)[:limit]}
     if note:
         result["note"] = note
-    if ext_hits or note:  # only keep complete answers
+    if ext_done and (ext_hits or note):  # only keep complete answers
         _cache_set(key, result)
     return result
 
@@ -2309,13 +2387,22 @@ def _rank_suggestions(query: str, hits: List[Dict[str, Any]], lat: Optional[floa
             match = min(match, 0.5)  # "Stay near Lingaraj Temple" is a hotel, not the temple
         pop = float(h.get("population") or 0)
         near = 0.0
+        size = math.log10(pop + 1) / 2.0
         if lat is not None and lon is not None:
             km = 111.0 * math.hypot(h_lat - lat, (h_lon - lon) * math.cos(math.radians(lat)))
-            near = 1.5 / (1.0 + km / 50.0)
-        score = 2.0 * match + _kind_weight(h) + math.log10(pop + 1) / 2.0 + near
+            # What is close counts for a lot: "ite" near Bhubaneswar is ITER, not Iten in Kenya.
+            # A big, exact match far away still wins ("Paris" from India is the city).
+            near = 4.0 / (1.0 + km / 20.0)
+            if km > 500 and pop < 300_000:
+                size /= 2.0  # a small town far away is rarely what someone means
+        score = 2.0 * match + _kind_weight(h) + size + near
         scored.append((score, -order, match, {**h, "name": name, "lat": h_lat, "lon": h_lon}))
     if any(t[2] > 0 for t in scored):  # never pad good answers with places that share no word
         scored = [t for t in scored if t[2] > 0]
+    if any(t[2] >= 1.0 for t in scored):
+        # A town that matched only an old or foreign name ("Uetersen" for "iter") is noise
+        # once anything matches what was actually typed.
+        scored = [t for t in scored if t[2] >= 1.0]
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
     return [t[3] for t in scored]
 
