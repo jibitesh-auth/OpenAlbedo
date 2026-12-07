@@ -119,6 +119,22 @@ def test_feature_lines_clip_to_the_region_outline_by_centre():
     assert len(list(bt.feature_lines([batch]))) == 3  # no outline: keep everything in the box
 
 
+def test_build_streams_buildings_into_tippecanoe(tmp_path, monkeypatch):
+    # A stand-in for tippecanoe: reads the GeoJSON lines and writes them to the -o file.
+    fake = tmp_path / "fake_tippecanoe.py"
+    fake.write_text("import sys\nargs = sys.argv[1:]\nout = args[args.index('-o') + 1]\n"
+                    "data = sys.stdin.buffer.read()\nopen(out, 'wb').write(data)\n", encoding="utf-8")
+    batch = _batch([box(0.1, 0.1, 0.2, 0.2), box(0.3, 0.3, 0.4, 0.4)], [9.0, None], [3, None])
+    monkeypatch.setattr(bt, "overture_batches", lambda bbox, release=None: [batch])
+    tippecanoe = f'"{Path(sys.executable).as_posix()}" "{fake.as_posix()}"'
+    out, n = bt.build("europe-test", (0, 0, 1, 1), None, tmp_path, tippecanoe, release="2026-11-18.0")
+    assert n == 2 and out == tmp_path / "openalbedo-buildings-europe-test.pmtiles"
+    raw = out.read_bytes()
+    lines = raw.decode("utf-8").splitlines()
+    assert len(lines) == 2 and json.loads(lines[0])["properties"]["height"] == 9.0
+    assert b"\r\n" not in raw
+
+
 # ------------------------------------------------------------------ planner
 
 def test_dataset_files_are_told_apart():
