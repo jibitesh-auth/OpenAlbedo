@@ -118,6 +118,63 @@
     } finally { saveBtn.disabled = false; }
   });
 
+  /* Help the map: answer short questions about one spot on the satellite picture */
+  const game = $("[data-mp-game]"), gamePrompt = $("[data-mp-game-prompt]"), gameAnswers = $("[data-mp-game-answers]");
+  const gamePoints = $("[data-mp-game-points]"), gameNote = $("[data-mp-game-note]");
+  const gamePin = new maplibregl.Marker({ color: "#f5b400" });
+  const ANSWER = { yes: "Yes", no: "No", unsure: "Not sure", concrete: "Concrete", metal: "Metal sheet",
+                   tiles: "Tiles", thatch: "Thatch or grass", other: "Something else" };
+  let gameOn = false, gameArea = null;
+  async function nextTask(task) {
+    gameAnswers.replaceChildren();
+    try {
+      if (!task) {
+        const b = gameArea;
+        const res = await fetch(`/api/v1/map/game/task?west=${b[0]}&south=${b[1]}&east=${b[2]}&north=${b[3]}`);
+        task = await res.json();
+        if (!res.ok) throw new Error(task.detail || "");
+      }
+    } catch (e) { gamePrompt.textContent = e.message || "No connection. Try again."; return; }
+    if (!gameOn) return;
+    gamePin.setLngLat([task.lon, task.lat]).addTo(map);
+    // Centre the spot in the part of the map the question card leaves free.
+    const box = map.getContainer().getBoundingClientRect(), cr = game.getBoundingClientRect();
+    const padding = { top: 0, left: 0, right: 0, bottom: 0 };
+    if (box.width > 720) padding.left = Math.max(0, cr.right - box.left + 16);            // card at the side
+    else if (cr.top - box.top < box.height / 2) padding.top = Math.max(0, cr.bottom - box.top); // card on top
+    else padding.bottom = Math.max(0, box.bottom - cr.top);                               // card at the bottom
+    map.jumpTo({ center: [task.lon, task.lat], zoom: 19, pitch: 0, bearing: 0, padding });
+    gamePrompt.textContent = task.prompt;
+    task.answers.forEach((a) => {
+      const btn = document.createElement("button"); btn.type = "button"; btn.className = "mp-chip"; btn.textContent = ANSWER[a] || a;
+      btn.addEventListener("click", async () => {
+        gameAnswers.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+        try {
+          const res = await fetch("/api/v1/map/game/answer", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: task.code, question: task.question, answer: a }) });
+          const body = await res.json();
+          if (!res.ok) throw new Error(body.detail || "");
+          gamePoints.textContent = body.points;
+          gameNote.textContent = body.agreed ? `People agree: ${ANSWER[body.agreed] || body.agreed}.` : "Thank you.";
+          nextTask(body.next || null);
+        } catch (e) { gamePrompt.textContent = e.message || "That did not go through. Try again."; nextTask(task); }
+      });
+      gameAnswers.append(btn);
+    });
+  }
+  $("[data-mp-game-open]").addEventListener("click", () => {
+    if (map.getZoom() < 12) { status.textContent = "Zoom in to a town or city first, then Help the map."; return; }
+    const b = map.getBounds();
+    gameArea = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(5));
+    gameOn = true; game.hidden = false; card.hidden = true;
+    setView("satellite");
+    nextTask(null);
+  });
+  $("[data-mp-game-close]").addEventListener("click", () => {
+    gameOn = false; game.hidden = true; gamePin.remove(); setView("map");
+    map.setPadding({ top: 0, left: 0, right: 0, bottom: 0 });
+  });
+
   /* search */
   const q = $("[data-mp-q]"), list = $("[data-mp-sugs]");
   const fix = $("[data-mp-fix]"), fixStatus = $("[data-mp-fix-status]");

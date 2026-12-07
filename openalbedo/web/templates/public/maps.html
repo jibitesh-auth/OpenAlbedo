@@ -57,7 +57,15 @@
     </div>
     <ol class="mp-card-list" data-mp-card-list hidden></ol>
   </aside>
+  <button type="button" class="mp-fix mp-help" data-mp-game-open>Help the map</button>
   <button type="button" class="mp-fix" data-mp-fix-open>Suggest an edit</button>
+  <aside class="mp-card mp-game" data-mp-game aria-live="polite" hidden>
+    <button type="button" class="mp-card-close" data-mp-game-close aria-label="Stop">&times;</button>
+    <h2>Help the map</h2>
+    <p class="mp-card-text" data-mp-game-prompt>Look at the pin on the satellite picture.</p>
+    <div class="mp-card-near" data-mp-game-answers></div>
+    <p class="mp-game-score"><span data-mp-game-points>0</span> points · <span data-mp-game-note>Answers that others agree with earn 2 more.</span></p>
+  </aside>
   <form class="mp-fix-form" data-mp-fix hidden>
     <h2>Suggest an edit</h2>
     <p>Centre the map on the spot, then tell us what is wrong.</p>
@@ -123,8 +131,10 @@
           <tr><td><code>GET /api/v1/map/regions</code></td><td>Every region: name, bounds, zoom range and file URL.</td></tr>
           <tr><td><code>GET /api/v1/map/regions/at?lon=&amp;lat=</code></td><td>The regions that cover a point, most detailed first.</td></tr>
           <tr><td><code>GET /api/v1/map/layers?source=&amp;theme=</code></td><td>Our map layers, to add to a style of your own.</td></tr>
-          <tr><td><code>GET /api/v1/map/where?lat=&amp;lon=</code></td><td>Road, landmark, area, town, state, country and Plus Code for a point.</td></tr>
-          <tr><td><code>GET /api/v1/map/nearby?lat=&amp;lon=&amp;type=</code></td><td>Hospitals, police, fuel and other places, closest first.</td></tr>
+          <tr><td><code>GET /api/v1/map/where?lat=&amp;lon=</code></td><td>Road, landmark, area, town, district, state, country and Plus Code for a point.</td></tr>
+          <tr><td><code>GET /api/v1/map/nearby?lat=&amp;lon=&amp;type=</code></td><td>Hospitals, police, fuel and other places, closest first, with phone and website when known.</td></tr>
+          <tr><td><code>GET /static/js/openalbedo-routing.js</code></td><td>Directions on the user's own device: <code>OpenAlbedoRouting.open(roads_url).route(from, to, "car")</code>. <code>roads_url</code> is in the region list.</td></tr>
+          <tr><td><code>GET /api/v1/map/game/results?west=&amp;south=&amp;east=&amp;north=</code></td><td>What people agreed on in Help the map: buildings and roof materials, as GeoJSON.</td></tr>
         </tbody>
       </table>
 
