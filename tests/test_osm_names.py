@@ -100,3 +100,13 @@ def test_main_writes_a_gzip_file(tmp_path, monkeypatch):
     bn.main()
     gz = tmp_path / "openalbedo-names-test-region.db.gz"
     assert gz.exists() and gzip.open(gz).read(16).startswith(b"SQLite format 3")
+
+
+def test_the_names_script_runs_without_the_imaging_libraries():
+    # The daily roads machines install only osmium, numpy, requests and huggingface_hub.
+    import subprocess
+
+    code = ("import sys; [sys.modules.__setitem__(m, None) for m in ('scipy', 'rasterio', 'PIL', 'cv2', 'torch')];"
+            f"sys.path.insert(0, {str(ROOT / 'scripts')!r}); import build_osm_names; print('ok')")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT)
+    assert out.stdout.strip() == "ok", out.stderr[-800:]
