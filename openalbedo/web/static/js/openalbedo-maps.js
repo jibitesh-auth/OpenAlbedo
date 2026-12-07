@@ -31,7 +31,7 @@
   const MIN_Z = 5, MAX_LOADED = 8, MAX_IN_VIEW = 4;
   const CREDIT = "OpenAlbedo Maps · © OpenStreetMap contributors";
   const CREDIT_BUILDINGS = "Overture Maps Foundation";
-  const VERSION = "1.3.0"; // also busts cached layer lists when the map style changes
+  const VERSION = "1.4.0"; // also busts cached layer lists when the map style changes
   let protocolAdded = false;
 
   function ensureProtocol() {
@@ -136,12 +136,22 @@
       }
       const corners = [[b.getWest(), b.getSouth()], [b.getWest(), b.getNorth()], [b.getEast(), b.getSouth()], [b.getEast(), b.getNorth()], [c.lng, c.lat]];
       const covered = corners.every(([x, y]) => inView.some((r) => contains(r, x, y)));
-      setBaseHidden(covered);
+      // Hide the world overview only once our tiles are on screen; hiding it the moment a
+      // region is added left a blank screen until its first tiles arrived.
+      const token = ++hideToken;
+      if (!covered) setBaseHidden(false);
+      else if (map.areTilesLoaded()) setBaseHidden(true);
+      else map.once("idle", () => { if (token === hideToken) setBaseHidden(true); });
       const here = inView.find((r) => contains(r, c.lng, c.lat));
       say(here ? here.name : "This area is not in OpenAlbedo Maps yet. The world overview is shown.", here);
     }
-    let timer;
+    let timer, hideToken = 0;
     const schedule = () => { clearTimeout(timer); timer = setTimeout(() => refresh().catch(() => {}), 200); };
+    // While the map flies far or zooms out, our regions under it are not loaded yet: show the
+    // world overview so the screen is never empty.
+    map.on("move", () => {
+      if (baseHidden && map.getZoom() < 10) { hideToken++; setBaseHidden(false); }
+    });
 
     // The base style's own layers, read the moment the style is parsed: before "load", so
     // before the app has added layers of its own.
