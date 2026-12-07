@@ -74,7 +74,7 @@ from openalbedo.ingestion.climate import local_design_afternoon
 from openalbedo.core import heat_dose
 from openalbedo.cuda import get_cuda_accelerator
 from openalbedo.engine import batch_calibration as batch_cal
-from openalbedo.engine import map_lookup, place_resolution, search_intent, world_map
+from openalbedo.engine import map_lookup, place_resolution, pmtiles_index, search_intent, world_map
 from openalbedo.engine.economics import AC_COP, AC_HOURS_PER_DAY, COATING_USD_PER_M2, cool_roof_economics, calculate_carbon_and_economic_roi
 from openalbedo.engine.pipeline import OpenAlbedoPipeline, BuildingAssessment
 from openalbedo.engine.policy import screen_municipal_intervention
@@ -122,7 +122,19 @@ async def _lifespan(app):
     if not os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("OPENALBEDO_NO_PREFETCH"):
         # Open the search sources now, so the first search does not wait for them.
         threading.Thread(target=_warm_search, name="warm-search", daemon=True).start()
+        # Read every map file's header and root directory, so no visitor waits for them.
+        threading.Thread(target=_warm_map_files, name="warm-map-files", daemon=True).start()
     yield
+
+
+def _warm_map_files() -> None:
+    try:
+        files = sorted(_map_files().items())
+        leaves = os.environ.get("OPENALBEDO_WARM_LEAF_DIRS", "1").lower() not in ("0", "false", "no")
+        done = pmtiles_index.get_cache().warm(files, leaves=leaves)
+        logger.info("Map file index ready for %d of %d files", done, len(files))
+    except Exception as exc:  # warming is only a speed-up
+        logger.info("Map file index warm-up skipped: %s", exc)
 
 
 def _warm_search() -> None:
@@ -1729,6 +1741,49 @@ def download_map_region(region_id: str):
     if region is None:
         raise HTTPException(status_code=404, detail="No map region with that id. See /api/v1/map/regions.")
     return RedirectResponse(region["url"], status_code=302, headers=_MAP_PUBLIC_HEADERS)
+
+
+_MAP_FILES_MEMO: Dict[str, Any] = {"at": None, "files": {}}
+
+
+def _map_files() -> Dict[str, str]:
+    """Every map file the index lists (base maps and buildings), by name without .pmtiles."""
+    manifest = world_map.get_manifest()
+    if _MAP_FILES_MEMO["at"] != (id(manifest), manifest.get("updated_at")):
+        files: Dict[str, str] = {}
+        for r in manifest.get("regions", []):
+            for key in ("url", "buildings_url"):
+                url = r.get(key) or ""
+                if url.startswith("https://huggingface.co/") and url.endswith(".pmtiles"):
+                    files[url.rsplit("/", 1)[-1][:-len(".pmtiles")]] = url
+        _MAP_FILES_MEMO.update(at=(id(manifest), manifest.get("updated_at")), files=files)
+    return _MAP_FILES_MEMO["files"]
+
+
+@app.get("/api/v1/map/file-index/{name}", tags=["OpenAlbedo Maps"])
+def map_file_index(name: str, offset: int = Query(..., ge=0), length: int = Query(..., ge=1)):
+    """The header and directories of a map file, kept here so a map square costs one read from
+    Hugging Face instead of four. Only the header, metadata and directories are served; the squares
+    themselves always come from Hugging Face. X-OA-Version is the file's version on Hugging Face."""
+    url = _map_files().get(name)
+    if url is None:
+        raise HTTPException(status_code=404, detail="No map file with that name. See /api/v1/map/regions.")
+    try:
+        data, version = pmtiles_index.get_cache().read(name, url, offset, length)
+    except PermissionError as exc:
+        raise HTTPException(status_code=416, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # Hugging Face unreachable: the browser reads it there itself
+        logger.info("Map file index %s not available: %s", name, exc)
+        raise HTTPException(status_code=502, detail="This map file could not be read right now.")
+    return Response(content=data, media_type="application/octet-stream", headers={
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "X-OA-Version",
+        "X-OA-Version": version,
+        # The URL carries no version, so a rebuilt file must be seen within the hour.
+        "Cache-Control": "public, max-age=3600",
+    })
 
 
 @app.get("/api/v1/map/search", tags=["OpenAlbedo Maps"])

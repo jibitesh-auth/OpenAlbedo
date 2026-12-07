@@ -95,7 +95,7 @@
       const next = async () => {
         while (jobs.length) {
           const [url, [z, x, y]] = jobs.pop();
-          if (!files.has(url)) files.set(url, new pmtiles.PMTiles(url));
+          if (!files.has(url)) files.set(url, OpenAlbedoMaps.file(url));
           try { await files.get(url).getZxy(z, x, y); } catch (_) { /* a tile that is not there */ }
           done++;
           if (done % 25 === 0) status.textContent = `Saving the map for offline use… ${done} pieces`;
@@ -178,7 +178,7 @@
   /* search */
   const q = $("[data-mp-q]"), list = $("[data-mp-sugs]");
   const fix = $("[data-mp-fix]"), fixStatus = $("[data-mp-fix-status]");
-  let sAbort, sTimer, wantFirst = null, shownFor = "";
+  let sAbort, sTimer, prepTimer, wantFirst = null, shownFor = "";
   const seen = new Map(); // answers already fetched: going back a letter is instant
   function openFixFor(name) {
     list.hidden = true;
@@ -198,6 +198,7 @@
       btn.append(b, sm);
       btn.addEventListener("click", () => {
         list.hidden = true; q.value = b.textContent; q.blur();
+        map.openalbedo.prepare(+s.lon, +s.lat, +s.zoom || 17, 1);
         goTo(+s.lon, +s.lat, +s.zoom || 17);
         openCard(+s.lon, +s.lat, b.textContent);
       });
@@ -210,6 +211,9 @@
     li.append(add); rows.push(li);
     list.replaceChildren(...rows);
     list.hidden = false; shownFor = text;
+    // The first answer is the likely pick: once typing pauses, start reading its map, before the click.
+    clearTimeout(prepTimer);
+    if (items[0]) prepTimer = setTimeout(() => map.openalbedo.prepare(+items[0].lon, +items[0].lat, +items[0].zoom || 17, 0), 300);
     // Enter was pressed before the answer came: take the first place now.
     if (wantFirst && wantFirst === text) { wantFirst = null; const first = list.querySelector("button:not(.mp-sug-add)"); if (first) first.click(); }
   }
