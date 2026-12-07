@@ -152,4 +152,8 @@ def test_a_square_is_downloaded_when_a_search_lands_outside_local_files(tmp_path
             break
         time.sleep(0.1)
     assert idx.search("grand pacific", lat=-18.14, lon=178.44)[0]["name"] == "Grand Pacific Hotel"
-    assert asked == ["https://huggingface.co/datasets/openalbedo/openalbedo-world-map/resolve/main/places/places_s20e170.db.gz"]
+    base = "https://huggingface.co/datasets/openalbedo/openalbedo-world-map/resolve/main/"
+    assert [u for u in asked if "/places/" in u] == [base + "places/places_s20e170.db.gz"]
+    # The region's OpenStreetMap names are fetched too, once (openalbedo-names-<region>.db.gz).
+    names = [u for u in asked if "/places/" not in u]
+    assert len(set(names)) <= 1 and all(u.startswith(base + "openalbedo-names-") for u in names)

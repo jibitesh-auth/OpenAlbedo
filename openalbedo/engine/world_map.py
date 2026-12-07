@@ -89,6 +89,14 @@ def roads_file_for(region_id: str) -> str:
     return buildings_file_for(region_id).replace(BUILDINGS_PREFIX, ROADS_PREFIX, 1).replace(".pmtiles", ".bin")
 
 
+NAMES_PREFIX = "openalbedo-names-"  # OpenStreetMap names for search (scripts/build_osm_names.py)
+
+
+def names_file_for(region_id: str) -> str:
+    """'openalbedo-europe-malta' -> 'openalbedo-names-europe-malta.db.gz'."""
+    return buildings_file_for(region_id).replace(BUILDINGS_PREFIX, NAMES_PREFIX, 1).replace(".pmtiles", ".db.gz")
+
+
 def _region_name(path: str) -> str:
     slug = Path(path).name[len("openalbedo-"):-len(".pmtiles")] if path.startswith("openalbedo-") else Path(path).stem
     parts = slug.split("-")
