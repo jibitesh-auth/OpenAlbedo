@@ -7,13 +7,16 @@
      const map = OpenAlbedoMaps.map({ container: "map", center: [85.82, 20.29], zoom: 12 });
    </script>
 
-   The world is split into 511 region files (PMTiles) on Hugging Face. This script loads the
-   ones in view as you move. The map squares come straight from Hugging Face, so serving them
-   costs nobody anything; the small index of each file comes from our server, which keeps it,
-   so a square is one read instead of four. If our website is down the index is read from
-   Hugging Face too, and the map keeps working. Below zoom 5, and over any sea or
-   place no region covers yet, a free world overview (OpenFreeMap) is drawn; once our own map
-   covers the whole screen, the overview stops downloading.
+   The world is split into 511 region files (PMTiles) on Hugging Face. They are drawn as one map
+   source, openalbedo://, with one set of style layers added when the map starts; each square is
+   read from the region files under it, and where two files meet their squares are joined. The
+   squares come straight from Hugging Face, so serving them costs nobody anything; the small
+   index of each file comes from our server, which keeps it, so a square is one read instead of
+   four. If our website is down the index is read from Hugging Face too, and the map keeps working.
+
+   The world overview (every zoom up to 8, and any sea or place no region covers) is our own
+   world file on Hugging Face, drawn with the same style; until that file is published it is
+   OpenFreeMap's. Once our regions cover the whole screen, the overview stops downloading.
 
    Buildings: where a region also has an Overture Maps buildings file (OpenStreetMap joined with
    Microsoft and Google Open Buildings), buildings from zoom 13 come from that file instead of
@@ -32,11 +35,10 @@
   const SCRIPT_ORIGIN = (() => {
     try { return new URL(document.currentScript.src).origin; } catch (_) { return location.origin; }
   })();
-  const OVERVIEW = "https://tiles.openfreemap.org/styles/liberty";
-  const MIN_Z = 5, MAX_LOADED = 8, MAX_IN_VIEW = 4;
+  const MIN_Z = 5;
   const CREDIT = "OpenAlbedo Maps · © OpenStreetMap contributors";
   const CREDIT_BUILDINGS = "Overture Maps Foundation";
-  const VERSION = "1.5.0"; // also busts cached layer lists when the map style changes
+  const VERSION = "2.0.0"; // also busts cached layer lists when the map style changes
   let protocol = null;
 
   function ensureProtocol() {
@@ -56,6 +58,7 @@
      If our server cannot answer, everything is read from Hugging Face as before. If the file was
      rebuilt and the server's copy is older, the file switches to Hugging Face only. */
   const FIRST_READ = 16384;
+  const LEARN_WAIT_MS = 1500;
   const HF = /^https:\/\/huggingface\.co\//;
   const CDN_KEY = "openalbedo-cdn-v1";
   const lastPart = (u) => new URL(u).pathname.replace(/\/$/, "").split("/").pop();
@@ -79,12 +82,17 @@
       this.parts = null;    // [start, length] of header and root, metadata and leaf directories
       this.version = null;  // the file's version on Hugging Face, as our server read it
       this.ahead = new Map(); // squares read before the map asked for them (see prepare)
+      this.learning = null;   // the one lookup of the CDN address under way
       if (this.indexUrl && !cdnFor(url)) this.learnCdn();
     }
     getKey() { return this.url; }
     learnCdn() {
-      fetch(this.url, { headers: { Range: "bytes=0-0" } })
-        .then((r) => { if (r.ok && r.url !== this.url) saveCdn(this.url, r.url); }).catch(() => {});
+      if (!this.learning) {
+        this.learning = fetch(this.url, { headers: { Range: "bytes=0-0" } })
+          .then((r) => { if (r.ok && r.url !== this.url) saveCdn(this.url, r.url); }).catch(() => {})
+          .finally(() => { this.learning = null; });
+      }
+      return this.learning;
     }
     isIndex(offset, length) {
       if (!this.parts) return offset === 0 && length === FIRST_READ;
@@ -113,6 +121,12 @@
       return this.fromHuggingFace(offset, length, signal, etag);
     }
     async fromHuggingFace(offset, length, signal, etag) {
+      // Redirects at huggingface.co answer one after another: ten squares asked there at once
+      // took 2-3 s. So squares wait for the one lookup of the CDN address (at most LEARN_WAIT_MS)
+      // and then all go to the CDN together.
+      if (!cdnFor(this.url) && HF.test(this.url)) {
+        await Promise.race([this.learnCdn(), new Promise((r) => setTimeout(r, LEARN_WAIT_MS))]);
+      }
       const cdn = cdnFor(this.url);
       const headers = { Range: `bytes=${offset}-${offset + length - 1}` };
       let r;
@@ -185,35 +199,194 @@
   // A region that crosses the 180th meridian comes with one box per part ("boxes").
   const boxesOf = (r) => r.boxes || [r.bounds];
   const area = (r) => boxesOf(r).reduce((s, x) => s + (x[2] - x[0]) * (x[3] - x[1]), 0);
-  const intersects = (r, b) => boxesOf(r).some((x) => !(x[2] < b.getWest() || x[0] > b.getEast() || x[3] < b.getSouth() || x[1] > b.getNorth()));
+  const boxHits = (r, w, s, e, n) => boxesOf(r).some((x) => !(x[2] < w || x[0] > e || x[3] < s || x[1] > n));
+  const intersects = (r, b) => boxHits(r, b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
   const contains = (r, lon, lat) => boxesOf(r).some((x) => x[0] <= lon && lon <= x[2] && x[1] <= lat && lat <= x[3]);
+  const usable = (r) => Boolean(r.boxes) || r.bounds[2] - r.bounds[0] < 300;
+
+  /* --- One map square from the squares of several files, joined layer by layer -------------
+     Map squares are Mapbox Vector Tiles (protobuf). Where region files meet, both have a square
+     for the same place; each has a "transportation" layer, a "place" layer and so on. A square
+     holding two layers of one name would draw only one of them, so features of each name are
+     put into one layer, their keys and values renumbered into one table. Geometry is copied as
+     it is. */
+  const td = new TextDecoder(), te = new TextEncoder();
+  function varint(b, p) { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; }
+  function eachField(b, start, end, fn) {
+    const p = { i: start };
+    while (p.i < end) {
+      const key = varint(b, p), f = Math.floor(key / 8), t = key & 7, s = p.i;
+      if (t === 2) { const n = varint(b, p); fn(f, t, p.i, p.i + n); p.i += n; continue; }
+      if (t === 0) varint(b, p);
+      else if (t === 1) p.i += 8;
+      else if (t === 5) p.i += 4;
+      else throw new Error("Not a vector tile");
+      fn(f, t, s, p.i);
+    }
+  }
+  class Out {
+    constructor() { this.parts = []; this.n = 0; }
+    bytes(u) { this.parts.push(u); this.n += u.length; return this; }
+    varint(v) { const a = []; while (v >= 128) { a.push((v % 128) | 128); v = Math.floor(v / 128); } a.push(v); return this.bytes(Uint8Array.from(a)); }
+    key(f, t) { return this.varint(f * 8 + t); }
+    field(f, u) { return this.key(f, 2).varint(u.length).bytes(u); }
+    raw(f, t, b, s, e) { return t === 2 ? this.field(f, b.subarray(s, e)) : this.key(f, t).bytes(b.subarray(s, e)); }
+    done() { const r = new Uint8Array(this.n); let o = 0; for (const p of this.parts) { r.set(p, o); o += p.length; } return r; }
+  }
+  function readLayers(b) {
+    const layers = [];
+    eachField(b, 0, b.length, (f, t, s, e) => {
+      if (f !== 3 || t !== 2) return;
+      const L = { raw: b.subarray(s, e), name: "", extent: 4096, version: 2, keys: [], values: [], features: [] };
+      eachField(b, s, e, (lf, lt, ls, le) => {
+        if (lf === 1) L.name = td.decode(b.subarray(ls, le));
+        else if (lf === 2) L.features.push(b.subarray(ls, le));
+        else if (lf === 3) L.keys.push(td.decode(b.subarray(ls, le)));
+        else if (lf === 4) L.values.push(b.subarray(ls, le));
+        else if (lf === 5) L.extent = varint(b, { i: ls });
+        else if (lf === 15) L.version = varint(b, { i: ls });
+      });
+      layers.push(L);
+    });
+    return layers;
+  }
+  function writeLayer(L) {
+    const o = new Out().key(15, 0).varint(L.version).field(1, te.encode(L.name));
+    L.features.forEach((f) => o.field(2, f));
+    L.keys.forEach((k) => o.field(3, te.encode(k)));
+    L.values.forEach((v) => o.field(4, v));
+    return o.key(5, 0).varint(L.extent).done();
+  }
+  function joinLayers(list) {
+    const J = { name: list[0].name, version: list[0].version, extent: list[0].extent, keys: [], values: [], features: [] };
+    const kAt = new Map(), vAt = new Map();
+    list.filter((L) => L.extent === J.extent).forEach((L) => {
+      const km = L.keys.map((k) => { if (!kAt.has(k)) { kAt.set(k, J.keys.length); J.keys.push(k); } return kAt.get(k); });
+      const vm = L.values.map((v) => {
+        const id = String.fromCharCode.apply(null, v);
+        if (!vAt.has(id)) { vAt.set(id, J.values.length); J.values.push(v); }
+        return vAt.get(id);
+      });
+      L.features.forEach((fb) => {
+        const o = new Out();
+        eachField(fb, 0, fb.length, (f, t, s, e) => {
+          if (f !== 2 || t !== 2) { o.raw(f, t, fb, s, e); return; }
+          const p = { i: s }, tags = new Out();
+          for (let n = 0; p.i < e; n++) { const v = varint(fb, p); tags.varint(n % 2 ? vm[v] : km[v]); }
+          o.field(2, tags.done());
+        });
+        J.features.push(o.done());
+      });
+    });
+    return J;
+  }
+  /* parts: [{ data, drop: Set of layer names to leave out, rename: { from: to } }] */
+  function joinTiles(parts) {
+    const byName = new Map();
+    parts.forEach(({ data, drop, rename }) => readLayers(data).forEach((L) => {
+      if (drop && drop.has(L.name)) return;
+      if (rename && rename[L.name]) { L.name = rename[L.name]; L.raw = null; }
+      if (!byName.has(L.name)) byName.set(L.name, []);
+      byName.get(L.name).push(L);
+    }));
+    const o = new Out();
+    byName.forEach((list) => o.field(3, list.length > 1 ? writeLayer(joinLayers(list)) : list[0].raw || writeLayer(list[0])));
+    return o.done();
+  }
+
+  /* --- The whole world as one map source: openalbedo://<map>/{z}/{x}/{y} -------------------
+     One source and one set of style layers for every region, added once when the map starts:
+     a jump to the other side of the world adds no layers, so MapLibre asks for the squares at
+     once. Each square comes from the region files under it (the smallest first, at most
+     MAX_FILES_PER_TILE); where a region has an Overture buildings file, its buildings take the
+     place of the base map's from zoom BUILDINGS_Z. */
+  const MAX_FILES_PER_TILE = 6, BUILDINGS_Z = 13, DROP_BUILDING = new Set(["building"]);
+  const worlds = new Map();
+  let worldCount = 0, worldProtocol = false;
+  function tileBox(z, x, y) {
+    const n = 2 ** z, lon = (i) => i / n * 360 - 180;
+    const lat = (j) => Math.atan(Math.sinh(Math.PI * (1 - 2 * j / n))) * 180 / Math.PI;
+    return [lon(x), lat(y + 1), lon(x + 1), lat(y)];
+  }
+  /* world.cells: zoom-7 square -> regions whose true outline touches it (from the index);
+     regions without an outline are tested by their box only. */
+  function indexCells(world, manifest) {
+    const cz = manifest.cell_zoom || 7, cells = new Map(), loose = [];
+    world.regions.forEach((r) => {
+      if (!r.cells) { loose.push(r); return; }
+      r.cells.forEach((c) => { if (!cells.has(c)) cells.set(c, []); cells.get(c).push(r); });
+    });
+    Object.assign(world, { cz, cells, loose });
+  }
+  function regionsForTile(world, z, x, y) {
+    const [w, s, e, n] = tileBox(z, x, y);
+    let pool = world.regions;
+    if (world.cells) {
+      const found = new Set(world.loose), cz = world.cz, N = 2 ** cz;
+      const k = z >= cz ? 1 : 2 ** (cz - z), x0 = z >= cz ? x >> (z - cz) : x * k, y0 = z >= cz ? y >> (z - cz) : y * k;
+      for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) (world.cells.get((x0 + i) * N + y0 + j) || []).forEach((r) => found.add(r));
+      pool = [...found];
+    }
+    return pool.filter((r) => usable(r) && boxHits(r, w, s, e, n) && z <= (r.maxzoom === undefined ? 14 : r.maxzoom))
+      .sort((a, b) => area(a) - area(b)).slice(0, MAX_FILES_PER_TILE);
+  }
+  async function worldTile(params, abortController) {
+    const m = /^openalbedo:\/\/(\d+)\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
+    const world = m && worlds.get(+m[1]);
+    if (!world) throw new Error(`Unknown OpenAlbedo map square ${params.url}`);
+    const z = +m[2], x = +m[3], y = +m[4], signal = abortController && abortController.signal;
+    const reads = [];
+    const read = (url, r, buildings) => reads.push(file(url, world.api).getZxy(z, x, y, signal)
+      .then((t) => t && { data: new Uint8Array(t.data), id: r.id, buildings })
+      .catch((e) => { if (e && e.name === "AbortError") throw e; return null; }));
+    regionsForTile(world, z, x, y).forEach((r) => {
+      read(r.url, r, false);
+      if (r.buildings_url && z >= BUILDINGS_Z) read(world.absolute(r.buildings_url), r, true);
+    });
+    const got = (await Promise.all(reads)).filter(Boolean);
+    if (!got.length) return { data: new Uint8Array() };
+    const withBuildings = new Set(got.filter((g) => g.buildings).map((g) => g.id));
+    if (got.length === 1 && !withBuildings.size) return { data: got[0].data };
+    return { data: joinTiles(got.map((g) => (g.buildings ? { data: g.data, rename: { buildings: "building" } }
+      : { data: g.data, drop: withBuildings.has(g.id) ? DROP_BUILDING : null }))) };
+  }
+
+  const LAND = { light: "#f6f4ef", dark: "#161719" };
+  const GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
+  const SPRITE = "https://tiles.openfreemap.org/sprites/ofm_f384/ofm";
+  // Until our own world overview file is published, the overview's squares come from
+  // OpenFreeMap (same OpenMapTiles schema), drawn with our own style.
+  const OPENFREEMAP = "https://tiles.openfreemap.org/planet";
+  const OPENFREEMAP_CREDIT = "OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors";
+  const SRC = "openalbedo", OVER = "openalbedo-overview", OVERVIEW_MAX_Z = 8;
 
   function attach(map, options) {
     ensureProtocol();
+    if (!worldProtocol) { maplibregl.addProtocol("openalbedo", worldTile); worldProtocol = true; }
     const o = options || {};
-    const opts = { theme: o.theme || "light", api: o.api || SCRIPT_ORIGIN, onStatus: o.onStatus || null };
+    const opts = { theme: o.theme || "light", api: o.api || SCRIPT_ORIGIN, onStatus: o.onStatus || null, overview: Boolean(o.overview) };
     const api = opts.api.replace(/\/$/, "");
-    let regions = [], theme = opts.theme, baseIds = [], baseHidden = false;
-    const loaded = new Map(); // region id -> last used
-    const owned = new Set();  // layer ids we added
+    const absolute = (url) => new URL(url, api + "/").href; // a server's own file comes as /tiles/...
+    const worldId = ++worldCount;
+    const world = { regions: [], api, absolute };
+    worlds.set(worldId, world);
+    let regions = [], theme = opts.theme, baseIds = [], baseHidden = false, minZ = MIN_Z, manifest = null;
+    const owned = new Set();     // our region layers
+    const overIds = new Set();   // our overview layers (part of the base)
     const tpl = {};
 
     const say = (text, region) => { if (opts.onStatus) opts.onStatus(text, region || null); };
 
-    // Two templates per theme: with and without a buildings file.
-    async function layersFor(t, withBuildings) {
-      const key = `${t}|${withBuildings ? 1 : 0}`;
-      if (!tpl[key]) {
-        const b = withBuildings ? "&buildings=BLD" : "";
-        tpl[key] = (await (await fetch(`${api}/api/v1/map/layers?theme=${t}&source=SRC${b}&v=${VERSION}`)).json()).layers;
-      }
-      return tpl[key];
+    async function layersFor(t) {
+      if (!tpl[t]) tpl[t] = (await (await fetch(`${api}/api/v1/map/layers?theme=${t}&source=SRC&v=${VERSION}`)).json()).layers;
+      return tpl[t];
     }
-    const buildingsId = (id) => `${id}-buildings`;
     const cloneFor = (layers, id) => JSON.parse(JSON.stringify(layers)
-      .replaceAll('"BLD"', JSON.stringify(buildingsId(id)))
       .replaceAll('"SRC"', JSON.stringify(id)).replaceAll('"SRC-', `"${id}-`));
-    const absolute = (url) => new URL(url, api + "/").href; // a server's own file comes as /tiles/...
+    const tryAdd = (l, before, set) => {
+      // One layer this MapLibre version cannot draw must not take the rest of the map with it.
+      try { map.addLayer(l, before); set.add(l.id); } catch (_) { /* skipped */ }
+    };
 
     // Our fills and lines go just above the overview, under anything the app added; our
     // labels go on top of everything.
@@ -221,36 +394,29 @@
       return (map.getStyle().layers || []).map((l) => l.id).find((id) => !baseIds.includes(id) && !owned.has(id));
     }
 
-    async function addRegion(r) {
-      if (map.getSource(r.id)) { loaded.set(r.id, Date.now()); return; }
-      file(r.url, api);
-      map.addSource(r.id, { type: "vector", url: `pmtiles://${r.url}`, attribution: CREDIT });
-      const withBuildings = Boolean(r.buildings_url);
-      if (withBuildings) {
-        file(absolute(r.buildings_url), api);
-        map.addSource(buildingsId(r.id), { type: "vector", url: `pmtiles://${absolute(r.buildings_url)}`, attribution: CREDIT_BUILDINGS });
-      }
+    async function addOverviewLayers() {
       const before = firstAppLayer();
-      cloneFor(await layersFor(theme, withBuildings), r.id).forEach((l) => {
-        // One layer this MapLibre version cannot draw must not take the rest of the map with it.
-        try { map.addLayer(l, l.type === "symbol" ? undefined : before); owned.add(l.id); } catch (_) { /* skipped */ }
-      });
-      loaded.set(r.id, Date.now());
+      cloneFor(await layersFor(theme), OVER).forEach((l) => tryAdd(l, before, overIds));
+      overIds.forEach((id) => { if (!baseIds.includes(id)) baseIds.push(id); });
+      if (baseHidden) overIds.forEach((id) => map.setLayoutProperty(id, "visibility", "none"));
     }
-    function removeRegion(id) {
-      const mine = [id, buildingsId(id)];
-      (map.getStyle().layers || []).filter((l) => mine.includes(l.source)).forEach((l) => { map.removeLayer(l.id); owned.delete(l.id); });
-      mine.forEach((s) => { if (map.getSource(s)) map.removeSource(s); });
-      loaded.delete(id);
+    async function addWorldLayers() {
+      const before = firstAppLayer();
+      cloneFor(await layersFor(theme), SRC).forEach((l) => tryAdd(l, l.type === "symbol" ? undefined : before, owned));
+    }
+    function removeLayers(ids) {
+      ids.forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
+      baseIds = baseIds.filter((id) => !ids.has(id));
+      ids.clear();
     }
 
     // Our tiles draw no land fill of their own: the land colour is the style's background.
-    const LAND = { light: "#f6f4ef", dark: "#161719" };
     const bgOriginal = {};
     function paintBackground() {
       baseIds.forEach((id) => {
         const l = map.getLayer(id);
         if (!l || l.type !== "background") return;
+        if (opts.overview) { map.setPaintProperty(id, "background-color", LAND[theme] || LAND.light); return; }
         if (!(id in bgOriginal)) bgOriginal[id] = map.getPaintProperty(id, "background-color");
         map.setPaintProperty(id, "background-color", baseHidden ? LAND[theme] || LAND.light : bgOriginal[id]);
       });
@@ -269,42 +435,42 @@
     async function refresh() {
       if (!regions.length) return;
       const z = map.getZoom(), b = map.getBounds(), c = map.getCenter();
-      if (z < MIN_Z) { setBaseHidden(false); say("Search a place or zoom in"); return; }
-      const inView = regions.filter((r) => (r.boxes || r.bounds[2] - r.bounds[0] < 300) && intersects(r, b))
-        .sort((x, y) => area(x) - area(y)).slice(0, MAX_IN_VIEW);
-      for (const r of inView) await addRegion(r);
-      if (loaded.size > MAX_LOADED) {
-        [...loaded.entries()].sort((x, y) => x[1] - y[1]).slice(0, loaded.size - MAX_LOADED)
-          .filter(([id]) => !inView.some((r) => r.id === id)).forEach(([id]) => removeRegion(id));
+      const here = regions.filter((r) => usable(r) && contains(r, c.lng, c.lat)).sort((x, y) => area(x) - area(y))[0];
+      if (z < minZ) {
+        hideToken++;
+        setBaseHidden(false);
+        say(here && z >= MIN_Z ? here.name : "Search a place or zoom in", z >= MIN_Z ? here : null);
+        return;
       }
+      const inView = regions.filter((r) => usable(r) && intersects(r, b));
       const corners = [[b.getWest(), b.getSouth()], [b.getWest(), b.getNorth()], [b.getEast(), b.getSouth()], [b.getEast(), b.getNorth()], [c.lng, c.lat]];
       const covered = corners.every(([x, y]) => inView.some((r) => contains(r, x, y)));
-      // Hide the world overview only once our tiles are on screen; hiding it the moment a
-      // region is added left a blank screen until its first tiles arrived.
+      // Hide the world overview only once our tiles are on screen; hiding it the moment the map
+      // stopped left a blank screen until the first tiles arrived.
       const token = ++hideToken;
       if (!covered) setBaseHidden(false);
       else if (map.areTilesLoaded()) setBaseHidden(true);
       else map.once("idle", () => { if (token === hideToken) setBaseHidden(true); });
-      const here = inView.find((r) => contains(r, c.lng, c.lat));
       say(here ? here.name : "This area is not in OpenAlbedo Maps yet. The world overview is shown.", here);
     }
     let timer, hideToken = 0;
-    // A short wait joins the steps of one wheel zoom; anything longer is time the screen stays empty.
+    // A short wait joins the steps of one wheel zoom.
     const schedule = () => { clearTimeout(timer); timer = setTimeout(() => refresh().catch(() => {}), 60); };
 
     /* The map is about to go to lon, lat at this zoom (a search result is shown or picked): read
        the index and the squares around that point now, so they are there when the map arrives.
        ring 0 reads the middle square, ring 1 the 3x3 squares around it. */
     function prepare(lon, lat, zoom, ring) {
-      const z = Math.max(MIN_Z, Math.min(14, Math.floor(zoom || 12)));
+      const z = Math.min(14, Math.floor(zoom || 12));
+      if (z < minZ) return;
       const n = 2 ** z, rr = ring === undefined ? 1 : ring;
       const x0 = Math.floor((lon + 180) / 360 * n);
       const y0 = Math.floor((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n);
-      const hits = regions.filter((r) => (r.boxes || r.bounds[2] - r.bounds[0] < 300) && contains(r, lon, lat))
+      const hits = regions.filter((r) => usable(r) && contains(r, lon, lat))
         .sort((a, b) => area(a) - area(b)).slice(0, 2);
       hits.forEach((r) => {
         const urls = [r.url];
-        if (r.buildings_url && z >= 13) urls.push(absolute(r.buildings_url));
+        if (r.buildings_url && z >= BUILDINGS_Z) urls.push(absolute(r.buildings_url));
         urls.forEach((u) => {
           const p = file(u, api);
           for (let dx = -rr; dx <= rr; dx++) for (let dy = -rr; dy <= rr; dy++) {
@@ -314,7 +480,7 @@
         });
       });
     }
-    // While the map flies far or zooms out, our regions under it are not loaded yet: show the
+    // While the map flies far or zooms out, our squares under it are not loaded yet: show the
     // world overview so the screen is never empty.
     map.on("move", () => {
       if (baseHidden && map.getZoom() < 10) { hideToken++; setBaseHidden(false); }
@@ -328,9 +494,34 @@
     async function start() {
       readBase();
       try {
-        const m = await (await fetch(`${api}/api/v1/map/regions`)).json();
-        regions = m.regions || [];
-        if (!regions.length) { say(m.building ? "The map index is being built. Try again in a minute." : "The map index is not available right now."); return; }
+        manifest = await (await fetch(`${api}/api/v1/map/regions`)).json();
+        regions = manifest.regions || [];
+        world.regions = regions;
+        indexCells(world, manifest);
+        const ov = manifest.overview;
+        if (opts.overview) {
+          if (ov && ov.url) {
+            const url = absolute(ov.url);
+            file(url, api);
+            map.addSource(OVER, { type: "vector", url: `pmtiles://${url}`, attribution: CREDIT });
+            // Our overview holds every region up to its last zoom: regions are read only above it.
+            minZ = Math.max(MIN_Z, (ov.maxzoom || 8) + 1);
+          } else {
+            // Only up to OVERVIEW_MAX_Z, drawn larger above it: after a jump the overview fills the
+            // screen with one or two squares instead of competing with ours for the connection.
+            let src = { type: "vector", url: OPENFREEMAP, attribution: OPENFREEMAP_CREDIT };
+            try {
+              const tj = await (await fetch(OPENFREEMAP)).json();
+              if (tj.tiles) src = { type: "vector", tiles: tj.tiles, minzoom: 0, maxzoom: OVERVIEW_MAX_Z, attribution: OPENFREEMAP_CREDIT };
+            } catch (_) { /* the full overview, then */ }
+            map.addSource(OVER, src);
+          }
+          await addOverviewLayers();
+        }
+        if (!regions.length) { say(manifest.building ? "The map index is being built. Try again in a minute." : "The map index is not available right now."); return; }
+        const credit = manifest.buildings_count ? `${CREDIT} · ${CREDIT_BUILDINGS}` : CREDIT;
+        map.addSource(SRC, { type: "vector", tiles: [`openalbedo://${worldId}/{z}/{x}/{y}`], minzoom: minZ, maxzoom: 14, attribution: credit });
+        await addWorldLayers();
         // The smallest file: opens the connections to Hugging Face before anyone searches.
         warmUp(regions.reduce((a, b) => (b.size_mb < a.size_mb ? b : a)).url);
         await refresh();
@@ -344,23 +535,33 @@
       async setTheme(t) {
         if (t === theme) return;
         theme = t;
-        [...loaded.keys()].forEach(removeRegion);
+        if (overIds.size) { removeLayers(overIds); await addOverviewLayers(); }
+        if (owned.size) { removeLayers(owned); await addWorldLayers(); }
         paintBackground();
         await refresh();
       },
       refresh,
       prepare,
       regions: () => regions.slice(),
+      /* The squares of zooms up to this one come from the world overview. */
+      get overviewZoom() { return minZ - 1; },
+    };
+  }
+
+  function baseStyle(theme) {
+    return {
+      version: 8, glyphs: GLYPHS, sprite: SPRITE, sources: {},
+      layers: [{ id: "background", type: "background", paint: { "background-color": LAND[theme] || LAND.light } }],
     };
   }
 
   function makeMap(options) {
     const o = Object.assign({ zoom: 2, center: [15, 22], theme: "light" }, options || {});
     const { theme, api, onStatus, ...mapOpts } = o;
-    const map = new maplibregl.Map(Object.assign({ style: OVERVIEW, attributionControl: { compact: true } }, mapOpts));
-    map.openalbedo = attach(map, { theme, api, onStatus });
+    const map = new maplibregl.Map(Object.assign({ style: baseStyle(theme), attributionControl: { compact: true } }, mapOpts));
+    map.openalbedo = attach(map, { theme, api, onStatus, overview: true });
     return map;
   }
 
-  global.OpenAlbedoMaps = { map: makeMap, attach, file, version: VERSION };
+  global.OpenAlbedoMaps = { map: makeMap, attach, file, version: VERSION, _joinTiles: joinTiles };
 })(window);

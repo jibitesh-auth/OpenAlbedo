@@ -279,5 +279,6 @@ def test_layers_api_takes_a_buildings_source():
 
 def test_sdk_loads_buildings_files_and_credits_overture():
     js = (ROOT / "openalbedo/web/static/js/openalbedo-maps.js").read_text(encoding="utf-8")
-    assert "buildings_url" in js and "&buildings=BLD" in js
+    # One world source: a region's buildings file takes the place of the base map's buildings.
+    assert "buildings_url" in js and 'rename: { buildings: "building" }' in js
     assert "Overture Maps Foundation" in js and "© OpenStreetMap contributors" in js
