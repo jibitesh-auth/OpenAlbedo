@@ -22,6 +22,7 @@ footprints (OpenStreetMap joined with Microsoft and Google Open Buildings; ODbL)
 from __future__ import annotations
 
 import json
+import math
 import logging
 import os
 import struct
@@ -41,6 +42,7 @@ HF_DATASET_REPO = os.environ.get(
 MANIFEST_PATH = Path(__file__).resolve().parents[2] / "data" / "map_regions.json"
 MANIFEST_MAX_AGE_S = 24 * 3600
 HEADER_BYTES = 127
+OVERVIEW_FILE = "openalbedo-world-overview.pmtiles"  # the whole world up to zoom 8 (scripts/build_world_overview.py)
 BUILDINGS_PREFIX = "openalbedo-buildings-"
 BUILDINGS_LAYER = "buildings"  # the one layer in a buildings file
 ROADS_PREFIX = "openalbedo-roads-"  # road network for directions (scripts/build_road_graph.py)
@@ -141,6 +143,11 @@ def with_public_fields(manifest: Dict[str, Any]) -> Dict[str, Any]:
     """
     local = _local_buildings()
     boxes = _wide_region_boxes()
+    cells = region_cells()
+    overview = manifest.get("overview")
+    if not overview and (LOCAL_TILES_DIR / OVERVIEW_FILE).exists():
+        # Built on this server and not published yet (scripts/build_world_overview.py).
+        overview = {"url": f"/tiles/{OVERVIEW_FILE}", "maxzoom": 8}
     regions = []
     for r in manifest.get("regions", []):
         extra: Dict[str, Any] = {"continent": continent_of(r["id"]), "download_url": f"/api/v1/map/regions/{r['id']}/download"}
@@ -150,8 +157,10 @@ def with_public_fields(manifest: Dict[str, Any]) -> Dict[str, Any]:
             extra["roads_url"] = local[roads_file_for(r["id"])]
         if r["bounds"][2] - r["bounds"][0] > 300 and r["id"] in boxes:
             extra["boxes"] = boxes[r["id"]]
+        if r["id"] in cells:
+            extra["cells"] = cells[r["id"]]
         regions.append({**r, **extra})
-    return {**manifest, "regions": regions}
+    return {**manifest, "overview": overview, "cell_zoom": CELL_Z, "regions": regions}
 
 
 def find_region(manifest: Dict[str, Any], region_id: str) -> Optional[Dict[str, Any]]:
@@ -170,7 +179,8 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
     roads = {Path(str(f.get("path", ""))).name: f for f in every if Path(str(f.get("path", ""))).name.startswith(ROADS_PREFIX)}
     files = [f for f in every if str(f.get("path", "")).endswith(".pmtiles")]
     buildings = {Path(f["path"]).name: f for f in files if is_buildings_file(f["path"])}
-    files = [f for f in files if not is_buildings_file(f["path"])]
+    overview_file = next((f for f in files if Path(f["path"]).name == OVERVIEW_FILE), None)
+    files = [f for f in files if not is_buildings_file(f["path"]) and Path(f["path"]).name != OVERVIEW_FILE]
 
     def _one(f: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         path = f["path"]
@@ -201,7 +211,13 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
     with ThreadPoolExecutor(max_workers=workers) as pool:
         regions = [r for r in pool.map(_one, files) if r is not None]
     regions.sort(key=lambda r: r["id"])
+    overview = None
+    if overview_file is not None:
+        head = _one(overview_file)
+        if head is not None:
+            overview = {k: head[k] for k in ("url", "size_mb", "minzoom", "maxzoom")}
     return {
+        "overview": overview,
         "name": "OpenAlbedo Maps",
         "licence": "ODbL 1.0, © OpenStreetMap contributors; buildings © Overture Maps Foundation",
         "schema": "OpenMapTiles (Planetiler); buildings: Overture Maps, layer 'buildings'",
@@ -319,6 +335,51 @@ def _wide_region_boxes() -> Dict[str, List[List[float]]]:
             if parts and max(b[2] for b in parts) - min(b[0] for b in parts) > 300:
                 _BOXES[rid] = parts
     return _BOXES
+
+
+CELL_Z = 7   # the grid of region_cells: squares of about 300 km
+_CELLS: Optional[Dict[str, List[int]]] = None
+
+
+def region_cells() -> Dict[str, List[int]]:
+    """For each region, the zoom-7 map squares its true outline touches (x * 128 + y).
+
+    A map square at a region border lies inside the bounding boxes of several regions, most of
+    which have nothing there. With these cells the map reads only the files that do, which
+    matters because a square waits for every file it reads (see openalbedo-maps.js)."""
+    global _CELLS
+    if _CELLS is None:
+        _CELLS = {}
+        try:
+            from shapely.geometry import box, shape
+            from shapely.prepared import prep
+            raw = json.loads(SHAPES_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError, ImportError):
+            return _CELLS
+        n = 2 ** CELL_Z
+
+        def lat(j: int) -> float:
+            return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * j / n))))
+
+        def row(la: float) -> int:
+            la = max(-85.0, min(85.0, la))
+            return min(n - 1, int((1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * n))
+
+        for rid, g in raw.items():
+            try:
+                outline = shape(g)
+            except Exception:
+                continue
+            cells = set()
+            for part in getattr(outline, "geoms", [outline]):
+                w, so, e, no = part.bounds
+                pp = prep(part)
+                for x in range(int((w + 180) / 360 * n), min(n - 1, int((e + 180) / 360 * n)) + 1):
+                    for y in range(row(no), row(so) + 1):
+                        if pp.intersects(box(x / n * 360 - 180, lat(y + 1), (x + 1) / n * 360 - 180, lat(y))):
+                            cells.add(x * n + y)
+            _CELLS[rid] = sorted(cells)
+    return _CELLS
 
 
 def regions_at(manifest: Dict[str, Any], lon: float, lat: float) -> List[Dict[str, Any]]:

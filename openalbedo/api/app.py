@@ -1751,7 +1751,7 @@ def _map_files() -> Dict[str, str]:
     manifest = world_map.get_manifest()
     if _MAP_FILES_MEMO["at"] != (id(manifest), manifest.get("updated_at")):
         files: Dict[str, str] = {}
-        for r in manifest.get("regions", []):
+        for r in manifest.get("regions", []) + ([manifest["overview"]] if manifest.get("overview") else []):
             for key in ("url", "buildings_url"):
                 url = r.get(key) or ""
                 if url.startswith("https://huggingface.co/") and url.endswith(".pmtiles"):
