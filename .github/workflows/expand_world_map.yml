@@ -8,6 +8,11 @@ name: Build OpenAlbedo Maps
 #   On demand      update, full (every region in one run), or one region.
 #   Monthly        GeoNames gazetteer, and Overture places for search (10-degree squares).
 #
+# Buildings: a second file per region, openalbedo-buildings-<slug>.pmtiles, from Overture Maps
+# (OpenStreetMap joined with Microsoft and Google Open Buildings). Every day the regions with a
+# base map but no buildings file go first, then files older than 30 days (Overture releases
+# monthly). 20 a day; set buildings_batch to 0 to skip. single-region builds both files.
+#
 # Needs the repository secrets HF_TOKEN (or HF_TOKEN_ANKITA) and HF_DATASET_REPO.
 # Free: the repository is public, so GitHub Actions minutes cost nothing.
 
@@ -29,6 +34,11 @@ on:
         description: "single-region: Geofabrik path, for example asia/india/eastern-zone"
         required: false
         default: "asia/india/eastern-zone"
+        type: string
+      buildings_batch:
+        description: "Overture buildings: how many regions this run (0 = none; full = every region with a map)"
+        required: false
+        default: "20"
         type: string
       search_data:
         description: "Also rebuild the search data (GeoNames and Overture places)"
@@ -63,6 +73,9 @@ jobs:
       chunk0: ${{ steps.plan.outputs.chunk0 }}
       chunk1: ${{ steps.plan.outputs.chunk1 }}
       chunk2: ${{ steps.plan.outputs.chunk2 }}
+      buildings0: ${{ steps.plan.outputs.buildings0 }}
+      buildings1: ${{ steps.plan.outputs.buildings1 }}
+      buildings2: ${{ steps.plan.outputs.buildings2 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -74,6 +87,7 @@ jobs:
           MODE: ${{ github.event.inputs.build_mode || 'update' }}
           BATCH: ${{ github.event.inputs.batch_size || '40' }}
           REGION: ${{ github.event.inputs.region || 'asia/india/eastern-zone' }}
+          BUILDINGS_BATCH: ${{ github.event.inputs.buildings_batch || '20' }}
         run: |
           # A run can hold at most 256 jobs per list, so the world is split into three lists.
           if [ "$MODE" = "single-region" ]; then
@@ -86,6 +100,20 @@ jobs:
           else
             echo "chunk0=$(python scripts/discover_geofabrik_regions.py --mode update --batch-size "$BATCH")" >> "$GITHUB_OUTPUT"
             echo 'chunk1=[]' >> "$GITHUB_OUTPUT"; echo 'chunk2=[]' >> "$GITHUB_OUTPUT"
+          fi
+          # Overture buildings, the same three-list split.
+          if [ "$MODE" = "single-region" ]; then
+            echo "buildings0=$(python -c 'import json,os; print(json.dumps([os.environ["REGION"].strip("/")]))')" >> "$GITHUB_OUTPUT"
+            echo 'buildings1=[]' >> "$GITHUB_OUTPUT"; echo 'buildings2=[]' >> "$GITHUB_OUTPUT"
+          elif [ "$BUILDINGS_BATCH" = "0" ]; then
+            for i in 0 1 2; do echo "buildings$i=[]" >> "$GITHUB_OUTPUT"; done
+          elif [ "$MODE" = "full" ]; then
+            for i in 0 1 2; do
+              echo "buildings$i=$(python scripts/discover_geofabrik_regions.py --kind buildings --mode full --chunk $i --chunks 3)" >> "$GITHUB_OUTPUT"
+            done
+          else
+            echo "buildings0=$(python scripts/discover_geofabrik_regions.py --kind buildings --mode update --batch-size "$BUILDINGS_BATCH")" >> "$GITHUB_OUTPUT"
+            echo 'buildings1=[]' >> "$GITHUB_OUTPUT"; echo 'buildings2=[]' >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
 
@@ -111,6 +139,32 @@ jobs:
     uses: ./.github/workflows/build_map_regions.yml
     with:
       regions: ${{ needs.plan.outputs.chunk2 }}
+    secrets: inherit
+
+  # ---------------------------------------------------------------- Overture buildings
+  # After the base map lists, so a single-region run publishes the map before its buildings.
+  buildings-0:
+    needs: [plan, build-0]
+    if: ${{ always() && needs.plan.outputs.buildings0 != '[]' && needs.plan.outputs.buildings0 != '' }}
+    uses: ./.github/workflows/build_buildings_regions.yml
+    with:
+      regions: ${{ needs.plan.outputs.buildings0 }}
+    secrets: inherit
+
+  buildings-1:
+    needs: [plan, buildings-0]
+    if: ${{ always() && needs.plan.outputs.buildings1 != '[]' && needs.plan.outputs.buildings1 != '' }}
+    uses: ./.github/workflows/build_buildings_regions.yml
+    with:
+      regions: ${{ needs.plan.outputs.buildings1 }}
+    secrets: inherit
+
+  buildings-2:
+    needs: [plan, buildings-1]
+    if: ${{ always() && needs.plan.outputs.buildings2 != '[]' && needs.plan.outputs.buildings2 != '' }}
+    uses: ./.github/workflows/build_buildings_regions.yml
+    with:
+      regions: ${{ needs.plan.outputs.buildings2 }}
     secrets: inherit
 
   # ---------------------------------------------------------------- search data
@@ -188,7 +242,7 @@ jobs:
 
   # ---------------------------------------------------------------- index and dataset page
   publish-index:
-    needs: [plan, build-0, build-1, build-2, places, remove-duplicates]
+    needs: [plan, build-0, build-1, build-2, buildings-0, buildings-1, buildings-2, places, remove-duplicates]
     if: ${{ always() && (needs.plan.result == 'success' || needs.places.result == 'success' || needs.remove-duplicates.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -9,6 +9,12 @@ archive for any place and read it straight from the CDN with HTTP range requests
 Nothing is proxied through our servers, so the map costs nothing to serve.
 
 Bounds come from each archive's 127-byte PMTiles v3 header.
+
+Buildings: OpenStreetMap misses most buildings in India and much of Africa and Asia, so a
+second file per region, ``openalbedo-buildings-<slug>.pmtiles``, holds Overture Maps building
+footprints (OpenStreetMap joined with Microsoft and Google Open Buildings; ODbL). It is built by
+``scripts/build_overture_buildings_tiles.py``. Where a region has one, the index gives its
+``buildings_url`` and the style draws buildings from it from zoom 13 instead of from the base map.
 """
 
 from __future__ import annotations
@@ -33,6 +39,13 @@ HF_DATASET_REPO = os.environ.get(
 MANIFEST_PATH = Path(__file__).resolve().parents[2] / "data" / "map_regions.json"
 MANIFEST_MAX_AGE_S = 24 * 3600
 HEADER_BYTES = 127
+BUILDINGS_PREFIX = "openalbedo-buildings-"
+BUILDINGS_LAYER = "buildings"  # the one layer in a buildings file
+LOCAL_TILES_DIR = MANIFEST_PATH.parent / "sovereign_tiles"
+CREDIT = "OpenAlbedo Maps · © OpenStreetMap contributors"
+CREDIT_WITH_BUILDINGS = "OpenAlbedo Maps · © OpenStreetMap contributors · Overture Maps Foundation"
+# Base map files named before the continent prefix: region id -> full slug of its buildings file.
+_LEGACY_BUILDINGS_SLUG = {"openalbedo-eastern-zone": "asia-india-eastern-zone"}
 _LOCK = threading.Lock()
 _MEMO: Dict[str, Any] = {"manifest": None, "loaded_at": 0.0}
 
@@ -57,6 +70,17 @@ def parse_pmtiles_header(raw: bytes) -> Optional[Dict[str, Any]]:
         "bounds": [round(min_lon, 5), round(min_lat, 5), round(max_lon, 5), round(max_lat, 5)],
         "center": [round(c_lon, 5), round(c_lat, 5), int(center_zoom)],
     }
+
+
+def is_buildings_file(path: str) -> bool:
+    return Path(path).name.startswith(BUILDINGS_PREFIX)
+
+
+def buildings_file_for(region_id: str) -> str:
+    """'openalbedo-europe-malta' -> 'openalbedo-buildings-europe-malta.pmtiles'."""
+    slug = _LEGACY_BUILDINGS_SLUG.get(region_id) or (
+        region_id[len("openalbedo-"):] if region_id.startswith("openalbedo-") else region_id)
+    return f"{BUILDINGS_PREFIX}{slug}.pmtiles"
 
 
 def _region_name(path: str) -> str:
@@ -85,11 +109,26 @@ def continent_of(region_id: str) -> str:
     return "Other"
 
 
+def _local_buildings() -> Dict[str, str]:
+    """Buildings files on this server (data/sovereign_tiles), name -> /tiles/ URL. Self-hosting and testing."""
+    try:
+        return {f.name: f"/tiles/{f.name}" for f in LOCAL_TILES_DIR.glob(f"{BUILDINGS_PREFIX}*.pmtiles")}
+    except OSError:
+        return {}
+
+
 def with_public_fields(manifest: Dict[str, Any]) -> Dict[str, Any]:
-    """Adds continent and download URL to each region (works on older saved indexes too)."""
+    """Adds continent and download URL to each region (works on older saved indexes too).
+
+    A buildings file on this server is used for a region the published index has none for.
+    """
+    local = _local_buildings()
     regions = []
     for r in manifest.get("regions", []):
-        regions.append({**r, "continent": continent_of(r["id"]), "download_url": f"/api/v1/map/regions/{r['id']}/download"})
+        extra: Dict[str, Any] = {"continent": continent_of(r["id"]), "download_url": f"/api/v1/map/regions/{r['id']}/download"}
+        if not r.get("buildings_url") and buildings_file_for(r["id"]) in local:
+            extra["buildings_url"] = local[buildings_file_for(r["id"])]
+        regions.append({**r, **extra})
     return {**manifest, "regions": regions}
 
 
@@ -106,6 +145,8 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
     listing = sess.get(f"https://huggingface.co/api/datasets/{repo}/tree/main", timeout=timeout)
     listing.raise_for_status()
     files = [f for f in listing.json() if isinstance(f, dict) and str(f.get("path", "")).endswith(".pmtiles")]
+    buildings = {Path(f["path"]).name: f for f in files if is_buildings_file(f["path"])}
+    files = [f for f in files if not is_buildings_file(f["path"])]
 
     def _one(f: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         path = f["path"]
@@ -116,25 +157,31 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
             head = None
         if head is None:
             return None
-        return {
+        region = {
             "id": Path(path).stem,
             "name": _region_name(path),
             "url": archive_url(path, repo),
             "size_mb": round(float(f.get("size", 0)) / 1e6, 1),
             **head,
         }
+        b = buildings.get(buildings_file_for(region["id"]))
+        if b is not None:
+            region["buildings_url"] = archive_url(b["path"], repo)
+            region["buildings_size_mb"] = round(float(b.get("size", 0)) / 1e6, 1)
+        return region
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         regions = [r for r in pool.map(_one, files) if r is not None]
     regions.sort(key=lambda r: r["id"])
     return {
         "name": "OpenAlbedo Maps",
-        "licence": "ODbL 1.0, © OpenStreetMap contributors",
-        "schema": "OpenMapTiles (Planetiler)",
+        "licence": "ODbL 1.0, © OpenStreetMap contributors; buildings © Overture Maps Foundation",
+        "schema": "OpenMapTiles (Planetiler); buildings: Overture Maps, layer 'buildings'",
         "source": f"https://huggingface.co/datasets/{repo}",
         "updated_at": int(time.time()),
         "region_count": len(regions),
-        "total_size_gb": round(sum(r["size_mb"] for r in regions) / 1000.0, 1),
+        "buildings_count": sum(1 for r in regions if r.get("buildings_url")),
+        "total_size_gb": round(sum(r["size_mb"] + r.get("buildings_size_mb", 0) for r in regions) / 1000.0, 1),
         "regions": regions,
     }
 
@@ -246,8 +293,12 @@ def regions_at(manifest: Dict[str, Any], lon: float, lat: float) -> List[Dict[st
 SPRITE = "https://tiles.openfreemap.org/sprites/ofm_f384/ofm"
 
 
-def style_layers(source: str, theme: str = "light") -> List[Dict[str, Any]]:
-    """OpenMapTiles-schema layers for one archive source (used by the style and the web page)."""
+def style_layers(source: str, theme: str = "light", buildings_source: Optional[str] = None) -> List[Dict[str, Any]]:
+    """OpenMapTiles-schema layers for one archive source (used by the style and the web page).
+
+    With ``buildings_source`` (a region's Overture buildings file) buildings come from that file
+    from zoom 13; the base map's own, sparser OpenStreetMap buildings are not drawn.
+    """
     dark = theme == "dark"
     # Light is a full-colour general map. Dark is neutral grey, for heat overlays and night use.
     c = {
@@ -310,7 +361,9 @@ def style_layers(source: str, theme: str = "light") -> List[Dict[str, Any]]:
         {"id": pre + "water", "type": "fill", "source": s, "source-layer": "water", "paint": {"fill-color": c["water"]}},
         {"id": pre + "waterway", "type": "line", "source": s, "source-layer": "waterway", "minzoom": 8,
          "paint": {"line-color": c["water"], "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.5, 16, 3]}},
-        {"id": pre + "building", "type": "fill", "source": s, "source-layer": "building", "minzoom": 13,
+        {"id": pre + "building", "type": "fill", "minzoom": 13,
+         **({"source": buildings_source, "source-layer": BUILDINGS_LAYER} if buildings_source
+            else {"source": s, "source-layer": "building"}),
          "paint": {"fill-color": c["building"], "fill-outline-color": c["building_line"]}},
         {"id": pre + "road-case", "type": "line", "source": s, "source-layer": "transportation", "minzoom": 6, "filter": major,
          "layout": {"line-cap": "round", "line-join": "round"},
@@ -373,12 +426,16 @@ def build_style(region: Optional[Dict[str, Any]], theme: str = "light") -> Dict[
         "metadata": {"openalbedo:licence": "ODbL 1.0, © OpenStreetMap contributors"},
     }
     if region is not None:
+        buildings = region.get("buildings_url")
         style["sources"]["openalbedo"] = {
             "type": "vector",
             "url": f"pmtiles://{region['url']}",
-            "attribution": "OpenAlbedo Maps · © OpenStreetMap contributors",
+            "attribution": CREDIT_WITH_BUILDINGS if buildings else CREDIT,
         }
-        style["layers"] += style_layers("openalbedo", theme)
+        if buildings:
+            style["sources"]["openalbedo-buildings"] = {"type": "vector", "url": f"pmtiles://{buildings}"}
+            style["metadata"]["openalbedo:licence"] = "ODbL 1.0, © OpenStreetMap contributors, Overture Maps Foundation"
+        style["layers"] += style_layers("openalbedo", theme, "openalbedo-buildings" if buildings else None)
         style["center"] = region["center"][:2]
         style["zoom"] = max(region["minzoom"], min(region["center"][2], 12))
     return style
