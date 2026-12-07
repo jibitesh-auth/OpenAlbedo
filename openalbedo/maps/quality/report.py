@@ -12,7 +12,9 @@ def build(search_rows: Optional[List[Dict[str, Any]]], coverage_summary: Optiona
     rep: Dict[str, Any] = {"generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     if search_rows is not None:
         world = search_score.summarise([{**r, "all": "world"} for r in search_rows], "all")["world"]
+        exact = sum(r.get("spot") == "openstreetmap" for r in search_rows)
         rep["search"] = {"answer_key_saved": truth_saved, "hit_m": search_score.HIT_M, "world": world,
+                         "exact_spots": exact,
                          "continents": search_score.summarise(search_rows, "continent"),
                          "cities": search_score.summarise(search_rows, "city"),
                          "misses": [r for r in search_rows if not r["right_first"]]}
@@ -33,7 +35,9 @@ def markdown(rep: Dict[str, Any], worst: int = 12) -> str:
         lines += [f"**Search**, {w['questions']} well-known places in {len(s['cities'])} cities "
                   f"(answer key from Wikidata, {s.get('answer_key_saved')}): right place first "
                   f"**{_pct(w['right_first'])}**, in the first five {_pct(w['in_top'])}, "
-                  f"median error {w['median_error_m']} m, median time {w['median_ms']} ms.", "",
+                  f"median error {w['median_error_m']} m, median time {w['median_ms']} ms. "
+                  f"True spots: {s.get('exact_spots', 0)} exact from OpenStreetMap (linked by Wikidata id), "
+                  f"the rest Wikidata's own point.", "",
                   "| Continent | Right first | In first five | Median error (m) |", "|---|---|---|---|"]
         for name, c in sorted(s["continents"].items(), key=lambda kv: kv[1]["right_first"]):
             lines.append(f"| {name} | {_pct(c['right_first'])} | {_pct(c['in_top'])} | {c['median_error_m']} |")

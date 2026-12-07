@@ -45,17 +45,21 @@ def map_search() -> Callable[[str, float, float], List[Dict[str, Any]]]:
 
 
 def score_one(q: Dict[str, Any], answers: List[Dict[str, Any]], ms: float) -> Dict[str, Any]:
+    from openalbedo.maps.quality.truth import spot
+
+    t_lat, t_lon = spot(q)
     errs = []
     for a in answers[:TOP]:
         try:
-            errs.append(distance_m(q["lat"], q["lon"], float(a["lat"]), float(a["lon"])))
+            errs.append(distance_m(t_lat, t_lon, float(a["lat"]), float(a["lon"])))
         except (KeyError, TypeError, ValueError):
             errs.append(float("inf"))
     first = errs[0] if errs else float("inf")
     return {"city": q["city"], "continent": q["continent"], "query": q["query"], "qid": q.get("qid"),
             "first": answers[0].get("name") if answers else None,
             "error_m": None if math.isinf(first) else round(first),
-            "right_first": first <= HIT_M, "in_top": any(e <= HIT_M for e in errs), "ms": round(ms)}
+            "right_first": first <= HIT_M, "in_top": any(e <= HIT_M for e in errs), "ms": round(ms),
+            "spot": "openstreetmap" if "osm_lat" in q else "wikidata"}
 
 
 def run(questions: List[Dict[str, Any]], city_centre: Dict[str, tuple],
