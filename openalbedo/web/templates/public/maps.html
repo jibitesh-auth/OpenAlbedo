@@ -23,6 +23,8 @@
       <button type="button" class="mp-btn" data-mp-view="map" aria-pressed="true">Map</button>
       <button type="button" class="mp-btn" data-mp-view="satellite" aria-pressed="false">Satellite</button>
       <button type="button" class="mp-btn" data-mp-theme aria-pressed="false">Dark</button>
+      <button type="button" class="mp-btn" data-mp-3d aria-pressed="false">3D</button>
+      <button type="button" class="mp-btn" data-mp-save title="Save this area to use without a connection">Offline</button>
       <a class="mp-btn mp-btn-link" href="#developers">Map API</a>
     </div>
   </div>
@@ -31,6 +33,21 @@
     <h2 data-mp-card-title>This place</h2>
     <p class="mp-card-text" data-mp-card-text></p>
     <p class="mp-card-code"><span data-mp-card-code></span> <button type="button" class="mp-link" data-mp-card-copy>Copy</button></p>
+    <div class="mp-card-near" role="group" aria-label="Directions">
+      <button type="button" class="mp-chip mp-chip-main" data-mp-dir-to>Directions</button>
+      <button type="button" class="mp-chip" data-mp-dir-from>Start here</button>
+    </div>
+    <div class="mp-dir" data-mp-dir hidden>
+      <p class="mp-dir-ends"><span>From</span> <b data-mp-dir-a>Your location</b><br><span>To</span> <b data-mp-dir-b>—</b></p>
+      <div class="mp-card-near" role="group" aria-label="Travel by">
+        <button type="button" class="mp-chip" data-mp-mode="car" aria-pressed="true">Car</button>
+        <button type="button" class="mp-chip" data-mp-mode="bicycle" aria-pressed="false">Bike</button>
+        <button type="button" class="mp-chip" data-mp-mode="foot" aria-pressed="false">Walk</button>
+        <button type="button" class="mp-link" data-mp-dir-clear>Clear</button>
+      </div>
+      <p class="mp-dir-sum" data-mp-dir-sum></p>
+      <ol class="mp-card-list" data-mp-dir-steps hidden></ol>
+    </div>
     <div class="mp-card-near" role="group" aria-label="Find nearby">
       <button type="button" class="mp-chip" data-mp-near="hospital">Hospitals</button>
       <button type="button" class="mp-chip" data-mp-near="police">Police</button>
@@ -157,4 +174,4 @@
 </section>
 {% endblock %}
 
-{% block scripts %}<script src="{{ asset('js/openalbedo-maps.js') }}" defer></script><script src="{{ asset('js/maps.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ asset('js/openalbedo-maps.js') }}" defer></script><script src="{{ asset('js/openalbedo-routing.js') }}" defer></script><script src="{{ asset('js/maps.js') }}" defer></script>{% endblock %}

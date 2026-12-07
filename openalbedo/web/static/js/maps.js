@@ -51,6 +51,73 @@
     await map.openalbedo.setTheme(next);
   });
 
+  /* 3D: tilt the map; buildings stand up from zoom 15 */
+  $("[data-mp-3d]").addEventListener("click", (e) => {
+    const on = map.getPitch() < 10;
+    e.currentTarget.setAttribute("aria-pressed", String(on));
+    map.easeTo(on ? { pitch: 60, zoom: Math.max(map.getZoom(), 16.5) } : { pitch: 0, bearing: 0 });
+  });
+  map.on("pitchend", () => $("[data-mp-3d]").setAttribute("aria-pressed", String(map.getPitch() >= 10)));
+
+  /* offline: maps-sw.js keeps what is read; Save offline reads every tile of the view now */
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/maps-sw.js", { scope: "/maps" }).catch(() => {});
+  const MAX_SAVE = 2500;
+  const tileXY = (lon, lat, z) => {
+    const n = 2 ** z, r = (Math.max(-85.05, Math.min(85.05, lat)) * Math.PI) / 180;
+    return [Math.floor(((lon + 180) / 360) * n), Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n)];
+  };
+  function tilesIn(b, z0, z1) {
+    const out = [];
+    for (let z = z0; z <= z1; z++) {
+      const [x0, y0] = tileXY(b.getWest(), b.getNorth(), z), [x1, y1] = tileXY(b.getEast(), b.getSouth(), z);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push([z, x, y]);
+    }
+    return out;
+  }
+  const saveBtn = $("[data-mp-save]");
+  saveBtn.addEventListener("click", async () => {
+    if (!navigator.serviceWorker || !navigator.serviceWorker.controller) {
+      status.textContent = "Saving needs this page to be opened once more. Reload, then try again."; return;
+    }
+    if (map.getZoom() < 10) { status.textContent = "Zoom in to a city or smaller to save it."; return; }
+    const b = map.getBounds(), c = map.getCenter();
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/v1/map/regions/at?lat=${c.lat.toFixed(5)}&lon=${c.lng.toFixed(5)}`);
+      const r = ((await res.json()).regions || [])[0];
+      if (!r) { status.textContent = "There is no map here to save yet."; return; }
+      const abs = (u) => new URL(u, location.href).href;
+      const jobs = tilesIn(b, Math.max(0, Math.floor(map.getZoom()) - 1), r.maxzoom || 14).map((t) => [abs(r.url), t]);
+      if (r.buildings_url) tilesIn(b, 13, 15).forEach((t) => jobs.push([abs(r.buildings_url), t]));
+      if (jobs.length > MAX_SAVE) { status.textContent = "This view is too big to save. Zoom in a little."; return; }
+      const files = new Map();
+      let done = 0;
+      const next = async () => {
+        while (jobs.length) {
+          const [url, [z, x, y]] = jobs.pop();
+          if (!files.has(url)) files.set(url, new pmtiles.PMTiles(url));
+          try { await files.get(url).getZxy(z, x, y); } catch (_) { /* a tile that is not there */ }
+          done++;
+          if (done % 25 === 0) status.textContent = `Saving the map for offline use… ${done} pieces`;
+        }
+      };
+      await Promise.all([next(), next(), next(), next(), next(), next()]);
+      // The road squares of the view, for directions without a connection.
+      if (r.roads_url) {
+        const roads = OpenAlbedoRouting.open(abs(r.roads_url));
+        const idx = await roads.ready();
+        const d = idx.cell_deg;
+        // The squares of the view and one ring around them: a route often runs a little outside.
+        for (let ix = Math.floor(b.getWest() / d) - 1; ix <= Math.floor(b.getEast() / d) + 1; ix++) {
+          for (let iy = Math.floor(b.getSouth() / d) - 1; iy <= Math.floor(b.getNorth() / d) + 1; iy++) await roads.square(`${ix}_${iy}`);
+        }
+      }
+      status.textContent = `Saved. This area${r.roads_url ? " and its directions" : ""} now work without a connection.`;
+    } catch (_) {
+      status.textContent = "Saving stopped. Check your connection and try again.";
+    } finally { saveBtn.disabled = false; }
+  });
+
   /* search */
   const q = $("[data-mp-q]"), list = $("[data-mp-sugs]");
   const fix = $("[data-mp-fix]"), fixStatus = $("[data-mp-fix-status]");
@@ -201,6 +268,15 @@
         btn.append(name, sm);
         btn.addEventListener("click", () => map.flyTo({ center: [p.lon, p.lat], zoom: 17 }));
         li.append(btn);
+        if (p.phone || p.website) {
+          const links = document.createElement("p"); links.className = "mp-card-links";
+          if (p.phone) { const a = document.createElement("a"); a.href = "tel:" + p.phone.replace(/[^+0-9]/g, ""); a.textContent = "Call " + p.phone; links.append(a); }
+          if (p.website && /^https?:\/\//i.test(p.website)) {
+            const a = document.createElement("a"); a.href = p.website; a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
+            a.textContent = "Website"; links.append(a);
+          }
+          li.append(links);
+        }
         nearMarkers.push(new maplibregl.Marker({ color: "#d4351c", scale: 0.7 }).setLngLat([p.lon, p.lat]).addTo(map));
         return li;
       });
@@ -210,6 +286,117 @@
       map.fitBounds(b2, { padding: { top: 80, bottom: 80, left: Math.min(420, window.innerWidth / 2), right: 80 }, maxZoom: 16 });
     } catch (_) { note("No connection. Try again."); }
   }));
+
+  /* directions: worked out on this device from the region's road file, no server */
+  const dir = $("[data-mp-dir]"), dirA = $("[data-mp-dir-a]"), dirB = $("[data-mp-dir-b]");
+  const dirSum = $("[data-mp-dir-sum]"), dirSteps = $("[data-mp-dir-steps]");
+  const ROUTE = "mp-route";
+  const roadFiles = new Map();          // url -> OpenAlbedoRouting road file, kept for the next route
+  let from = null, to = null, mode = "car", routeData = null, routeRun = 0;
+  const startPin = new maplibregl.Marker({ color: "#127a3a", scale: 0.8 });
+  const endPin = new maplibregl.Marker({ color: "#d4351c", scale: 0.8 });
+  const nameOf = (p) => p.title || (p.where && p.where.text) || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
+  const duration = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+
+  function drawRoute() {
+    if (!routeData) return;
+    if (!map.getSource(ROUTE)) map.addSource(ROUTE, { type: "geojson", data: routeData });
+    else map.getSource(ROUTE).setData(routeData);
+    if (!map.getLayer(ROUTE + "-casing")) {
+      map.addLayer({ id: ROUTE + "-casing", type: "line", source: ROUTE, layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#0b3d91", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 5, 16, 11] } });
+      map.addLayer({ id: ROUTE, type: "line", source: ROUTE, layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#3b82f6", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 3, 16, 7] } });
+    }
+  }
+  function clearRoute() {
+    routeData = null; routeRun++;
+    [ROUTE, ROUTE + "-casing"].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
+    if (map.getSource(ROUTE)) map.removeSource(ROUTE);
+    dirSum.textContent = ""; dirSteps.hidden = true; dirSteps.replaceChildren();
+  }
+  // Region layers and satellite imagery are added as the map moves; keep the route on top of them.
+  map.on("idle", () => {
+    if (!routeData) return;
+    if (!map.getLayer(ROUTE)) { drawRoute(); return; }
+    const layers = map.getStyle().layers;
+    if (layers[layers.length - 1].id !== ROUTE) { map.moveLayer(ROUTE + "-casing"); map.moveLayer(ROUTE); }
+  });
+
+  async function roadsFor(a, b) {
+    const at = async (p) => {
+      const res = await fetch(`/api/v1/map/regions/at?lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}`);
+      return res.ok ? (await res.json()).regions || [] : [];
+    };
+    const [ra, rb] = await Promise.all([at(a), at(b)]);
+    const ids = new Set(rb.map((r) => r.id));
+    const both = ra.filter((r) => r.roads_url && ids.has(r.id));
+    if (!both.length) return null;
+    const url = both[0].roads_url;
+    if (!roadFiles.has(url)) roadFiles.set(url, OpenAlbedoRouting.open(url));
+    return roadFiles.get(url);
+  }
+
+  async function findRoute() {
+    dir.hidden = false;
+    dirA.textContent = from ? nameOf(from) : "Your location";
+    dirB.textContent = to ? nameOf(to) : "Tap the map, then Directions";
+    if (from) startPin.setLngLat([from.lon, from.lat]).addTo(map); else startPin.remove();
+    if (to) endPin.setLngLat([to.lon, to.lat]).addTo(map); else endPin.remove();
+    clearRoute();
+    if (!from || !to) { dirSum.textContent = !from ? "Tap where you start, then Start here." : ""; return; }
+    const run = routeRun;
+    dirSum.textContent = "Finding the way…";
+    try {
+      const roads = await roadsFor(from, to);
+      if (run !== routeRun) return;
+      if (!roads) { dirSum.textContent = "Directions are not ready for this area yet."; return; }
+      const r = await roads.route(from, to, mode);
+      if (run !== routeRun) return;
+      routeData = { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: r.coordinates } };
+      drawRoute();
+      dirSum.replaceChildren();
+      const b = document.createElement("b"); b.textContent = duration(r.duration_s);
+      dirSum.append(b, ` · ${metres(r.distance_m)}`);
+      // Short pieces between two parts of the same road are folded into it.
+      const steps = [];
+      r.steps.filter((s) => s.distance_m >= 40).forEach((s) => {
+        const last = steps[steps.length - 1];
+        if (last && last.name === s.name) last.distance_m += s.distance_m; else steps.push({ ...s });
+      });
+      const rows = steps.map((s) => {
+        const li = document.createElement("li"); li.className = "mp-sug-note";
+        li.textContent = `${s.name || "Unnamed road"} · ${metres(s.distance_m)}`;
+        return li;
+      });
+      dirSteps.replaceChildren(...rows); dirSteps.hidden = !rows.length;
+      const bb = new maplibregl.LngLatBounds(r.coordinates[0], r.coordinates[0]);
+      r.coordinates.forEach((c) => bb.extend(c));
+      map.fitBounds(bb, { padding: { top: 80, bottom: 80, left: Math.min(420, window.innerWidth / 2), right: 80 }, maxZoom: 17 });
+    } catch (e) {
+      if (run === routeRun) dirSum.textContent = e.message || "No route found.";
+    }
+  }
+  const herePoint = () => ({ lat: here.lat, lon: here.lon, where: here.where, title: cardTitle.textContent !== "This place" ? cardTitle.textContent : null });
+  $("[data-mp-dir-to]").addEventListener("click", () => {
+    if (!here) return;
+    to = herePoint();
+    if (from || !navigator.geolocation) { findRoute(); return; }
+    dirSum.textContent = "Finding your location…"; dir.hidden = false;
+    navigator.geolocation.getCurrentPosition(
+      (p) => { from = { lat: p.coords.latitude, lon: p.coords.longitude, title: "Your location" }; findRoute(); },
+      () => { from = null; findRoute(); },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 });
+  });
+  $("[data-mp-dir-from]").addEventListener("click", () => { if (here) { from = herePoint(); findRoute(); } });
+  dir.querySelectorAll("[data-mp-mode]").forEach((b) => b.addEventListener("click", () => {
+    mode = b.dataset.mpMode;
+    dir.querySelectorAll("[data-mp-mode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    findRoute();
+  }));
+  $("[data-mp-dir-clear]").addEventListener("click", () => {
+    from = to = null; clearRoute(); startPin.remove(); endPin.remove(); dir.hidden = true;
+  });
 
   q.addEventListener("keydown", (e) => { if (e.key === "Enter") { const b = list.querySelector("button"); if (b) b.click(); } if (e.key === "Escape") list.hidden = true; });
 })();

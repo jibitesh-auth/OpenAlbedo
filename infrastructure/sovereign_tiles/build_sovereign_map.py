@@ -305,6 +305,8 @@ def main():
     parser.add_argument("--region", default="asia/india/eastern-zone", help="Geofabrik region path (e.g. asia/india)")
     parser.add_argument("--out-dir", default="data/sovereign_tiles", help="Output directory for .pbf and .pmtiles")
     parser.add_argument("--execute", action="store_true", help="Actually download & invoke Planetiler (requires Java 21+)")
+    parser.add_argument("--download-only", action="store_true",
+                        help="With --execute: only download the region's .osm.pbf (for the road network build)")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -332,10 +334,10 @@ def main():
         print("\nDry-run complete. Pass --execute (with Java 21+ installed) to download & build locally.")
         return
 
-    if shutil.which("java") is None:
+    if shutil.which("java") is None and not args.download_only:
         raise RuntimeError("Java 21+ is required on PATH to run Planetiler.")
 
-    if not jar_path.exists() or jar_path.stat().st_size < 1_000_000:
+    if not args.download_only and (not jar_path.exists() or jar_path.stat().st_size < 1_000_000):
         print(f"Downloading Planetiler -> {jar_path} ...")
         _download_atomic(PLANETILER_URL, jar_path)
 
@@ -388,6 +390,9 @@ def main():
         if not _looks_like_osm_pbf(pbf_path):
             raise RuntimeError(f"Downloaded file is not a valid OSM PBF: {pbf_path}")
 
+    if args.download_only:
+        print(f"[DONE] Downloaded {pbf_path}")
+        return
     subprocess.run(cmd, check=True)
     if not pmtiles_path.exists() or pmtiles_path.stat().st_size < 1024:
         raise RuntimeError(f"Planetiler produced missing or invalid archive: {pmtiles_path}")

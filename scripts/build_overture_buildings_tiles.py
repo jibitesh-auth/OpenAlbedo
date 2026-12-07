@@ -27,6 +27,7 @@ and tippecanoe 2.17 or newer (for .pmtiles output). Free, no key.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import shlex
@@ -255,12 +256,13 @@ def build(slug: str, bbox: BBox, outline: Optional[Dict[str, Any]], out_dir: Pat
     cmd = tippecanoe_command(out, f"OpenAlbedo buildings {slug}", desc, tippecanoe)
     if shutil.which(cmd[0]) is None:
         raise SystemExit(f"{cmd[0]} not found. Install tippecanoe 2.17 or newer, or use --geojson-only.")
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, text=True, encoding="utf-8", newline="\n")
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
+    sink = io.TextIOWrapper(proc.stdin, encoding="utf-8", newline="\n")
     try:
-        n = write_lines(lines, proc.stdin)
+        n = write_lines(lines, sink)
     finally:
-        proc.stdin.close()
+        sink.close()
     if proc.wait() != 0:
         raise SystemExit(f"tippecanoe stopped with code {proc.returncode}")
     if n == 0:

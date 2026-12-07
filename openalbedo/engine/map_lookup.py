@@ -19,6 +19,7 @@ from __future__ import annotations
 import gzip
 import logging
 import math
+import re
 import struct
 import threading
 from collections import OrderedDict
@@ -384,6 +385,10 @@ def _world(lat: float, lon: float, z: int) -> Tuple[float, float]:
     return (lon + 180.0) / 360.0 * n, (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
 
 
+# Lines in the transportation layers that are not roads people stand on.
+NOT_ROADS = {"rail", "transit", "ferry", "aerialway", "cable_car", "gondola", "busway"}
+
+
 def nearest_road(url: str, lat: float, lon: float, radius_m: float = 200.0, reader: Optional[PMTilesReader] = None,
                  zoom: int = ROAD_ZOOM) -> Optional[Dict[str, Any]]:
     """The nearest road to a point in one map file: named roads first, then any road within 60 m."""
@@ -408,7 +413,7 @@ def nearest_road(url: str, lat: float, lon: float, radius_m: float = 200.0, read
                 px, py = (wx - tx) * ext, (wy - ty) * ext
                 unit_m = tile_m / ext
                 for props, gtype, lines in layer["features"]:
-                    if gtype != 2:
+                    if gtype != 2 or props.get("class") in NOT_ROADS:
                         continue
                     d = min((_segment_distance(px, py, a, b) for line in lines for a, b in zip(line, line[1:])), default=math.inf)
                     d *= unit_m
@@ -475,17 +480,30 @@ def bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
     return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int(((deg + 360) % 360 + 22.5) // 45) % 8]
 
 
+def _contact(phone: Optional[str], website: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """A phone number of digits, spaces and + ( ) - only, and an http(s) web address; anything else is dropped."""
+    phone = phone.strip() if isinstance(phone, str) else None
+    if not phone or not re.fullmatch(r"\+?[0-9 ()\-]{5,24}", phone):
+        phone = None
+    website = website.strip() if isinstance(website, str) else None
+    if not website or not re.match(r"^https?://[^\s<>\"']+$", website, re.I):
+        website = None
+    return phone, website
+
+
 def nearby(places, lat: float, lon: float, kind: Optional[str] = None, radius_km: float = 5.0, limit: int = 10,
            min_confidence: float = 0.5) -> List[Dict[str, Any]]:
     """Places of one kind (NEARBY_KINDS) or of any kind around a point, closest first."""
     cats = NEARBY_KINDS[kind] if kind else None
     rows = places.near(lat, lon, radius_km, cats, min_confidence)
     out = []
-    for name, cat, addr, plat, plon, conf in rows:
+    for name, cat, addr, plat, plon, conf, *contact in rows:
         d = distance_m(lat, lon, plat, plon)
         if d <= radius_km * 1000:
+            phone, website = _contact(*(list(contact) + [None, None])[:2])
             out.append({"name": name, "category": cat, "address": addr or None, "lat": plat, "lon": plon,
-                        "distance_m": round(d), "direction": bearing(lat, lon, plat, plon), "plus_code": encode(plat, plon)})
+                        "distance_m": round(d), "direction": bearing(lat, lon, plat, plon), "plus_code": encode(plat, plon),
+                        "phone": phone or None, "website": website or None})
     out.sort(key=lambda p: p["distance_m"])
     return out[:limit]
 
@@ -521,7 +539,7 @@ def where(lat: float, lon: float, places=None, gazetteer=None, map_url: Optional
               f"near {landmark['name']}" if landmark else None,
               (area.get("locality") or {}).get("name"),
               (area.get("city") or {}).get("name"),
-              area.get("state"), area.get("country")):
+              area.get("district"), area.get("state"), area.get("country")):
         if p and p not in parts:
             parts.append(p)
     return {
@@ -533,6 +551,7 @@ def where(lat: float, lon: float, places=None, gazetteer=None, map_url: Optional
         "landmark": landmark,
         "locality": (area.get("locality") or {}).get("name"),
         "city": (area.get("city") or {}).get("name"),
+        "district": area.get("district"),
         "state": area.get("state"),
         "country": area.get("country"),
         "country_code": area.get("country_code"),

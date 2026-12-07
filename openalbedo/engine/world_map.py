@@ -41,6 +41,7 @@ MANIFEST_MAX_AGE_S = 24 * 3600
 HEADER_BYTES = 127
 BUILDINGS_PREFIX = "openalbedo-buildings-"
 BUILDINGS_LAYER = "buildings"  # the one layer in a buildings file
+ROADS_PREFIX = "openalbedo-roads-"  # road network for directions (scripts/build_road_graph.py)
 LOCAL_TILES_DIR = MANIFEST_PATH.parent / "sovereign_tiles"
 CREDIT = "OpenAlbedo Maps · © OpenStreetMap contributors"
 CREDIT_WITH_BUILDINGS = "OpenAlbedo Maps · © OpenStreetMap contributors · Overture Maps Foundation"
@@ -83,6 +84,11 @@ def buildings_file_for(region_id: str) -> str:
     return f"{BUILDINGS_PREFIX}{slug}.pmtiles"
 
 
+def roads_file_for(region_id: str) -> str:
+    """'openalbedo-europe-malta' -> 'openalbedo-roads-europe-malta.bin'."""
+    return buildings_file_for(region_id).replace(BUILDINGS_PREFIX, ROADS_PREFIX, 1).replace(".pmtiles", ".bin")
+
+
 def _region_name(path: str) -> str:
     slug = Path(path).name[len("openalbedo-"):-len(".pmtiles")] if path.startswith("openalbedo-") else Path(path).stem
     parts = slug.split("-")
@@ -110,9 +116,10 @@ def continent_of(region_id: str) -> str:
 
 
 def _local_buildings() -> Dict[str, str]:
-    """Buildings files on this server (data/sovereign_tiles), name -> /tiles/ URL. Self-hosting and testing."""
+    """Buildings and road files on this server (data/sovereign_tiles), name -> /tiles/ URL. Self-hosting and testing."""
     try:
-        return {f.name: f"/tiles/{f.name}" for f in LOCAL_TILES_DIR.glob(f"{BUILDINGS_PREFIX}*.pmtiles")}
+        files = list(LOCAL_TILES_DIR.glob(f"{BUILDINGS_PREFIX}*.pmtiles")) + list(LOCAL_TILES_DIR.glob(f"{ROADS_PREFIX}*.bin"))
+        return {f.name: f"/tiles/{f.name}" for f in files}
     except OSError:
         return {}
 
@@ -128,6 +135,8 @@ def with_public_fields(manifest: Dict[str, Any]) -> Dict[str, Any]:
         extra: Dict[str, Any] = {"continent": continent_of(r["id"]), "download_url": f"/api/v1/map/regions/{r['id']}/download"}
         if not r.get("buildings_url") and buildings_file_for(r["id"]) in local:
             extra["buildings_url"] = local[buildings_file_for(r["id"])]
+        if not r.get("roads_url") and roads_file_for(r["id"]) in local:
+            extra["roads_url"] = local[roads_file_for(r["id"])]
         regions.append({**r, **extra})
     return {**manifest, "regions": regions}
 
@@ -144,7 +153,9 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
     sess = requests.Session()
     listing = sess.get(f"https://huggingface.co/api/datasets/{repo}/tree/main", timeout=timeout)
     listing.raise_for_status()
-    files = [f for f in listing.json() if isinstance(f, dict) and str(f.get("path", "")).endswith(".pmtiles")]
+    every = [f for f in listing.json() if isinstance(f, dict)]
+    roads = {Path(str(f.get("path", ""))).name: f for f in every if Path(str(f.get("path", ""))).name.startswith(ROADS_PREFIX)}
+    files = [f for f in every if str(f.get("path", "")).endswith(".pmtiles")]
     buildings = {Path(f["path"]).name: f for f in files if is_buildings_file(f["path"])}
     files = [f for f in files if not is_buildings_file(f["path"])]
 
@@ -168,6 +179,10 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
         if b is not None:
             region["buildings_url"] = archive_url(b["path"], repo)
             region["buildings_size_mb"] = round(float(b.get("size", 0)) / 1e6, 1)
+        rd = roads.get(roads_file_for(region["id"]))
+        if rd is not None:
+            region["roads_url"] = archive_url(rd["path"], repo)
+            region["roads_size_mb"] = round(float(rd.get("size", 0)) / 1e6, 1)
         return region
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -181,7 +196,9 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
         "updated_at": int(time.time()),
         "region_count": len(regions),
         "buildings_count": sum(1 for r in regions if r.get("buildings_url")),
-        "total_size_gb": round(sum(r["size_mb"] + r.get("buildings_size_mb", 0) for r in regions) / 1000.0, 1),
+        "roads_count": sum(1 for r in regions if r.get("roads_url")),
+        "total_size_gb": round(sum(r["size_mb"] + r.get("buildings_size_mb", 0) + r.get("roads_size_mb", 0)
+                                   for r in regions) / 1000.0, 1),
         "regions": regions,
     }
 
@@ -293,6 +310,14 @@ def regions_at(manifest: Dict[str, Any], lon: float, lat: float) -> List[Dict[st
 SPRITE = "https://tiles.openfreemap.org/sprites/ofm_f384/ofm"
 
 
+# Building height in metres: Overture's height, or 3 m a floor, or OpenMapTiles' render_height, or 6 m.
+BUILDING_HEIGHT = ["case",
+                   ["has", "height"], ["to-number", ["get", "height"], 6],
+                   ["has", "num_floors"], ["*", 3, ["to-number", ["get", "num_floors"], 2]],
+                   ["has", "render_height"], ["to-number", ["get", "render_height"], 6],
+                   6]
+
+
 def style_layers(source: str, theme: str = "light", buildings_source: Optional[str] = None) -> List[Dict[str, Any]]:
     """OpenMapTiles-schema layers for one archive source (used by the style and the web page).
 
@@ -300,6 +325,8 @@ def style_layers(source: str, theme: str = "light", buildings_source: Optional[s
     from zoom 13; the base map's own, sparser OpenStreetMap buildings are not drawn.
     """
     dark = theme == "dark"
+    bsrc = ({"source": buildings_source, "source-layer": BUILDINGS_LAYER} if buildings_source
+            else {"source": source, "source-layer": "building"})
     # Light is a full-colour general map. Dark is neutral grey, for heat overlays and night use.
     c = {
         "water": "#1b2a36" if dark else "#9ccff2",
@@ -361,10 +388,16 @@ def style_layers(source: str, theme: str = "light", buildings_source: Optional[s
         {"id": pre + "water", "type": "fill", "source": s, "source-layer": "water", "paint": {"fill-color": c["water"]}},
         {"id": pre + "waterway", "type": "line", "source": s, "source-layer": "waterway", "minzoom": 8,
          "paint": {"line-color": c["water"], "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.5, 16, 3]}},
-        {"id": pre + "building", "type": "fill", "minzoom": 13,
-         **({"source": buildings_source, "source-layer": BUILDINGS_LAYER} if buildings_source
-            else {"source": s, "source-layer": "building"}),
+        {"id": pre + "building", "type": "fill", "minzoom": 13, "maxzoom": 15,
+         **bsrc,
          "paint": {"fill-color": c["building"], "fill-outline-color": c["building_line"]}},
+        # From zoom 15 buildings stand up to their height (flat seen from above, 3D when the map
+        # is tilted): the height in metres, else 3 m a floor, else 6 m.
+        {"id": pre + "building-3d", "type": "fill-extrusion", "minzoom": 15,
+         **bsrc,
+         "paint": {"fill-extrusion-color": c["building"],
+                   "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 15, 0, 16, BUILDING_HEIGHT],
+                   "fill-extrusion-opacity": 0.85}},
         {"id": pre + "road-case", "type": "line", "source": s, "source-layer": "transportation", "minzoom": 6, "filter": major,
          "layout": {"line-cap": "round", "line-join": "round"},
          "paint": {"line-color": c["road_major_case"], "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 6, 1, 18, 22]}},
