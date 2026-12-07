@@ -94,3 +94,21 @@ def test_report_markdown_names_the_weak_spots():
                               "holes": [], "no_buildings": 0, "not_checked": []}, "2026-12-07")
     text = report.markdown(rep)
     assert "right place first **50%**" in text and "| Lagos | 0% | 1 |" in text and "Coverage" in text
+
+
+def test_osm_spot_replaces_a_rough_wikidata_point(tmp_path):
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "places_osm_x.db")
+    db.execute("CREATE TABLE places (name TEXT, lat REAL, lon REAL, wikidata TEXT)")
+    db.executemany("INSERT INTO places VALUES (?,?,?,?)", [("Rajarani Temple", 20.2433, 85.8434, "Q1"),
+                                                         ("Far Away", 25.0, 80.0, "Q2")])
+    db.commit()
+    db.close()
+    qs = [{"qid": "Q1", "lat": 20.2383, "lon": 85.8336, "city": "B", "continent": "Asia", "query": "Rajarani Temple"},
+          {"qid": "Q2", "lat": 20.0, "lon": 85.0, "city": "B", "continent": "Asia", "query": "x"},
+          {"qid": "Q3", "lat": 20.0, "lon": 85.0, "city": "B", "continent": "Asia", "query": "y"}]
+    assert truth.link_osm(qs, truth.osm_lookup(tmp_path)) == 1                  # Q2 is 700 km off: not trusted
+    assert truth.spot(qs[0]) == (20.2433, 85.8434) and truth.spot(qs[2]) == (20.0, 85.0)
+    hit = search_score.score_one(qs[0], [{"name": "Rajarani Temple", "lat": 20.2434, "lon": 85.8433}], 10)
+    assert hit["right_first"] and hit["spot"] == "openstreetmap"

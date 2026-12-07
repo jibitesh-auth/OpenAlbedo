@@ -132,3 +132,46 @@ def refresh(cities: Iterable[City] = CITIES, path: Path = TRUTH_PATH, log=print)
 
 def load(path: Path = TRUTH_PATH) -> Dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def osm_lookup(folder: Path):
+    """A function (Wikidata id) -> (lat, lon) of the OpenStreetMap place linked to it, read from
+    the names files in a folder (places_osm_*.db, built with the wikidata column)."""
+    import sqlite3
+
+    conns = []
+    for p in sorted(folder.glob("places_osm_*.db")):
+        c = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        if any(r[1] == "wikidata" for r in c.execute("PRAGMA table_info(places)")):
+            conns.append(c)
+
+    def find(qid: str):
+        for c in conns:
+            row = c.execute("SELECT lat, lon FROM places WHERE wikidata = ? LIMIT 1", (qid,)).fetchone()
+            if row:
+                return row
+        return None
+
+    return find
+
+
+def link_osm(questions: List[Dict[str, Any]], find, max_km: float = 5.0) -> int:
+    """Give each question the exact spot of the OpenStreetMap place linked to the same Wikidata
+    item, kept beside Wikidata's own (often rough) point. A link more than max_km from
+    Wikidata's point is left out: one of the two is wrong, and we cannot tell which."""
+    from openalbedo.maps.quality.search_score import distance_m
+
+    n = 0
+    for q in questions:
+        q.pop("osm_lat", None)
+        q.pop("osm_lon", None)
+        got = find(q["qid"]) if q.get("qid") else None
+        if got and distance_m(q["lat"], q["lon"], got[0], got[1]) <= max_km * 1000:
+            q["osm_lat"], q["osm_lon"] = round(got[0], 6), round(got[1], 6)
+            n += 1
+    return n
+
+
+def spot(q: Dict[str, Any]) -> tuple:
+    """Where the place really is: OpenStreetMap's exact spot when linked, else Wikidata's."""
+    return (q["osm_lat"], q["osm_lon"]) if "osm_lat" in q else (q["lat"], q["lon"])
