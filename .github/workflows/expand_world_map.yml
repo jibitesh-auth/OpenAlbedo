@@ -41,12 +41,12 @@ on:
       buildings_batch:
         description: "Overture buildings: how many regions this run (0 = none; full = every region with a map)"
         required: false
-        default: "20"
+        default: "40"
         type: string
       roads_batch:
         description: "Road networks for directions: how many regions this run (0 = none)"
         required: false
-        default: "20"
+        default: "40"
         type: string
       search_data:
         description: "Also rebuild the search data (GeoNames and Overture places)"
@@ -98,8 +98,8 @@ jobs:
           MODE: ${{ github.event.inputs.build_mode || 'update' }}
           BATCH: ${{ github.event.inputs.batch_size || '40' }}
           REGION: ${{ github.event.inputs.region || 'asia/india/eastern-zone' }}
-          BUILDINGS_BATCH: ${{ github.event.inputs.buildings_batch || '20' }}
-          ROADS_BATCH: ${{ github.event.inputs.roads_batch || '20' }}
+          BUILDINGS_BATCH: ${{ github.event.inputs.buildings_batch || '40' }}
+          ROADS_BATCH: ${{ github.event.inputs.roads_batch || '40' }}
         run: |
           # A run can hold at most 256 jobs per list, so the world is split into three lists.
           if [ "$MODE" = "single-region" ]; then
@@ -280,7 +280,7 @@ jobs:
 
   # ---------------------------------------------------------------- cleanup
   remove-duplicates:
-    if: ${{ github.event.inputs.remove_duplicates == 'true' }}
+    if: ${{ github.event.inputs.remove_duplicates == 'true' || github.event.schedule == '23 4 * * *' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -318,3 +318,7 @@ jobs:
           print(manifest["region_count"], "regions,", manifest["total_size_gb"], "GB")
           PY
           python scripts/hf_dataset_card.py --push
+      - name: How complete the map is (quality.json on the dataset, summary on this page)
+        run: |
+          python scripts/map_quality.py --out data/map_quality.json --summary "$GITHUB_STEP_SUMMARY"
+          python scripts/cloud_publish_hf.py --file data/map_quality.json --path-in-repo quality.json

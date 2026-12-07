@@ -249,7 +249,7 @@ def _download_atomic(url: str, dest: Path) -> None:
     if shutil.which("curl"):
         try:
             cmd = [
-                "curl", "-4", "-sSL",
+                "curl", "-4", "-sSL", "--fail",
                 "-A", BROWSER_USER_AGENT,
                 "--connect-timeout", "20",
                 "--retry", "3",
@@ -257,7 +257,8 @@ def _download_atomic(url: str, dest: Path) -> None:
                 url
             ]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-            if res.returncode == 0 and tmp.exists() and tmp.stat().st_size > 100_000:
+            # A small island's whole map is a few kilobytes, so check the file, not its size.
+            if res.returncode == 0 and tmp.exists() and (_looks_like_osm_pbf(tmp) or tmp.stat().st_size > 100_000):
                 os.replace(tmp, dest)
                 return
         except Exception:
@@ -286,12 +287,13 @@ def _download_atomic(url: str, dest: Path) -> None:
                 for chunk in r.iter_content(chunk_size=262144):
                     if chunk:
                         f.write(chunk)
-            if tmp.exists() and tmp.stat().st_size > 100_000:
+            if tmp.exists() and (_looks_like_osm_pbf(tmp) or tmp.stat().st_size > 100_000):
                 os.replace(tmp, dest)
                 return
+            raise RuntimeError("the answer was not a map file")
     except FileNotFoundError:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 (reported to the caller, which tries the next source)
         last_exc = exc
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"Failed downloading {url}: {last_exc}")
@@ -369,6 +371,7 @@ def main():
         # Geofabrik sometimes refuses a runner for a few minutes. Go through every source,
         # wait, and go through them again before giving up; the next run retries anyway.
         last_err = None
+        refused = None  # a real failure (refused, rate limited), kept over a mirror's "not here"
         for wait_s in (0, 90, 300):
             if wait_s:
                 print(f"[WARN] No source answered; waiting {wait_s} s before trying again...")
@@ -381,12 +384,12 @@ def main():
                 except FileNotFoundError as exc:
                     last_err = exc  # this source does not carry the region
                 except Exception as exc:
-                    last_err = exc
+                    last_err = refused = exc
                     print(f"[WARN] {m_url} failed ({exc}); trying the next source...")
             if last_err is None:
                 break
         if last_err is not None:
-            raise last_err
+            raise refused or last_err
         if not _looks_like_osm_pbf(pbf_path):
             raise RuntimeError(f"Downloaded file is not a valid OSM PBF: {pbf_path}")
 

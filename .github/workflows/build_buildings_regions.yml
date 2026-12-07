@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       # Overture is read from public cloud storage, not Geofabrik, so no politeness limit;
       # this leaves room in the free plan's 20 parallel jobs for the base map builds.
-      max-parallel: 6
+      max-parallel: 4
       matrix:
         region: ${{ fromJson(inputs.regions) }}
     steps:

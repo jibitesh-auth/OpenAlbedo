@@ -260,11 +260,11 @@ def test_maps_page_offers_directions():
 
 # ------------------------------------------------------------------ 3D and offline
 
-def test_buildings_stand_up_from_zoom_15():
+def test_buildings_stand_up_from_zoom_16():
     layers = {l["id"]: l for l in world_map.style_layers("src", "light", "src-b")}
     flat, tall = layers["src-building"], layers["src-building-3d"]
-    assert flat["type"] == "fill" and flat["maxzoom"] == 15
-    assert tall["type"] == "fill-extrusion" and tall["minzoom"] == 15
+    assert flat["type"] == "fill" and flat["maxzoom"] == 16
+    assert tall["type"] == "fill-extrusion" and tall["minzoom"] == 16
     assert tall["source"] == "src-b" and tall["source-layer"] == "buildings"
     height = json.dumps(tall["paint"]["fill-extrusion-height"])
     assert '"height"' in height and '"num_floors"' in height and '"render_height"' in height

@@ -3,9 +3,11 @@
     python scripts/hf_remove_duplicates.py            # only lists what it would remove
     python scripts/hf_remove_duplicates.py --apply    # removes them in one commit (needs HF_TOKEN)
 
-These four bundles were built before the daily job learned to skip Geofabrik's bundles. Every
-place in them is also in a smaller regional file, so removing them loses nothing, saves about
-5 GB, and stops an app from picking a bundle when it should pick the region. The removal is
+The bundles were built before the daily job learned to skip Geofabrik's bundles. Every place
+in them is also in a smaller regional file, so removing them loses nothing, saves about 5 GB,
+and stops an app from picking a bundle when it should pick the region. South Africa is also
+published inside "South Africa and Lesotho", so its own three files (map, buildings, roads)
+repeat 1.7 GB. The daily workflow runs this with --apply, so a file listed here never comes back. The removal is
 one commit on the dataset, so it can be undone from the dataset's history.
 """
 import argparse
@@ -20,6 +22,9 @@ BUNDLES = [
     "openalbedo-central-america.pmtiles",
     "openalbedo-north-america-us-northeast.pmtiles",
     "openalbedo-north-america-us-pacific.pmtiles",
+    "openalbedo-africa-south-africa.pmtiles",
+    "openalbedo-buildings-africa-south-africa.pmtiles",
+    "openalbedo-roads-africa-south-africa.bin",
 ]
 
 
