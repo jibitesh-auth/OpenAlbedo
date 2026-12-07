@@ -83,10 +83,15 @@ class GeoNamesStore:
                     feature_code TEXT DEFAULT '',
                     country_code TEXT DEFAULT '',
                     admin1_code TEXT DEFAULT '',
-                    population INTEGER DEFAULT 0
+                    population INTEGER DEFAULT 0,
+                    admin2_code TEXT DEFAULT ''
                 )
                 """
             )
+            # Databases built before districts were kept get the column, empty until rebuilt.
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(geonames_places)")}
+            if "admin2_code" not in cols:
+                conn.execute("ALTER TABLE geonames_places ADD COLUMN admin2_code TEXT DEFAULT ''")
             conn.execute(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS geonames_fts USING fts5(
@@ -145,6 +150,7 @@ class GeoNamesStore:
                     fcode = parts[7]
                     cc = parts[8]
                     a1 = parts[10]
+                    a2 = parts[11]
                     pop = int(parts[14]) if parts[14] else 0
                 except (ValueError, IndexError):
                     continue
@@ -152,13 +158,13 @@ class GeoNamesStore:
                 if fclass not in {"P", "S", "A", "L", "T"}:
                     continue
 
-                batch.append((gid, name, asciiname, altnames, lat, lon, fclass, fcode, cc, a1, pop))
+                batch.append((gid, name, asciiname, altnames, lat, lon, fclass, fcode, cc, a1, pop, a2))
                 if len(batch) >= batch_size:
                     conn.executemany(
                         """
                         INSERT OR REPLACE INTO geonames_places
-                        (geonameid, name, asciiname, alternatenames, lat, lon, feature_class, feature_code, country_code, admin1_code, population)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (geonameid, name, asciiname, alternatenames, lat, lon, feature_class, feature_code, country_code, admin1_code, population, admin2_code)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         batch,
                     )
@@ -169,8 +175,8 @@ class GeoNamesStore:
                 conn.executemany(
                     """
                     INSERT OR REPLACE INTO geonames_places
-                    (geonameid, name, asciiname, alternatenames, lat, lon, feature_class, feature_code, country_code, admin1_code, population)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (geonameid, name, asciiname, alternatenames, lat, lon, feature_class, feature_code, country_code, admin1_code, population, admin2_code)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     batch,
                 )
@@ -297,13 +303,13 @@ class GeoNamesStore:
 
     def locate(self, lat: float, lon: float) -> Dict[str, Any]:
         """The places a point is in: nearest village or neighbourhood, the town or city it belongs
-        to, the state and the country. Missing parts are left out."""
+        to, the district, the state and the country. Missing parts are left out."""
         import math
 
         def km(r) -> float:
             return math.hypot((r["lon"] - lon) * 111.32 * math.cos(math.radians(lat)), (r["lat"] - lat) * 110.57)
 
-        cols = "name, lat, lon, feature_code, country_code, admin1_code, population"
+        cols = "name, lat, lon, feature_code, country_code, admin1_code, admin2_code, population"
         try:
             with closing(self._connect()) as conn:
                 near = conn.execute(
@@ -319,6 +325,13 @@ class GeoNamesStore:
                 state = conn.execute(
                     "SELECT name FROM geonames_places WHERE feature_code = 'ADM1' AND country_code = ? AND admin1_code = ? LIMIT 1",
                     ((town or local)["country_code"], (town or local)["admin1_code"])).fetchone()
+                # The district of the nearest place (GeoNames admin2), when the data has it.
+                district = None
+                if local["admin2_code"]:
+                    district = conn.execute(
+                        "SELECT name FROM geonames_places WHERE feature_code = 'ADM2' AND country_code = ? "
+                        "AND admin1_code = ? AND admin2_code = ? LIMIT 1",
+                        (local["country_code"], local["admin1_code"], local["admin2_code"])).fetchone()
         except sqlite3.Error as exc:
             logger.debug("GeoNames locate failed: %s", exc)
             return {}
@@ -326,6 +339,8 @@ class GeoNamesStore:
         out: Dict[str, Any] = {"country_code": cc, "country": _country_names().get(cc, cc) or None}
         if state:
             out["state"] = re.sub(r"^(State|Province|Region|Republic) of ", "", state["name"])
+        if district:
+            out["district"] = re.sub(r"\s+(District|Zila|Zilla)$", "", district["name"])
         if km(local) <= 5 and (town is None or local["name"] != town["name"]):
             out["locality"] = {"name": local["name"], "lat": local["lat"], "lon": local["lon"]}
         if town is not None:

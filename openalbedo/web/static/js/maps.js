@@ -201,6 +201,15 @@
         btn.append(name, sm);
         btn.addEventListener("click", () => map.flyTo({ center: [p.lon, p.lat], zoom: 17 }));
         li.append(btn);
+        if (p.phone || p.website) {
+          const links = document.createElement("p"); links.className = "mp-card-links";
+          if (p.phone) { const a = document.createElement("a"); a.href = "tel:" + p.phone.replace(/[^+0-9]/g, ""); a.textContent = "Call " + p.phone; links.append(a); }
+          if (p.website && /^https?:\/\//i.test(p.website)) {
+            const a = document.createElement("a"); a.href = p.website; a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
+            a.textContent = "Website"; links.append(a);
+          }
+          li.append(links);
+        }
         nearMarkers.push(new maplibregl.Marker({ color: "#d4351c", scale: 0.7 }).setLngLat([p.lon, p.lat]).addTo(map));
         return li;
       });

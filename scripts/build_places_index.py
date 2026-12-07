@@ -34,6 +34,14 @@ def _address(addrs) -> str:
     return ", ".join(p for p in parts if p)
 
 
+def _first(values):
+    """The first phone number or website, if any."""
+    for v in values or []:
+        if v and str(v).strip():
+            return str(v).strip()[:200]
+    return None
+
+
 def frange(a, b, step):
     x = a
     while x < b:
@@ -45,7 +53,9 @@ def read_tile(om, box, min_confidence):
     x0, y0, x1, y1 = box
     rows = []
     for batch in om.record_batch_reader("place", box):
-        for r in batch.select(["names", "basic_category", "addresses", "bbox", "confidence"]).to_pylist():
+        cols = [c for c in ("names", "basic_category", "addresses", "bbox", "confidence", "phones", "websites")
+                if c in batch.schema.names]
+        for r in batch.select(cols).to_pylist():
             conf = r.get("confidence") or 0.0
             b = r.get("bbox") or {}
             lon, lat = b.get("xmin"), b.get("ymin")
@@ -53,7 +63,7 @@ def read_tile(om, box, min_confidence):
             if conf < min_confidence or lon is None or not (x0 <= lon < x1 and y0 <= lat < y1):
                 continue
             rows.append(((r.get("names") or {}).get("primary"), r.get("basic_category"),
-                         _address(r.get("addresses")), lat, lon, conf))
+                         _address(r.get("addresses")), lat, lon, conf, _first(r.get("phones")), _first(r.get("websites"))))
     return rows
 
 

@@ -1,5 +1,7 @@
 """Where is this, what is near it, and its Plus Code: map_lookup, its data hooks and the API."""
 import gzip
+import sys
+from pathlib import Path
 import struct
 
 import pytest
@@ -141,6 +143,7 @@ def _road_file(lat, lon):
     tx, ty = int(wx), int(wy)
     px, py = int((wx - tx) * 4096), int((wy - ty) * 4096)
     named = _line_layer("transportation_name", [({"name": "Janpath", "class": "secondary"}, [(px - 500, py + 40), (px + 500, py + 40)]),
+                                                ({"name": "Howrah Chennai Line", "class": "rail"}, [(px - 500, py + 2), (px + 500, py + 2)]),
                                                 ({"name": "Far Road", "class": "primary"}, [(px - 500, py + 1500), (px + 500, py + 1500)])])
     plain = _line_layer("transportation", [({"class": "service"}, [(px - 50, py + 5), (px + 50, py + 5)])])
     return _pmtiles({(14, tx, ty): named + plain})
@@ -172,8 +175,8 @@ def test_no_road_where_the_file_has_no_tile():
 def places(tmp_path):
     conn = places_index.create(tmp_path / "places_test.db")
     places_index.add_rows(conn, [
-        ("City Hospital", "hospital", "Janpath, Bhubaneswar", 20.2900, 85.8440, 0.9),
-        ("Far Hospital", "hospital", "", 20.4000, 85.9000, 0.9),
+        ("City Hospital", "hospital", "Janpath, Bhubaneswar", 20.2900, 85.8440, 0.9, "+91 674 230 0000", "https://cityhospital.example"),
+        ("Far Hospital", "hospital", "", 20.4000, 85.9000, 0.9, "call us", "javascript:alert(1)"),
         ("Police Station", "police_station", "", 20.2870, 85.8450, 0.8),
         ("Tea Stall", "cafe", "", 20.2868, 85.8437, 0.7),
         ("Unsure Place", "cafe", "", 20.28675, 85.84365, 0.2),
@@ -294,3 +297,64 @@ def test_search_understands_plus_codes(client):
     short = full[4:]
     body = client.get(f"/api/v1/map/search?q={short.replace('+', '%2B')}%20Bhubaneswar").json()
     assert body["places"][0]["name"] == full and abs(body["places"][0]["lat"] - 20.2867) < 0.001
+
+
+def test_where_names_the_district_when_the_gazetteer_has_it(towns):
+    with towns._connect() as c:
+        c.execute("UPDATE geonames_places SET admin2_code = '362' WHERE geonameid IN (1, 2)")
+        c.execute("INSERT INTO geonames_places (geonameid, name, asciiname, lat, lon, feature_class, feature_code, "
+                  "country_code, admin1_code, admin2_code, population) VALUES (5, 'Khordha District', 'Khordha District', "
+                  "20.18, 85.62, 'A', 'ADM2', 'IN', '21', '362', 0)")
+        c.commit()
+    assert towns.locate(20.2867, 85.8436)["district"] == "Khordha"
+    w = ml.where(20.2867, 85.8436, gazetteer=towns)
+    assert w["district"] == "Khordha" and "Bhubaneswar, Khordha, Odisha" in w["text"]
+
+
+def test_an_old_gazetteer_gets_the_district_column(tmp_path):
+    import sqlite3
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE geonames_places (geonameid INTEGER PRIMARY KEY, name TEXT NOT NULL, asciiname TEXT NOT NULL, "
+                  "alternatenames TEXT DEFAULT '', lat REAL NOT NULL, lon REAL NOT NULL, feature_class TEXT DEFAULT '', "
+                  "feature_code TEXT DEFAULT '', country_code TEXT DEFAULT '', admin1_code TEXT DEFAULT '', population INTEGER DEFAULT 0)")
+        c.execute("INSERT INTO geonames_places VALUES (1, 'Puri', 'Puri', '', 19.81, 85.83, 'P', 'PPL', 'IN', '21', 200000)")
+    g = GeoNamesStore(db)
+    got = g.locate(19.81, 85.83)
+    assert got["city"]["name"] == "Puri" and "district" not in got
+
+
+def test_geonames_lines_keep_the_district_code(tmp_path):
+    g = GeoNamesStore(tmp_path / "g.db")
+    line = "	".join(["7", "Puri", "Puri", "", "19.81", "85.83", "P", "PPL", "IN", "", "21", "374", "", "", "200000",
+                      "", "5", "Asia/Kolkata", "2024-01-01"])
+    assert g.ingest_tsv_lines([line]) == 1
+    with g._connect() as c:
+        assert c.execute("SELECT admin2_code FROM geonames_places WHERE geonameid = 7").fetchone()[0] == "374"
+
+
+def test_nearby_gives_phone_and_website_only_when_they_are_safe(places):
+    got = {p["name"]: p for p in ml.nearby(places, 20.2867, 85.8436, "hospital", radius_km=20)}
+    assert got["City Hospital"]["phone"] == "+91 674 230 0000"
+    assert got["City Hospital"]["website"] == "https://cityhospital.example"
+    assert got["Far Hospital"]["phone"] is None and got["Far Hospital"]["website"] is None
+
+
+def test_places_files_without_phone_columns_still_work(tmp_path):
+    import sqlite3
+    p = tmp_path / "places_old.db"
+    c = sqlite3.connect(p)
+    c.execute("CREATE TABLE places (id INTEGER PRIMARY KEY, name TEXT, kind TEXT, category TEXT, address TEXT, lat REAL, lon REAL, confidence REAL)")
+    c.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    c.execute("INSERT INTO places VALUES (1, 'Old Clinic', '', 'walk_in_clinic', '', 20.287, 85.844, 0.9)")
+    c.commit(); c.close()
+    got = ml.nearby(places_index.PlacesIndex(tmp_path), 20.2867, 85.8436, "clinic", radius_km=2)
+    assert got[0]["name"] == "Old Clinic" and got[0]["phone"] is None
+
+
+def test_overture_phone_and_website_go_into_the_places_file():
+    sys_path = str(Path(__file__).resolve().parents[1] / "scripts")
+    if sys_path not in sys.path:
+        sys.path.insert(0, sys_path)
+    import build_places_index as bpi
+    assert bpi._first([None, " +91 99 ", "x"]) == "+91 99" and bpi._first(None) is None

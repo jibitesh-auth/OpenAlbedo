@@ -73,7 +73,7 @@ def create(path: Path) -> sqlite3.Connection:
     conn.executescript(
         """
         CREATE TABLE places (id INTEGER PRIMARY KEY, name TEXT, kind TEXT, category TEXT, address TEXT,
-                             lat REAL, lon REAL, confidence REAL);
+                             lat REAL, lon REAL, confidence REAL, phone TEXT, website TEXT);
         CREATE VIRTUAL TABLE places_fts USING fts5(folded, content='', tokenize='unicode61');
         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
         -- "What is near here?" reads a small box of places, by kind or of any kind.
@@ -84,15 +84,17 @@ def create(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def add_rows(conn: sqlite3.Connection, rows: Iterable[Tuple[str, str, str, float, float, float]]) -> int:
-    """rows: (name, category, address, lat, lon, confidence)."""
+def add_rows(conn: sqlite3.Connection, rows: Iterable[Tuple]) -> int:
+    """rows: (name, category, address, lat, lon, confidence), optionally followed by phone and website."""
     n = 0
     cur = conn.cursor()
-    for name, cat, addr, lat, lon, conf in rows:
+    for name, cat, addr, lat, lon, conf, *contact in rows:
         if not name:
             continue
-        cur.execute("INSERT INTO places (name, kind, category, address, lat, lon, confidence) VALUES (?,?,?,?,?,?,?)",
-                    (name, _KIND.get(cat or "", f"shop={cat}" if cat else ""), cat, addr, lat, lon, conf))
+        phone, website = (list(contact) + [None, None])[:2]
+        cur.execute("INSERT INTO places (name, kind, category, address, lat, lon, confidence, phone, website) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    (name, _KIND.get(cat or "", f"shop={cat}" if cat else ""), cat, addr, lat, lon, conf, phone, website))
         cur.execute("INSERT INTO places_fts (rowid, folded) VALUES (?, ?)", (cur.lastrowid, fold(f"{name} {addr or ''}")))
         n += 1
     return n
@@ -133,6 +135,7 @@ class PlacesIndex:
         self._lock = threading.Lock()
         self._dbs: Optional[List[Tuple[sqlite3.Connection, Tuple[float, float, float, float]]]] = None
         self._tried: set = set()
+        self._contact: Dict[int, bool] = {}   # files built before phone and website were kept
 
     def _open(self):
         if self._dbs is not None:
@@ -210,12 +213,12 @@ class PlacesIndex:
         return sum(c.execute("SELECT COUNT(*) FROM places").fetchone()[0] for c, _ in self._open())
 
     def near(self, lat: float, lon: float, radius_km: float, categories: Optional[Iterable[str]] = None,
-             min_confidence: float = 0.0) -> List[Tuple[str, str, str, float, float, float]]:
-        """Places in a box around a point: (name, category, address, lat, lon, confidence)."""
+             min_confidence: float = 0.0) -> List[Tuple]:
+        """Places in a box around a point: (name, category, address, lat, lon, confidence, phone, website)."""
         self._ensure_cell(lat, lon)
         dlat = radius_km / 111.0
         dlon = radius_km / max(1e-6, 111.0 * math.cos(math.radians(lat)))
-        sql = ("SELECT name, category, address, lat, lon, confidence FROM places "
+        sql = ("SELECT name, category, address, lat, lon, confidence, {contact} FROM places "
                "WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND COALESCE(confidence, 0) >= ?")
         args: List[Any] = [lat - dlat, lat + dlat, lon - dlon, lon + dlon, min_confidence]
         cats = list(categories or [])
@@ -227,7 +230,11 @@ class PlacesIndex:
             if lon + dlon < x0 or lon - dlon > x1 or lat + dlat < y0 or lat - dlat > y1:
                 continue
             try:
-                rows = conn.execute(sql + " LIMIT 5000", args).fetchall()
+                if id(conn) not in self._contact:
+                    cols = {r[1] for r in conn.execute("PRAGMA table_info(places)")}
+                    self._contact[id(conn)] = {"phone", "website"} <= cols
+                contact = "phone, website" if self._contact[id(conn)] else "NULL, NULL"
+                rows = conn.execute(sql.format(contact=contact) + " LIMIT 5000", args).fetchall()
             except sqlite3.Error:
                 continue
             for r in rows:
