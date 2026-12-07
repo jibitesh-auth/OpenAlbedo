@@ -6,7 +6,9 @@ Geofabrik region every day with Planetiler (OpenMapTiles schema) and publishes i
 to a public Hugging Face dataset. This module keeps a small index of those
 archives (id, URL, bounds, zoom range, size) so a browser or an app can find the
 archive for any place and read it straight from the CDN with HTTP range requests.
-Nothing is proxied through our servers, so the map costs nothing to serve.
+Map squares are never proxied through our servers, so the map costs nothing to serve; only
+each archive's small index (header and directories) is kept and served by us, see
+``pmtiles_index``, so a square costs one read at Hugging Face instead of four.
 
 Bounds come from each archive's 127-byte PMTiles v3 header.
 

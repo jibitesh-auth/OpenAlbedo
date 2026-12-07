@@ -2,15 +2,29 @@
 
    Served at /maps-sw.js for the /maps page. Map files (.pmtiles) and road files (.bin) are read by
    byte range; each range is kept under its own key, because the Cache API cannot store a 206
-   answer. Everything is network first: with a connection you always get today's map, and without
+   answer; a piece read at Hugging Face's CDN address is kept under the file's name, so it is found
+   again whichever address reads it next. Everything is network first: with a connection you always get today's map, and without
    one you get the last copy. "Save offline" on the page reads every tile of the view, which passes
    through here and is kept. Old pieces are dropped once there are more than MAX_PIECES. */
 const MAP_CACHE = "openalbedo-map-v1";
 const PAGE_CACHE = "openalbedo-page-v1";
 const MAX_PIECES = 6000;
 
-const isMapFile = (url) => /\.(pmtiles|bin)$/.test(url.pathname) &&
-  (url.pathname.includes("/tiles/") || url.pathname.includes("openalbedo-world-map"));
+// The address Hugging Face redirects a map file to (its CDN) names the file only in this parameter.
+const cdnFileName = (url) => {
+  const m = /filename="([^"]+\.(?:pmtiles|bin))"/.exec(url.searchParams.get("response-content-disposition") || "");
+  return m ? m[1] : null;
+};
+const isMapFile = (url) => (/\.(pmtiles|bin)$/.test(url.pathname) &&
+  (url.pathname.includes("/tiles/") || url.pathname.includes("openalbedo-world-map"))) ||
+  (url.hostname.endsWith(".hf.co") && Boolean(cdnFileName(url)));
+// One key per file and range, whether it was read at huggingface.co or at the CDN address.
+const pieceKey = (url, range) => {
+  const name = url.hostname.endsWith(".hf.co") ? cdnFileName(url)
+    : url.hostname === "huggingface.co" ? url.pathname.split("/").pop() : null;
+  const file = name ? `https://openalbedo-map-file/${name}` : `${url.origin}${url.pathname}`;
+  return `${file}?openalbedo-range=${encodeURIComponent(range)}`;
+};
 const isPage = (url) => (url.origin === self.location.origin &&
   (url.pathname === "/maps" || url.pathname.startsWith("/static/") || url.pathname === "/favicon.ico" ||
    /^\/api\/v1\/map\/(regions|layers|regions\/at)$/.test(url.pathname))) ||
@@ -24,6 +38,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (isMapFile(url)) event.respondWith(mapPiece(req, url));
+  else if (url.origin === self.location.origin && url.pathname.startsWith("/api/v1/map/file-index/")) event.respondWith(indexPiece(req));
   else if (isPage(url)) event.respondWith(page(req));
 });
 
@@ -46,7 +61,9 @@ async function page(req) {
 async function mapPiece(req, url) {
   const range = req.headers.get("Range");
   if (!range) return fetch(req);
-  const key = `${url.origin}${url.pathname}?openalbedo-range=${encodeURIComponent(range)}`;
+  const key = pieceKey(url, range);
+  // Pieces saved before keys were per file name (huggingface.co address).
+  const oldKey = `${url.origin}${url.pathname}?openalbedo-range=${encodeURIComponent(range)}`;
   const cache = await caches.open(MAP_CACHE);
   try {
     const res = await fetch(req);
@@ -61,13 +78,27 @@ async function mapPiece(req, url) {
     }
     return res;
   } catch (err) {
-    const hit = await cache.match(key);
+    const hit = (await cache.match(key)) || (oldKey !== key && await cache.match(oldKey));
     if (!hit) throw err;
     const body = await hit.arrayBuffer();
     const headers = new Headers({ "Content-Type": hit.headers.get("Content-Type"), "Content-Length": String(body.byteLength) });
     if (hit.headers.get("X-Content-Range")) headers.set("Content-Range", hit.headers.get("X-Content-Range"));
     if (hit.headers.get("X-ETag")) headers.set("ETag", hit.headers.get("X-ETag"));
     return new Response(body, { status: 206, headers });
+  }
+}
+
+// A map file's header or directory from our server: kept with the map pieces, so it is trimmed too.
+async function indexPiece(req) {
+  const cache = await caches.open(MAP_CACHE);
+  try {
+    const res = await fetch(req);
+    if (res.ok) { await cache.put(req, res.clone()); trim(cache); }
+    return res;
+  } catch (err) {
+    const hit = await cache.match(req);
+    if (hit) return hit;
+    throw err;
   }
 }
 
