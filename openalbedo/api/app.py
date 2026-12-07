@@ -1576,16 +1576,15 @@ def _list_hf_pmtiles_cached() -> List[str]:
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
     try:
-        r = requests.get(f"https://huggingface.co/api/datasets/{HF_DATASET_REPO}/tree/main", headers=headers, timeout=8)
-        if r.status_code == 200:
-            archives = sorted(
-                item["path"] for item in r.json()
-                if isinstance(item, dict) and str(item.get("path", "")).endswith(".pmtiles")
-            )
-            with _HF_LIST_LOCK:
-                _HF_LIST_CACHE["archives"] = archives
-                _HF_LIST_CACHE["fetched_at"] = time.time()
-            return archives
+        from openalbedo.engine.world_map import list_dataset
+        archives = sorted(
+            item["path"] for item in list_dataset(HF_DATASET_REPO, timeout=8, headers=headers)
+            if str(item.get("path", "")).endswith(".pmtiles")
+        )
+        with _HF_LIST_LOCK:
+            _HF_LIST_CACHE["archives"] = archives
+            _HF_LIST_CACHE["fetched_at"] = time.time()
+        return archives
     except Exception as exc:
         logger.debug("HF dataset listing skipped: %s", exc)
     return []
