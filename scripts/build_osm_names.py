@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import importlib.util
 import shutil
 import sys
 import time
@@ -32,7 +33,12 @@ from typing import Iterable, Optional, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from openalbedo.ingestion.places_index import create, fold  # noqa: E402
+# places_index.py on its own: the openalbedo.ingestion package's __init__ needs the satellite
+# and imaging libraries (scipy and more), which the lean build machines do not install.
+_spec = importlib.util.spec_from_file_location("places_index", ROOT / "openalbedo" / "ingestion" / "places_index.py")
+_places_index = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_places_index)
+create, fold = _places_index.create, _places_index.fold
 
 OUT_DIR = ROOT / "data" / "sovereign_tiles"
 PREFIX = "openalbedo-names-"

@@ -215,3 +215,21 @@ def test_two_downloads_of_one_square_become_one(tmp_path, monkeypatch):
     [t.join(10) for t in ts]
     assert len(calls) == 1 and (live / "places_s20e170.db").exists()
     assert not list(live.glob("*.part")) and len(idx._open()) == 1
+
+
+def test_names_of_every_region_at_a_border_are_loaded(tmp_path, monkeypatch):
+    # Hanoi lies in Yunnan's box too: both regions' names are fetched, not only the first.
+    import threading
+
+    from openalbedo.engine import world_map
+
+    monkeypatch.setattr(places_index, "_download_from_hub", lambda: True)
+    monkeypatch.setattr(world_map, "get_manifest", lambda: {})
+    monkeypatch.setattr(world_map, "regions_at", lambda m, lon, lat: [{"id": "openalbedo-asia-china-yunnan"},
+                                                                     {"id": "openalbedo-asia-vietnam"}])
+    idx = places_index.PlacesIndex(tmp_path)
+    started = []
+    monkeypatch.setattr(idx, "_fetch_cell", lambda name, url=None: started.append(name))
+    monkeypatch.setattr(threading, "Thread", lambda target, args, **k: type("T", (), {"start": lambda self: target(*args)})())
+    idx._ensure_names(21.03, 105.85)
+    assert started == ["osm_asia-china-yunnan", "osm_asia-vietnam"]

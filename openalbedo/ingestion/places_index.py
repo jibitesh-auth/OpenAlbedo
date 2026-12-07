@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 PLACES_DIR = Path(os.environ.get("OPENALBEDO_PLACES_DIR") or Path(__file__).resolve().parents[2] / "data" / "places")
 CREDIT = "Overture Maps Foundation (CDLA Permissive 2.0)"
 CELL_DEG = 10
+MAX_NAME_REGIONS = 4  # names files read around one point: its region and border neighbours
 HF_REPO = os.environ.get("OPENALBEDO_HF_DATASET_REPO", os.environ.get("HF_DATASET_REPO", "openalbedo/openalbedo-world-map")).strip()
 
 
@@ -188,16 +189,17 @@ class PlacesIndex:
             hits = world_map.regions_at(world_map.get_manifest(), lon, lat)
         except Exception:
             return
-        if not hits:
-            return
-        local, url = self._names_target(hits[0]["id"])
-        if (self.directory / f"places_{local}.db").exists():
-            return
-        with self._lock:
-            if local in self._tried:
-                return
-            self._tried.add(local)
-        threading.Thread(target=self._fetch_cell, args=(local, url), name=f"places-{local}", daemon=True).start()
+        # Every region whose box holds the point: boxes overlap at borders (Hanoi lies in
+        # Yunnan's box as well as Vietnam's), and the wrong one alone would miss the place.
+        for region in hits[:MAX_NAME_REGIONS]:
+            local, url = self._names_target(region["id"])
+            if (self.directory / f"places_{local}.db").exists():
+                continue
+            with self._lock:
+                if local in self._tried:
+                    continue
+                self._tried.add(local)
+            threading.Thread(target=self._fetch_cell, args=(local, url), name=f"places-{local}", daemon=True).start()
 
     @staticmethod
     def _names_target(region_id: str) -> Tuple[str, str]:
@@ -222,7 +224,7 @@ class PlacesIndex:
             hits = world_map.regions_at(world_map.get_manifest(), lon, lat)
         except Exception:
             hits = []
-        for region in hits[:2]:
+        for region in hits[:MAX_NAME_REGIONS]:
             local, url = self._names_target(region["id"])
             if not (self.directory / f"places_{local}.db").exists():
                 self._fetch_cell(local, url)
