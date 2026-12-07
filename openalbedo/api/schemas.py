@@ -191,6 +191,13 @@ class CommunityPlaceCreate(BaseModel):
     thermal_camera_temp_c: Optional[float] = Field(default=None, ge=-20.0, le=100.0)
 
 
+class MapGameAnswer(BaseModel):
+    """One answer in Help the map: a spot (10-digit Plus Code), the question and the answer."""
+    code: str = Field(..., min_length=11, max_length=11)
+    question: str = Field(..., max_length=16)
+    answer: str = Field(..., max_length=16)
+
+
 class RegisterHomeownerRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
     full_name: str = Field(..., min_length=2, max_length=120)

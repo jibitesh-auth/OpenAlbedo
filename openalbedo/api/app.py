@@ -55,6 +55,7 @@ from openalbedo.api.schemas import (
     LiveCalibrationRequest,
     LiveCalibrationResponse,
     CommunityPlaceCreate,
+    MapGameAnswer,
 )
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 
@@ -84,6 +85,7 @@ from openalbedo.storage.cache import get_spatial_cache
 from openalbedo.ingestion.gee import generate_sentinel2_gee_script
 from openalbedo.ingestion.geonames import GeoNamesStore
 from openalbedo.ingestion.places_index import get_places_index
+from openalbedo.ingestion.map_game import get_map_game
 from openalbedo.ingestion.osm import GlobalOSMClient, OSMBuildingFootprint
 from openalbedo.ingestion.overture import (
     BHUBANESWAR_BBOX,
@@ -188,6 +190,7 @@ _RATE_LIMITED_PATHS = {
     "/api/v1/scale/jobs/batch-24h",
     "/api/v1/scale/pareto-budget",
     "/api/v1/scale/fleet-route",
+    "/api/v1/map/game/answer",
 }
 # Public lookups that call out to other services or scan large indexes. They are
 # GET requests, so they get their own, larger per-IP budget.
@@ -201,6 +204,7 @@ _RATE_LIMITED_GET_PATHS = {
     "/api/v1/map/regions/at",
     "/api/v1/map/where",
     "/api/v1/map/nearby",
+    "/api/v1/map/game/task",
 }
 _RATE_LIMIT_GET_MAX_REQ = int(os.environ.get("OPENALBEDO_RATE_LIMIT_GET_MAX", "120"))
 # Largest request body accepted (bytes). Analysis payloads are small JSON documents.
@@ -1845,6 +1849,49 @@ def map_regions_at(
     """Map archives that cover a point, most detailed first."""
     hits = world_map.regions_at(world_map.with_public_fields(world_map.get_manifest()), lon, lat)
     return JSONResponse({"lon": lon, "lat": lat, "regions": hits[:5]}, headers=_MAP_PUBLIC_HEADERS)
+
+
+def _game_player(request: Request) -> str:
+    """An anonymous player id: a hash of the address, never the address itself."""
+    import hashlib
+    return hashlib.sha256(("map-game:" + api_deps.get_client_ip(request)).encode("utf-8")).hexdigest()[:16]
+
+
+def _game_box(west: float, south: float, east: float, north: float):
+    if not (west < east and south < north) or (east - west) * (north - south) > 1.0:
+        raise HTTPException(status_code=422, detail="Zoom in: play in an area of at most one square degree.")
+
+
+@app.get("/api/v1/map/game/task", tags=["OpenAlbedo Maps"])
+def map_game_task(
+    request: Request,
+    west: float = Query(..., ge=-180.0, le=180.0), south: float = Query(..., ge=-85.0, le=85.0),
+    east: float = Query(..., ge=-180.0, le=180.0), north: float = Query(..., ge=-85.0, le=85.0),
+):
+    """Help the map: the next spot to look at in this area, and the question about it."""
+    _game_box(west, south, east, north)
+    return JSONResponse(get_map_game().task(_game_player(request), west, south, east, north),
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/v1/map/game/answer", tags=["OpenAlbedo Maps"])
+def map_game_answer(payload: MapGameAnswer, request: Request):
+    """Saves one answer. Gives the player's points, the agreed answer once people agree, and the
+    roof question when the answer was that there is a building."""
+    try:
+        return get_map_game().answer(_game_player(request), payload.code, payload.question, payload.answer)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.get("/api/v1/map/game/results", tags=["OpenAlbedo Maps"])
+def map_game_results(
+    west: float = Query(..., ge=-180.0, le=180.0), south: float = Query(..., ge=-85.0, le=85.0),
+    east: float = Query(..., ge=-180.0, le=180.0), north: float = Query(..., ge=-85.0, le=85.0),
+):
+    """Answers people agreed on in an area (is there a building, what is its roof), as GeoJSON. ODbL."""
+    _game_box(west, south, east, north)
+    return JSONResponse(get_map_game().results(west, south, east, north), headers=_MAP_PUBLIC_HEADERS)
 
 
 @app.get("/api/v1/map/layers", tags=["OpenAlbedo Maps"])
