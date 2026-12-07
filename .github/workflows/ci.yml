@@ -9,6 +9,8 @@ on:
 jobs:
   backend-tests-and-benchmarks:
     runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}   # scripts/ import the openalbedo package from the checkout
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
