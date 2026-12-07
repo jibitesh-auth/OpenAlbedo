@@ -111,7 +111,8 @@ def search_text(tags, name: str, addr: str) -> str:
 
 
 def extract(pbf: Path) -> Iterable[Tuple[str, str, str, str, float, float, str, str]]:
-    """(name, kind, category, address, lat, lon, folded text, other names joined by ";") for every kept feature."""
+    """(name, kind, category, address, lat, lon, folded text, other names joined by ";", Wikidata id)
+    for every kept feature."""
     import osmium
 
     rows = []
@@ -126,7 +127,9 @@ def extract(pbf: Path) -> Iterable[Tuple[str, str, str, str, float, float, str, 
                 return
             addr = address(tags)
             others = ";".join(dict.fromkeys(tags.get(k) for k in OTHER_NAMES if tags.get(k) and tags.get(k) != name))
-            rows.append((name, what[0], what[1], addr, lat, lon, search_text(tags, name, addr), others))
+            wikidata = tags.get("wikidata") or ""
+            rows.append((name, what[0], what[1], addr, lat, lon, search_text(tags, name, addr), others,
+                         wikidata if wikidata.startswith("Q") else ""))
 
         def node(self, n):
             if n.tags and n.location.valid():
@@ -153,17 +156,21 @@ def extract(pbf: Path) -> Iterable[Tuple[str, str, str, str, float, float, str, 
 def write(rows, out_db: Path, bbox: Optional[Tuple[float, float, float, float]] = None) -> int:
     conn = create(out_db)
     conn.execute("ALTER TABLE places ADD COLUMN alt TEXT")  # other names, shown nowhere, used to rank
+    # The Wikidata item mappers linked: the same place in another source (the place graph's
+    # crosswalk, and the exact spot for the map benchmark's answer key).
+    conn.execute("ALTER TABLE places ADD COLUMN wikidata TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS places_wikidata ON places (wikidata) WHERE wikidata IS NOT NULL")
     cur = conn.cursor()
     seen = set()
     n = 0
     xs, ys = [], []
-    for name, kind, cat, addr, lat, lon, text, alt in rows:
+    for name, kind, cat, addr, lat, lon, text, alt, wikidata in rows:
         key = (fold(name), round(lat, 4), round(lon, 4))  # a node and an outline of the same place
         if key in seen:
             continue
         seen.add(key)
-        cur.execute("INSERT INTO places (name, kind, category, address, lat, lon, confidence, alt) VALUES (?,?,?,?,?,?,?,?)",
-                    (name, kind, cat, addr, lat, lon, CONFIDENCE, alt))
+        cur.execute("INSERT INTO places (name, kind, category, address, lat, lon, confidence, alt, wikidata) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)", (name, kind, cat, addr, lat, lon, CONFIDENCE, alt, wikidata or None))
         cur.execute("INSERT INTO places_fts (rowid, folded) VALUES (?, ?)", (cur.lastrowid, text))
         xs.append(lon)
         ys.append(lat)
