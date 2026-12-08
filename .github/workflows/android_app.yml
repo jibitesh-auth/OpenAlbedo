@@ -1,0 +1,89 @@
+name: Android app (debug APK)
+
+# Builds OpenAlbedo Maps for Android: the /maps web app in a Trusted Web Activity (Bubblewrap),
+# signed with the repository's debug key (apps/android/debug.keystore). Not for the Play Store.
+# The APK is kept as the run's artifact "openalbedo-maps-debug-apk".
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "apps/android/**"
+      - "openalbedo/web/static/maps.webmanifest"
+      - "openalbedo/web/static/img/app/**"
+      - ".github/workflows/android_app.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "apps/android/**"
+      - "openalbedo/web/static/maps.webmanifest"
+      - "openalbedo/web/static/img/app/**"
+      - ".github/workflows/android_app.yml"
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: "Website the app opens (https://host). Empty: the repository variable OPENALBEDO_PUBLIC_ORIGIN."
+        required: false
+        default: ""
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OPENALBEDO_PUBLIC_ORIGIN: ${{ inputs.origin || vars.OPENALBEDO_PUBLIC_ORIGIN || 'https://openalbedo-maps.invalid' }}
+      DEBUG_CERT_SHA256: "3C:A6:40:88:39:10:47:1A:DB:DB:CF:48:37:8C:7E:C0:E6:A2:F1:43:B3:FD:8B:EC:3A:59:27:9E:EB:FC:86:13"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Bubblewrap
+        working-directory: apps/android
+        run: npm install --no-audit --no-fund
+
+      - name: Generate the Android project
+        run: |
+          # Icons are read from this checkout, so the build does not need the website to be up.
+          python3 -m http.server 8099 --bind 127.0.0.1 --directory openalbedo/web > /dev/null 2>&1 &
+          for i in $(seq 1 20); do curl -sf -o /dev/null http://127.0.0.1:8099/static/img/app/maps-512.png && break; sleep 1; done
+          ICON_ORIGIN=http://127.0.0.1:8099 node apps/android/generate.mjs
+
+      - name: Build the APK, signed with the debug key
+        working-directory: apps/android/build/twa
+        run: |
+          mkdir -p ~/.android
+          cp ../../debug.keystore ~/.android/debug.keystore
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/openalbedo-maps-debug.apk"
+
+      - name: Check the signature matches the site's assetlinks.json
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$APKSIGNER" verify --print-certs openalbedo-maps-debug.apk | tee certs.txt
+          got=$(grep -m1 "SHA-256 digest" certs.txt | awk '{print toupper($NF)}' | sed 's/../&:/g; s/:$//')
+          echo "APK signed with $got"
+          test "$got" = "$DEBUG_CERT_SHA256"
+          {
+            echo "### OpenAlbedo Maps debug APK"
+            echo "- Opens: \`$OPENALBEDO_PUBLIC_ORIGIN/maps\`"
+            echo "- Package: \`org.openalbedo.maps\`, signed with the debug key \`$got\`"
+            echo "- Size: $(du -h openalbedo-maps-debug.apk | cut -f1)"
+            case "$OPENALBEDO_PUBLIC_ORIGIN" in *.invalid)
+              echo "- **No website set**: the app opens a placeholder address. Set the repository variable OPENALBEDO_PUBLIC_ORIGIN, or run this workflow with an origin." ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openalbedo-maps-debug-apk
+          path: openalbedo-maps-debug.apk
+          if-no-files-found: error
+          retention-days: 30

@@ -857,6 +857,24 @@ def maps_service_worker():
                         media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
+# The Android app (apps/android) opens /maps full screen only if this site names the app and the
+# key it is signed with. The debug key is in the repository (apps/android/debug.keystore) and is
+# not secret; add a release key's SHA-256 in OPENALBEDO_ANDROID_CERT_SHA256 (comma-separated).
+ANDROID_APP_ID = "org.openalbedo.maps"
+ANDROID_DEBUG_CERT_SHA256 = "3C:A6:40:88:39:10:47:1A:DB:DB:CF:48:37:8C:7E:C0:E6:A2:F1:43:B3:FD:8B:EC:3A:59:27:9E:EB:FC:86:13"
+
+
+@app.get("/.well-known/assetlinks.json", include_in_schema=False)
+def android_asset_links():
+    extra = [f.strip().upper() for f in os.environ.get("OPENALBEDO_ANDROID_CERT_SHA256", "").split(",")]
+    prints = [ANDROID_DEBUG_CERT_SHA256] + [f for f in extra if re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", f)]
+    return JSONResponse([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {"namespace": "android_app", "package_name": ANDROID_APP_ID,
+                   "sha256_cert_fingerprints": list(dict.fromkeys(prints))},
+    }], headers={"Cache-Control": "public, max-age=3600"})
+
+
 @app.get("/maps.webmanifest", include_in_schema=False)
 def maps_web_manifest():
     """The install file for OpenAlbedo Maps as a phone or desktop app (scope /maps)."""
