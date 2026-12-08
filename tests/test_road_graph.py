@@ -191,6 +191,78 @@ require(process.argv[3]);
     assert out["island"]["steps"][0]["name"] == "Main Road"
 
 
+# A roundabout, then a junction (around 10 N, 76 E):
+#                 T ---- Temple Street ---- X
+#                 |
+#                 N0  North Road
+#                 |
+#        W0 --- (R ring, one way, anticlockwise: S -> E -> N -> W) --- E0
+#                 |
+#                 S0  South Road
+R = {"S": (9.9997, 76.0), "E": (10.0, 76.0003), "N": (10.0003, 76.0), "W": (10.0, 75.9997),
+     "S0": (9.995, 76.0), "E0": (10.0, 76.005), "N0": (10.005, 76.0), "W0": (10.0, 75.995),
+     "T": (10.01, 76.0), "X": (10.01, 76.005), "U": (10.015, 76.0)}
+
+
+def _roundabout_file(tmp_path):
+    w = rg._Ways()
+    ids = {k: i + 1 for i, k in enumerate(R)}
+    node = lambda *ks: [(ids[k], *R[k]) for k in ks]  # noqa: E731
+    w.add({"highway": "primary", "junction": "roundabout"}, node("S", "E", "N", "W", "S"))
+    w.add({"highway": "primary", "name": "South Road"}, node("S0", "S"))
+    w.add({"highway": "primary", "name": "East Road"}, node("E", "E0"))
+    w.add({"highway": "primary", "name": "North Road"}, node("N", "N0", "T", "U"))
+    w.add({"highway": "primary", "name": "West Road"}, node("W", "W0"))
+    w.add({"highway": "residential", "name": "Temple Street"}, node("T", "X"))
+    out = tmp_path / rg.roads_file_name("asia-india-roundabout")
+    rg.write_file(rg.build_graph(w, log=lambda *a: None), out, "asia-india-roundabout", log=lambda *a: None)
+    return out
+
+
+def test_roundabouts_are_marked_in_the_file(tmp_path):
+    index, squares = _read(_roundabout_file(tmp_path))
+    assert index["flags"] == {"roundabout": rg.ROUNDABOUT}
+    flagged = [int(m) for sq in squares.values() for m in sq["modes"] if m & rg.ROUNDABOUT]
+    # The ring: four pieces, one way for cars and bicycles; people on foot may walk it both ways.
+    assert sorted(flagged) == [rg.FOOT | rg.ROUNDABOUT] * 4 + [rg.CAR | rg.BIKE | rg.FOOT | rg.ROUNDABOUT] * 4
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_the_router_gives_turn_by_turn_instructions(tmp_path):
+    path = _roundabout_file(tmp_path)
+    script = tmp_path / "turns.js"
+    script.write_text(r"""
+const fs = require("fs");
+const file = fs.readFileSync(process.argv[2]);
+globalThis.fetch = async (url, opts) => {
+  const m = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range);
+  return new Response(file.subarray(+m[1], +m[2] + 1), { status: 206 });
+};
+require(process.argv[3]);
+(async () => {
+  const roads = OpenAlbedoRouting.open("roads.bin");
+  roads.minReach = 3;
+  const r = await roads.route({ lat: 9.995, lon: 76.0 }, { lat: 10.01, lon: 76.005 }, "car");
+  console.log(JSON.stringify(r.instructions));
+})().catch((e) => { console.error(e); process.exit(1); });
+""", encoding="utf-8")
+    js = ROOT / "openalbedo" / "web" / "static" / "js" / "openalbedo-routing.js"
+    res = subprocess.run(["node", str(script), str(path), str(js)], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    turns = json.loads(res.stdout)
+    assert [t["text"] for t in turns] == [
+        "Head north on South Road",
+        "At the roundabout, take the 2nd exit onto North Road",
+        "Turn right onto Temple Street",
+        "Arrive at your destination",
+    ]
+    assert [t["type"] for t in turns] == ["depart", "roundabout", "turn", "arrive"]
+    assert turns[1]["exit"] == 2 and turns[2]["modifier"] == "right"
+    assert 500 < turns[0]["distance_m"] < 600                      # South Road, up to the ring
+    assert 500 < turns[2]["distance_m"] < 600 and turns[3]["distance_m"] == 0
+    assert turns[2]["location"] == [76.0, 10.01]
+
+
 # ------------------------------------------------------------------ publishing, planning, serving
 
 def test_publishing_checks_the_road_file_header(tmp_path, roads_file):
@@ -256,6 +328,9 @@ def test_road_files_are_served_by_byte_range(tmp_path, monkeypatch, roads_file):
 def test_maps_page_offers_directions():
     html = (ROOT / "openalbedo/web/templates/public/maps.html").read_text(encoding="utf-8")
     assert "openalbedo-routing.js" in html and "data-mp-dir-to" in html and 'data-mp-mode="foot"' in html
+    assert "data-mp-dir-say" in html
+    js = (ROOT / "openalbedo/web/static/js/maps.js").read_text(encoding="utf-8")
+    assert "r.instructions" in js and "speechSynthesis" in js
 
 
 # ------------------------------------------------------------------ 3D and offline
