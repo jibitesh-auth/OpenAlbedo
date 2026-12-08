@@ -857,6 +857,13 @@ def maps_service_worker():
                         media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/maps.webmanifest", include_in_schema=False)
+def maps_web_manifest():
+    """The install file for OpenAlbedo Maps as a phone or desktop app (scope /maps)."""
+    return FileResponse(STATIC_DIR / "maps.webmanifest", media_type="application/manifest+json",
+                        headers={"Cache-Control": "public, max-age=3600"})
+
+
 @app.get("/maps", response_class=HTMLResponse, tags=["Public Website"])
 def maps_page(request: Request):
     m = world_map.get_manifest()

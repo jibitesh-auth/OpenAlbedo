@@ -85,3 +85,12 @@
 @media (max-width: 600px) {
   .mp-card { top: auto; bottom: 16px; max-height: 55%; }
 }
+
+/* Installed as an app (home screen, desktop window or the Android app): the map is the whole
+   screen. The website's menu, footer and the developer pages below the map are left out. */
+@media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen) {
+  .mp-page .oa-nav, .mp-page .oa-footer, .mp-page .mp-intro, .mp-page #developers,
+  .mp-page .skip-link, .mp-page .mp-btn-link, .mp-page .mp-btn-install { display: none !important; }
+  html:has(.mp-page), .mp-page { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  .mp-page .mp-stage { position: fixed; inset: 0; height: auto; min-height: 0; }
+}
