@@ -17,7 +17,7 @@ The workflow `.github/workflows/android_app.yml` runs on every pull request that
 and on demand (Actions → Android app (debug APK) → Run workflow). It:
 
 1. generates the project with Bubblewrap,
-2. builds it with Gradle (`assembleDebug`), signed with `debug.keystore`,
+2. builds it with Gradle (`assembleDebug`) and signs it with `debug.keystore` (`apksigner`),
 3. checks that the APK's signature is the one the website lists in `/.well-known/assetlinks.json`,
 4. keeps the APK as the run's artifact `openalbedo-maps-debug-apk` for 30 days.
 
@@ -35,10 +35,10 @@ npm install
 # serve the icons from this checkout, or leave ICON_ORIGIN out to read them from the website
 python -m http.server 8099 --directory ../../openalbedo/web &
 OPENALBEDO_PUBLIC_ORIGIN=https://maps.example.org ICON_ORIGIN=http://127.0.0.1:8099 node generate.mjs
-cp debug.keystore ~/.android/debug.keystore   # Gradle signs debug builds with this file
 cd build/twa && ./gradlew assembleDebug
-# APK: build/twa/app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+# sign with the repository's debug key, the one the website's assetlinks.json lists
+apksigner sign --ks ../../debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey   --key-pass pass:android --out openalbedo-maps-debug.apk app/build/outputs/apk/debug/app-debug.apk
+adb install -r openalbedo-maps-debug.apk
 ```
 
 ## Full screen needs the website to vouch for the app

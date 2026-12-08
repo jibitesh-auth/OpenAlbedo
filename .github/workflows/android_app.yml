@@ -58,11 +58,12 @@ jobs:
       - name: Build the APK, signed with the debug key
         working-directory: apps/android/build/twa
         run: |
-          mkdir -p ~/.android
-          cp ../../debug.keystore ~/.android/debug.keystore
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/openalbedo-maps-debug.apk"
+          # Gradle signs with whatever debug key the machine has; sign again with ours, the one
+          # assetlinks.json lists, so every build has the same signature.
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$APKSIGNER" sign --ks ../../debug.keystore --ks-pass pass:android             --ks-key-alias androiddebugkey --key-pass pass:android             --out "$GITHUB_WORKSPACE/openalbedo-maps-debug.apk" app/build/outputs/apk/debug/app-debug.apk
 
       - name: Check the signature matches the site's assetlinks.json
         run: |
