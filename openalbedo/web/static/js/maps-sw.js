@@ -5,7 +5,9 @@
    answer; a piece read at Hugging Face's CDN address is kept under the file's name, so it is found
    again whichever address reads it next. Everything is network first: with a connection you always get today's map, and without
    one you get the last copy. "Save offline" on the page reads every tile of the view, which passes
-   through here and is kept. Old pieces are dropped once there are more than MAX_PIECES. */
+   through here and is kept. Old pieces are dropped once there are more than MAX_PIECES.
+   Installed as an app (maps.webmanifest), the page and its files are kept at install, and a
+   start screen (maps-offline.html) shows when it is opened offline before any page was kept. */
 const MAP_CACHE = "openalbedo-map-v1";
 const PAGE_CACHE = "openalbedo-page-v1";
 const MAX_PIECES = 6000;
@@ -30,7 +32,36 @@ const isPage = (url) => (url.origin === self.location.origin &&
    /^\/api\/v1\/map\/(regions|layers|regions\/at)$/.test(url.pathname))) ||
   ["unpkg.com", "tiles.openfreemap.org"].includes(url.hostname);
 
-self.addEventListener("install", () => self.skipWaiting());
+const OFFLINE_PAGE = "/static/maps-offline.html";
+const APP_SHELL = [OFFLINE_PAGE, "/maps.webmanifest", "/static/img/app/maps-192.png", "/static/img/app/maps-512.png"];
+
+/* On install, keep the map page and every file it loads, so the installed app opens without a
+   connection from the first time on (the first visit itself runs before this helper looks after
+   it). A file that cannot be read now is simply left out: it is kept the next time it is read. */
+async function keepAppShell() {
+  const cache = await caches.open(PAGE_CACHE);
+  await Promise.all(APP_SHELL.map((u) => cache.add(u).catch(() => {})));
+  try {
+    const res = await fetch("/maps");
+    if (!res.ok) return;
+    await cache.put("/maps", res.clone());
+    const html = await res.text();
+    const urls = new Set();
+    for (const m of html.matchAll(/<(?:script|link|img)\s(?:[^>]*?\s)?(?:src|href)="([^"]+)"/g)) {
+      const u = new URL(m[1].replace(/&amp;/g, "&"), self.location.origin);
+      if (u.pathname.startsWith("/static/") && u.origin === self.location.origin) urls.add(u.href);
+      else if (u.hostname === "unpkg.com") urls.add(u.href);
+    }
+    await Promise.all([...urls].map(async (u) => {
+      try {
+        const r = await fetch(u, new URL(u).origin === self.location.origin ? {} : { mode: "cors" });
+        if (r.ok) await cache.put(u, r);
+      } catch (_) { /* kept on its next read */ }
+    }));
+  } catch (_) { /* offline at install: the page is kept on its next read */ }
+}
+
+self.addEventListener("install", (e) => e.waitUntil(keepAppShell().finally(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("fetch", (event) => {
@@ -54,6 +85,11 @@ async function page(req) {
     const hit = (await cache.match(req)) ||
       ((path.startsWith("/static/") || path === "/api/v1/map/regions/at" || path === "/maps") && await cache.match(req, { ignoreSearch: true }));
     if (hit) return hit;
+    // Opening the app with no connection and no saved page: a start screen instead of the browser's error.
+    if (req.mode === "navigate") {
+      const offline = await cache.match(OFFLINE_PAGE);
+      if (offline) return offline;
+    }
     throw err;
   }
 }

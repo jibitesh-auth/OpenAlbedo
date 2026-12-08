@@ -1,0 +1,95 @@
+name: Maps app check (Lighthouse PWA)
+
+# Opens /maps in Chrome at phone size and runs the Lighthouse PWA audit (Lighthouse 11, the last
+# version with the PWA category). Every automatic PWA check must pass: installable manifest,
+# service worker, splash screen, theme colour, maskable icon, viewport and content width.
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "openalbedo/web/**"
+      - "openalbedo/api/app.py"
+      - ".github/workflows/maps_pwa.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "openalbedo/web/**"
+      - "openalbedo/api/app.py"
+      - ".github/workflows/maps_pwa.yml"
+  workflow_dispatch:
+
+jobs:
+  lighthouse-pwa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system geospatial dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgdal-dev gdal-bin
+
+      - name: Install OpenAlbedo
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Start the website
+        run: |
+          python -m uvicorn openalbedo.api.app:app --host 127.0.0.1 --port 8050 > uvicorn.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -sf -o /dev/null http://127.0.0.1:8050/maps && exit 0
+            sleep 2
+          done
+          cat uvicorn.log
+          exit 1
+
+      - name: Lighthouse PWA audit at 375x812
+        run: |
+          npx -y lighthouse@11.7.1 http://localhost:8050/maps \
+            --only-categories=pwa --form-factor=mobile \
+            --screenEmulation.mobile --screenEmulation.width=375 --screenEmulation.height=812 \
+            --screenEmulation.deviceScaleFactor=2 \
+            --chrome-flags="--headless=new --no-sandbox" \
+            --output=json --output=html --output-path=./lighthouse-pwa --quiet
+
+      - name: Every automatic PWA check passes
+        run: |
+          node -e '
+            const r = require("./lighthouse-pwa.report.json");
+            let failed = 0;
+            for (const ref of r.categories.pwa.auditRefs) {
+              const a = r.audits[ref.id];
+              if (a.scoreDisplayMode === "manual" || a.scoreDisplayMode === "notApplicable") continue;
+              const ok = a.score === 1;
+              if (!ok) failed++;
+              console.log(`${ok ? "pass" : "FAIL"}  ${ref.id}  ${a.title}${ok ? "" : "  " + (a.explanation || "")}`);
+              if (!ok && a.details && a.details.items) console.log(JSON.stringify(a.details.items, null, 1));
+            }
+            console.log(`PWA score: ${r.categories.pwa.score}`);
+            process.exit(failed ? 1 : 0);
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-pwa
+          path: |
+            lighthouse-pwa.report.html
+            lighthouse-pwa.report.json
+            uvicorn.log
+          if-no-files-found: ignore
