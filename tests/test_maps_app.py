@@ -46,3 +46,10 @@ def test_offline_start_screen_is_kept_by_the_service_worker(client):
     page = client.get("/static/maps-offline.html")
     assert page.status_code == 200 and "You are offline" in page.text
     json.loads((STATIC_DIR / "maps.webmanifest").read_text(encoding="utf-8"))
+
+
+def test_help_and_edit_buttons_share_one_group(client):
+    """They were positioned one by one and overlapped; one group stacks them instead."""
+    html = client.get("/maps").text
+    group = html.split('class="mp-fabs"', 1)[1].split("</div>", 1)[0]
+    assert "data-mp-game-open" in group and "data-mp-fix-open" in group
