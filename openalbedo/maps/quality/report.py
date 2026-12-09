@@ -1,14 +1,14 @@
-"""One report from both tests: the JSON kept on the dataset, and the summary people read."""
+"""One report from all tests: the JSON kept on the dataset, and the summary people read."""
 from __future__ import annotations
 
 import datetime as dt
 from typing import Any, Dict, List, Optional
 
-from openalbedo.maps.quality import search_score
+from openalbedo.maps.quality import routing, search_score
 
 
 def build(search_rows: Optional[List[Dict[str, Any]]], coverage_summary: Optional[Dict[str, Any]],
-          truth_saved: Optional[str] = None) -> Dict[str, Any]:
+          truth_saved: Optional[str] = None, routing_rows: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     rep: Dict[str, Any] = {"generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     if search_rows is not None:
         world = search_score.summarise([{**r, "all": "world"} for r in search_rows], "all")["world"]
@@ -20,6 +20,9 @@ def build(search_rows: Optional[List[Dict[str, Any]]], coverage_summary: Optiona
                          "misses": [r for r in search_rows if not r["right_first"]]}
     if coverage_summary is not None:
         rep["coverage"] = coverage_summary
+    if routing_rows is not None:
+        rep["routing"] = routing.report(routing_rows)
+        rep["routing"]["score"] = routing.score(rep["routing"]["world"])
     return rep
 
 
@@ -56,4 +59,30 @@ def markdown(rep: Dict[str, Any], worst: int = 12) -> str:
             lines += ["Towns with no road in their centre:", "", "| Town | Country | People |", "|---|---|---|"]
             lines += [f"| {h['name']} | {h['country']} | {h['population']:,} |" for h in c["holes"][:worst]]
             lines.append("")
+    r = rep.get("routing")
+    if r:
+        w = r["world"]
+        lines += [f"**Directions**, {w['trips']} trips between towns on six continents, worked out by the "
+                  f"browser router from our road files: score **{r.get('score')}**/100. Route found "
+                  f"**{_pct(w['found'])}** ({_pct(w['found_where_covered'])} of the {w['covered']} trips "
+                  f"whose ends have road files), route / straight line median {w['median_ratio']} "
+                  f"(90% under {w['p90_ratio']}), time median {w['median_seconds']} s "
+                  f"(90% under {w['p90_seconds']} s), {w['median_mb']} MB read.", "",
+                  "| Trip | Found | Found where covered | Route / straight | Seconds | MB |", "|---|---|---|---|---|---|"]
+        for name, k in r["kinds"].items():
+            lines.append(f"| {name} | {_pct(k['found'])} | {_pct(k['found_where_covered'])} | "
+                         f"{k['median_ratio']} | {k['median_seconds']} | {k['median_mb']} |")
+        lines += ["", "| Continent | Found | Found where covered | Route / straight | Seconds |", "|---|---|---|---|---|"]
+        for name, k in sorted(r["continents"].items(), key=lambda kv: kv[1]["found"]):
+            lines.append(f"| {name} | {_pct(k['found'])} | {_pct(k['found_where_covered'])} | "
+                         f"{k['median_ratio']} | {k['median_seconds']} |")
+        fails = [f for f in r["failures"] if f["covered"]]
+        if fails:
+            lines += ["", "Not found, though both ends have road files:", "", "| Trip | Km | Why |", "|---|---|---|"]
+            lines += [f"| {f['id']} | {f['straight_km']} | {f.get('error')} |" for f in fails[:worst]]
+        if r["detours"]:
+            lines += ["", "Longest detours (route more than twice the straight line):", "",
+                      "| Trip | Straight km | Route km |", "|---|---|---|"]
+            lines += [f"| {d['id']} | {d['straight_km']} | {d['route_km']} |" for d in r["detours"][:worst]]
+        lines.append("")
     return "\n".join(lines)

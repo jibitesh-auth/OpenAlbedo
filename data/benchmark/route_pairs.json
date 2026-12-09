@@ -1,0 +1,3805 @@
+{
+ "source": "GeoNames cities15000, 2026-12-09; openalbedo/maps/quality/routing.py make_pairs()",
+ "pairs": [
+  {
+   "id": "Bhubaneswar → Cuttack",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Bhubaneswar",
+    "lat": 20.296,
+    "lon": 85.825
+   },
+   "to": {
+    "name": "Cuttack",
+    "country": "IN",
+    "lat": 20.46497,
+    "lon": 85.87927
+   },
+   "straight_km": 19.6
+  },
+  {
+   "id": "Delhi → Faridabad",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Delhi",
+    "lat": 28.614,
+    "lon": 77.209
+   },
+   "to": {
+    "name": "Faridabad",
+    "country": "IN",
+    "lat": 28.41124,
+    "lon": 77.31316
+   },
+   "straight_km": 24.7
+  },
+  {
+   "id": "Mumbai → Navi Mumbai",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Mumbai",
+    "lat": 19.076,
+    "lon": 72.878
+   },
+   "to": {
+    "name": "Navi Mumbai",
+    "country": "IN",
+    "lat": 19.03681,
+    "lon": 73.01582
+   },
+   "straight_km": 15.1
+  },
+  {
+   "id": "Bengaluru → Yelahanka",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Bengaluru",
+    "lat": 12.972,
+    "lon": 77.595
+   },
+   "to": {
+    "name": "Yelahanka",
+    "country": "IN",
+    "lat": 13.10073,
+    "lon": 77.59632
+   },
+   "straight_km": 14.3
+  },
+  {
+   "id": "Kolkata → Maheshtala",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Kolkata",
+    "lat": 22.573,
+    "lon": 88.364
+   },
+   "to": {
+    "name": "Maheshtala",
+    "country": "IN",
+    "lat": 22.50862,
+    "lon": 88.25322
+   },
+   "straight_km": 13.4
+  },
+  {
+   "id": "Dhaka → Gazipur",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "BD",
+   "from": {
+    "name": "Dhaka",
+    "lat": 23.811,
+    "lon": 90.413
+   },
+   "to": {
+    "name": "Gazipur",
+    "country": "BD",
+    "lat": 23.99844,
+    "lon": 90.42234
+   },
+   "straight_km": 20.9
+  },
+  {
+   "id": "Karachi → Malir Cantonment",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "PK",
+   "from": {
+    "name": "Karachi",
+    "lat": 24.861,
+    "lon": 67.01
+   },
+   "to": {
+    "name": "Malir Cantonment",
+    "country": "PK",
+    "lat": 24.94343,
+    "lon": 67.20591
+   },
+   "straight_km": 21.8
+  },
+  {
+   "id": "Kathmandu → Banepā",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "NP",
+   "from": {
+    "name": "Kathmandu",
+    "lat": 27.717,
+    "lon": 85.324
+   },
+   "to": {
+    "name": "Banepā",
+    "country": "NP",
+    "lat": 27.6327,
+    "lon": 85.52201
+   },
+   "straight_km": 21.6
+  },
+  {
+   "id": "Colombo → Dehiwala-Mount Lavinia",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "LK",
+   "from": {
+    "name": "Colombo",
+    "lat": 6.927,
+    "lon": 79.861
+   },
+   "to": {
+    "name": "Dehiwala-Mount Lavinia",
+    "country": "LK",
+    "lat": 6.84019,
+    "lon": 79.87116
+   },
+   "straight_km": 9.7
+  },
+  {
+   "id": "Jakarta → Bekasi",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "ID",
+   "from": {
+    "name": "Jakarta",
+    "lat": -6.2,
+    "lon": 106.817
+   },
+   "to": {
+    "name": "Bekasi",
+    "country": "ID",
+    "lat": -6.2349,
+    "lon": 106.9896
+   },
+   "straight_km": 19.5
+  },
+  {
+   "id": "Manila → Quezon City",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "PH",
+   "from": {
+    "name": "Manila",
+    "lat": 14.599,
+    "lon": 120.984
+   },
+   "to": {
+    "name": "Quezon City",
+    "country": "PH",
+    "lat": 14.6488,
+    "lon": 121.0509
+   },
+   "straight_km": 9.1
+  },
+  {
+   "id": "Bangkok → Samut Prakan",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TH",
+   "from": {
+    "name": "Bangkok",
+    "lat": 13.756,
+    "lon": 100.502
+   },
+   "to": {
+    "name": "Samut Prakan",
+    "country": "TH",
+    "lat": 13.5976,
+    "lon": 100.5972
+   },
+   "straight_km": 20.4
+  },
+  {
+   "id": "Hanoi → Bắc Từ Liêm",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "VN",
+   "from": {
+    "name": "Hanoi",
+    "lat": 21.028,
+    "lon": 105.854
+   },
+   "to": {
+    "name": "Bắc Từ Liêm",
+    "country": "VN",
+    "lat": 21.06532,
+    "lon": 105.74661
+   },
+   "straight_km": 11.9
+  },
+  {
+   "id": "Tokyo → Yokohama",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "JP",
+   "from": {
+    "name": "Tokyo",
+    "lat": 35.681,
+    "lon": 139.767
+   },
+   "to": {
+    "name": "Yokohama",
+    "country": "JP",
+    "lat": 35.43333,
+    "lon": 139.65
+   },
+   "straight_km": 29.5
+  },
+  {
+   "id": "Seoul → Incheon",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "KR",
+   "from": {
+    "name": "Seoul",
+    "lat": 37.566,
+    "lon": 126.978
+   },
+   "to": {
+    "name": "Incheon",
+    "country": "KR",
+    "lat": 37.45646,
+    "lon": 126.70515
+   },
+   "straight_km": 27.0
+  },
+  {
+   "id": "Shanghai → Minhang",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "CN",
+   "from": {
+    "name": "Shanghai",
+    "lat": 31.23,
+    "lon": 121.474
+   },
+   "to": {
+    "name": "Minhang",
+    "country": "CN",
+    "lat": 31.10881,
+    "lon": 121.37471
+   },
+   "straight_km": 16.5
+  },
+  {
+   "id": "Tehran → Eslamshahr",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IR",
+   "from": {
+    "name": "Tehran",
+    "lat": 35.689,
+    "lon": 51.389
+   },
+   "to": {
+    "name": "Eslamshahr",
+    "country": "IR",
+    "lat": 35.55222,
+    "lon": 51.23504
+   },
+   "straight_km": 20.6
+  },
+  {
+   "id": "Riyadh → Ad Dir‘īyah",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "SA",
+   "from": {
+    "name": "Riyadh",
+    "lat": 24.713,
+    "lon": 46.675
+   },
+   "to": {
+    "name": "Ad Dir‘īyah",
+    "country": "SA",
+    "lat": 24.75187,
+    "lon": 46.53874
+   },
+   "straight_km": 14.4
+  },
+  {
+   "id": "Istanbul → Esenyurt",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TR",
+   "from": {
+    "name": "Istanbul",
+    "lat": 41.008,
+    "lon": 28.978
+   },
+   "to": {
+    "name": "Esenyurt",
+    "country": "TR",
+    "lat": 41.02697,
+    "lon": 28.67732
+   },
+   "straight_km": 25.3
+  },
+  {
+   "id": "Kabul → Paghmān",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "AF",
+   "from": {
+    "name": "Kabul",
+    "lat": 34.528,
+    "lon": 69.172
+   },
+   "to": {
+    "name": "Paghmān",
+    "country": "AF",
+    "lat": 34.58787,
+    "lon": 68.95091
+   },
+   "straight_km": 21.3
+  },
+  {
+   "id": "Almaty → Talghar",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "KZ",
+   "from": {
+    "name": "Almaty",
+    "lat": 43.238,
+    "lon": 76.946
+   },
+   "to": {
+    "name": "Talghar",
+    "country": "KZ",
+    "lat": 43.30235,
+    "lon": 77.23811
+   },
+   "straight_km": 24.7
+  },
+  {
+   "id": "Lagos → Agege",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "NG",
+   "from": {
+    "name": "Lagos",
+    "lat": 6.524,
+    "lon": 3.379
+   },
+   "to": {
+    "name": "Agege",
+    "country": "NG",
+    "lat": 6.61563,
+    "lon": 3.33337
+   },
+   "straight_km": 11.4
+  },
+  {
+   "id": "Nairobi → Ruiru",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "KE",
+   "from": {
+    "name": "Nairobi",
+    "lat": -1.286,
+    "lon": 36.817
+   },
+   "to": {
+    "name": "Ruiru",
+    "country": "KE",
+    "lat": -1.14665,
+    "lon": 36.96087
+   },
+   "straight_km": 22.3
+  },
+  {
+   "id": "Cairo → Shubrā al Khaymah",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "EG",
+   "from": {
+    "name": "Cairo",
+    "lat": 30.044,
+    "lon": 31.236
+   },
+   "to": {
+    "name": "Shubrā al Khaymah",
+    "country": "EG",
+    "lat": 30.12511,
+    "lon": 31.25053
+   },
+   "straight_km": 9.1
+  },
+  {
+   "id": "Addis Ababa → Sebeta",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "ET",
+   "from": {
+    "name": "Addis Ababa",
+    "lat": 9.03,
+    "lon": 38.74
+   },
+   "to": {
+    "name": "Sebeta",
+    "country": "ET",
+    "lat": 8.91667,
+    "lon": 38.61667
+   },
+   "straight_km": 18.5
+  },
+  {
+   "id": "Kinshasa → Masina",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "CD",
+   "from": {
+    "name": "Kinshasa",
+    "lat": -4.441,
+    "lon": 15.266
+   },
+   "to": {
+    "name": "Masina",
+    "country": "CD",
+    "lat": -4.38361,
+    "lon": 15.39139
+   },
+   "straight_km": 15.3
+  },
+  {
+   "id": "Johannesburg → Soweto",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "ZA",
+   "from": {
+    "name": "Johannesburg",
+    "lat": -26.204,
+    "lon": 28.047
+   },
+   "to": {
+    "name": "Soweto",
+    "country": "ZA",
+    "lat": -26.26781,
+    "lon": 27.85849
+   },
+   "straight_km": 20.1
+  },
+  {
+   "id": "Accra → Atsiaman",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "GH",
+   "from": {
+    "name": "Accra",
+    "lat": 5.604,
+    "lon": -0.187
+   },
+   "to": {
+    "name": "Atsiaman",
+    "country": "GH",
+    "lat": 5.69775,
+    "lon": -0.32824
+   },
+   "straight_km": 18.8
+  },
+  {
+   "id": "Dakar → Pikine",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "SN",
+   "from": {
+    "name": "Dakar",
+    "lat": 14.716,
+    "lon": -17.467
+   },
+   "to": {
+    "name": "Pikine",
+    "country": "SN",
+    "lat": 14.76457,
+    "lon": -17.39071
+   },
+   "straight_km": 9.8
+  },
+  {
+   "id": "Casablanca → Mohammedia",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "MA",
+   "from": {
+    "name": "Casablanca",
+    "lat": 33.573,
+    "lon": -7.59
+   },
+   "to": {
+    "name": "Mohammedia",
+    "country": "MA",
+    "lat": 33.68607,
+    "lon": -7.38298
+   },
+   "straight_km": 22.9
+  },
+  {
+   "id": "Kampala → Kira",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "UG",
+   "from": {
+    "name": "Kampala",
+    "lat": 0.348,
+    "lon": 32.582
+   },
+   "to": {
+    "name": "Kira",
+    "country": "UG",
+    "lat": 0.4,
+    "lon": 32.63333
+   },
+   "straight_km": 8.1
+  },
+  {
+   "id": "Dar es Salaam → Vikindu",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "TZ",
+   "from": {
+    "name": "Dar es Salaam",
+    "lat": -6.792,
+    "lon": 39.208
+   },
+   "to": {
+    "name": "Vikindu",
+    "country": "TZ",
+    "lat": -7.00667,
+    "lon": 39.29849
+   },
+   "straight_km": 25.9
+  },
+  {
+   "id": "Tripoli → Janzūr",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "LY",
+   "from": {
+    "name": "Tripoli",
+    "lat": 32.887,
+    "lon": 13.191
+   },
+   "to": {
+    "name": "Janzūr",
+    "country": "LY",
+    "lat": 32.81868,
+    "lon": 13.01727
+   },
+   "straight_km": 17.9
+  },
+  {
+   "id": "London → Brent",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "GB",
+   "from": {
+    "name": "London",
+    "lat": 51.507,
+    "lon": -0.128
+   },
+   "to": {
+    "name": "Brent",
+    "country": "GB",
+    "lat": 51.55306,
+    "lon": -0.3023
+   },
+   "straight_km": 13.1
+  },
+  {
+   "id": "Paris → Marne La Vallée",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "FR",
+   "from": {
+    "name": "Paris",
+    "lat": 48.857,
+    "lon": 2.352
+   },
+   "to": {
+    "name": "Marne La Vallée",
+    "country": "FR",
+    "lat": 48.83584,
+    "lon": 2.64241
+   },
+   "straight_km": 21.4
+  },
+  {
+   "id": "Berlin → Potsdam",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "DE",
+   "from": {
+    "name": "Berlin",
+    "lat": 52.52,
+    "lon": 13.405
+   },
+   "to": {
+    "name": "Potsdam",
+    "country": "DE",
+    "lat": 52.39886,
+    "lon": 13.06566
+   },
+   "straight_km": 26.6
+  },
+  {
+   "id": "Madrid → Fuencarral",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "ES",
+   "from": {
+    "name": "Madrid",
+    "lat": 40.417,
+    "lon": -3.704
+   },
+   "to": {
+    "name": "Fuencarral",
+    "country": "ES",
+    "lat": 40.5,
+    "lon": -3.68333
+   },
+   "straight_km": 9.4
+  },
+  {
+   "id": "Rome → Acilia-Castel Fusano-Ostia Antica",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "IT",
+   "from": {
+    "name": "Rome",
+    "lat": 41.903,
+    "lon": 12.496
+   },
+   "to": {
+    "name": "Acilia-Castel Fusano-Ostia Antica",
+    "country": "IT",
+    "lat": 41.76337,
+    "lon": 12.33078
+   },
+   "straight_km": 20.7
+  },
+  {
+   "id": "Warsaw → Ursynów",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "PL",
+   "from": {
+    "name": "Warsaw",
+    "lat": 52.23,
+    "lon": 21.012
+   },
+   "to": {
+    "name": "Ursynów",
+    "country": "PL",
+    "lat": 52.15051,
+    "lon": 21.05041
+   },
+   "straight_km": 9.2
+  },
+  {
+   "id": "Kyiv → Desna",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "UA",
+   "from": {
+    "name": "Kyiv",
+    "lat": 50.45,
+    "lon": 30.523
+   },
+   "to": {
+    "name": "Desna",
+    "country": "UA",
+    "lat": 50.52207,
+    "lon": 30.68228
+   },
+   "straight_km": 13.8
+  },
+  {
+   "id": "Stockholm → Sollentuna",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "SE",
+   "from": {
+    "name": "Stockholm",
+    "lat": 59.329,
+    "lon": 18.069
+   },
+   "to": {
+    "name": "Sollentuna",
+    "country": "SE",
+    "lat": 59.42804,
+    "lon": 17.95093
+   },
+   "straight_km": 12.9
+  },
+  {
+   "id": "Athens → Piraeus",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "GR",
+   "from": {
+    "name": "Athens",
+    "lat": 37.984,
+    "lon": 23.728
+   },
+   "to": {
+    "name": "Piraeus",
+    "country": "GR",
+    "lat": 37.94203,
+    "lon": 23.64619
+   },
+   "straight_km": 8.6
+  },
+  {
+   "id": "New York → Brooklyn",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "New York",
+    "lat": 40.713,
+    "lon": -74.006
+   },
+   "to": {
+    "name": "Brooklyn",
+    "country": "US",
+    "lat": 40.6501,
+    "lon": -73.94958
+   },
+   "straight_km": 8.5
+  },
+  {
+   "id": "Los Angeles → Glendale",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Los Angeles",
+    "lat": 34.052,
+    "lon": -118.244
+   },
+   "to": {
+    "name": "Glendale",
+    "country": "US",
+    "lat": 34.14251,
+    "lon": -118.25508
+   },
+   "straight_km": 10.1
+  },
+  {
+   "id": "Chicago → Cicero",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Chicago",
+    "lat": 41.878,
+    "lon": -87.63
+   },
+   "to": {
+    "name": "Cicero",
+    "country": "US",
+    "lat": 41.84559,
+    "lon": -87.75394
+   },
+   "straight_km": 10.9
+  },
+  {
+   "id": "Mexico City → Iztapalapa",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "North America",
+   "country": "MX",
+   "from": {
+    "name": "Mexico City",
+    "lat": 19.433,
+    "lon": -99.133
+   },
+   "to": {
+    "name": "Iztapalapa",
+    "country": "MX",
+    "lat": 19.35529,
+    "lon": -99.06224
+   },
+   "straight_km": 11.4
+  },
+  {
+   "id": "Toronto → Mississauga",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "North America",
+   "country": "CA",
+   "from": {
+    "name": "Toronto",
+    "lat": 43.653,
+    "lon": -79.383
+   },
+   "to": {
+    "name": "Mississauga",
+    "country": "CA",
+    "lat": 43.5789,
+    "lon": -79.6583
+   },
+   "straight_km": 23.6
+  },
+  {
+   "id": "Guatemala City → Villa Nueva",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "North America",
+   "country": "GT",
+   "from": {
+    "name": "Guatemala City",
+    "lat": 14.634,
+    "lon": -90.507
+   },
+   "to": {
+    "name": "Villa Nueva",
+    "country": "GT",
+    "lat": 14.52512,
+    "lon": -90.58544
+   },
+   "straight_km": 14.8
+  },
+  {
+   "id": "Havana → Arroyo Naranjo",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "North America",
+   "country": "CU",
+   "from": {
+    "name": "Havana",
+    "lat": 23.113,
+    "lon": -82.366
+   },
+   "to": {
+    "name": "Arroyo Naranjo",
+    "country": "CU",
+    "lat": 23.03811,
+    "lon": -82.37703
+   },
+   "straight_km": 8.4
+  },
+  {
+   "id": "São Paulo → Guarulhos",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "South America",
+   "country": "BR",
+   "from": {
+    "name": "São Paulo",
+    "lat": -23.551,
+    "lon": -46.633
+   },
+   "to": {
+    "name": "Guarulhos",
+    "country": "BR",
+    "lat": -23.46278,
+    "lon": -46.53333
+   },
+   "straight_km": 14.1
+  },
+  {
+   "id": "Buenos Aires → Quilmes",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "South America",
+   "country": "AR",
+   "from": {
+    "name": "Buenos Aires",
+    "lat": -34.604,
+    "lon": -58.382
+   },
+   "to": {
+    "name": "Quilmes",
+    "country": "AR",
+    "lat": -34.72065,
+    "lon": -58.25454
+   },
+   "straight_km": 17.4
+  },
+  {
+   "id": "Lima → Callao",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "South America",
+   "country": "PE",
+   "from": {
+    "name": "Lima",
+    "lat": -12.046,
+    "lon": -77.043
+   },
+   "to": {
+    "name": "Callao",
+    "country": "PE",
+    "lat": -12.05162,
+    "lon": -77.13452
+   },
+   "straight_km": 10.0
+  },
+  {
+   "id": "Bogotá → Kennedy",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CO",
+   "from": {
+    "name": "Bogotá",
+    "lat": 4.711,
+    "lon": -74.072
+   },
+   "to": {
+    "name": "Kennedy",
+    "country": "CO",
+    "lat": 4.6165,
+    "lon": -74.14597
+   },
+   "straight_km": 13.3
+  },
+  {
+   "id": "Santiago → Puente Alto",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CL",
+   "from": {
+    "name": "Santiago",
+    "lat": -33.449,
+    "lon": -70.669
+   },
+   "to": {
+    "name": "Puente Alto",
+    "country": "CL",
+    "lat": -33.61169,
+    "lon": -70.57577
+   },
+   "straight_km": 20.0
+  },
+  {
+   "id": "Sydney → Pittwater",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Oceania",
+   "country": "AU",
+   "from": {
+    "name": "Sydney",
+    "lat": -33.869,
+    "lon": 151.209
+   },
+   "to": {
+    "name": "Pittwater",
+    "country": "AU",
+    "lat": -33.66623,
+    "lon": 151.30171
+   },
+   "straight_km": 24.1
+  },
+  {
+   "id": "Auckland → Manukau City",
+   "kind": "across town",
+   "mode": "car",
+   "continent": "Oceania",
+   "country": "NZ",
+   "from": {
+    "name": "Auckland",
+    "lat": -36.849,
+    "lon": 174.763
+   },
+   "to": {
+    "name": "Manukau City",
+    "country": "NZ",
+    "lat": -36.99282,
+    "lon": 174.87986
+   },
+   "straight_km": 19.1
+  },
+  {
+   "id": "Bhubaneswar → Puri",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Bhubaneswar",
+    "lat": 20.296,
+    "lon": 85.825
+   },
+   "to": {
+    "name": "Puri",
+    "country": "IN",
+    "lat": 19.79825,
+    "lon": 85.82494
+   },
+   "straight_km": 55.3
+  },
+  {
+   "id": "Delhi → Meerut",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Delhi",
+    "lat": 28.614,
+    "lon": 77.209
+   },
+   "to": {
+    "name": "Meerut",
+    "country": "IN",
+    "lat": 28.98002,
+    "lon": 77.70636
+   },
+   "straight_km": 63.3
+  },
+  {
+   "id": "Mumbai → Pune",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Mumbai",
+    "lat": 19.076,
+    "lon": 72.878
+   },
+   "to": {
+    "name": "Pune",
+    "country": "IN",
+    "lat": 18.51957,
+    "lon": 73.85535
+   },
+   "straight_km": 120.1
+  },
+  {
+   "id": "Bengaluru → Mysuru",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Bengaluru",
+    "lat": 12.972,
+    "lon": 77.595
+   },
+   "to": {
+    "name": "Mysuru",
+    "country": "IN",
+    "lat": 12.29791,
+    "lon": 76.63925
+   },
+   "straight_km": 128.0
+  },
+  {
+   "id": "Kolkata → Barddhamān",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Kolkata",
+    "lat": 22.573,
+    "lon": 88.364
+   },
+   "to": {
+    "name": "Barddhamān",
+    "country": "IN",
+    "lat": 23.25572,
+    "lon": 87.85691
+   },
+   "straight_km": 92.0
+  },
+  {
+   "id": "Dhaka → Khulna",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "BD",
+   "from": {
+    "name": "Dhaka",
+    "lat": 23.811,
+    "lon": 90.413
+   },
+   "to": {
+    "name": "Khulna",
+    "country": "BD",
+    "lat": 22.80979,
+    "lon": 89.56439
+   },
+   "straight_km": 141.1
+  },
+  {
+   "id": "Karachi → Hyderabad",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "PK",
+   "from": {
+    "name": "Karachi",
+    "lat": 24.861,
+    "lon": 67.01
+   },
+   "to": {
+    "name": "Hyderabad",
+    "country": "PK",
+    "lat": 25.39689,
+    "lon": 68.37718
+   },
+   "straight_km": 150.0
+  },
+  {
+   "id": "Kathmandu → Pokhara",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "NP",
+   "from": {
+    "name": "Kathmandu",
+    "lat": 27.717,
+    "lon": 85.324
+   },
+   "to": {
+    "name": "Pokhara",
+    "country": "NP",
+    "lat": 28.26689,
+    "lon": 83.96851
+   },
+   "straight_km": 146.5
+  },
+  {
+   "id": "Colombo → Kandy",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "LK",
+   "from": {
+    "name": "Colombo",
+    "lat": 6.927,
+    "lon": 79.861
+   },
+   "to": {
+    "name": "Kandy",
+    "country": "LK",
+    "lat": 7.2906,
+    "lon": 80.6336
+   },
+   "straight_km": 94.4
+  },
+  {
+   "id": "Jakarta → Bandung",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "ID",
+   "from": {
+    "name": "Jakarta",
+    "lat": -6.2,
+    "lon": 106.817
+   },
+   "to": {
+    "name": "Bandung",
+    "country": "ID",
+    "lat": -6.92222,
+    "lon": 107.60694
+   },
+   "straight_km": 118.6
+  },
+  {
+   "id": "Manila → Calamba",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "PH",
+   "from": {
+    "name": "Manila",
+    "lat": 14.599,
+    "lon": 120.984
+   },
+   "to": {
+    "name": "Calamba",
+    "country": "PH",
+    "lat": 14.21167,
+    "lon": 121.16528
+   },
+   "straight_km": 47.3
+  },
+  {
+   "id": "Bangkok → Chon Buri",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TH",
+   "from": {
+    "name": "Bangkok",
+    "lat": 13.756,
+    "lon": 100.502
+   },
+   "to": {
+    "name": "Chon Buri",
+    "country": "TH",
+    "lat": 13.3622,
+    "lon": 100.98345
+   },
+   "straight_km": 68.0
+  },
+  {
+   "id": "Hanoi → Haiphong",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "VN",
+   "from": {
+    "name": "Hanoi",
+    "lat": 21.028,
+    "lon": 105.854
+   },
+   "to": {
+    "name": "Haiphong",
+    "country": "VN",
+    "lat": 20.86481,
+    "lon": 106.68345
+   },
+   "straight_km": 88.0
+  },
+  {
+   "id": "Tokyo → Aihara",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "JP",
+   "from": {
+    "name": "Tokyo",
+    "lat": 35.681,
+    "lon": 139.767
+   },
+   "to": {
+    "name": "Aihara",
+    "country": "JP",
+    "lat": 35.6,
+    "lon": 139.31667
+   },
+   "straight_km": 41.7
+  },
+  {
+   "id": "Seoul → Daejeon",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "KR",
+   "from": {
+    "name": "Seoul",
+    "lat": 37.566,
+    "lon": 126.978
+   },
+   "to": {
+    "name": "Daejeon",
+    "country": "KR",
+    "lat": 36.35022,
+    "lon": 127.3848
+   },
+   "straight_km": 139.9
+  },
+  {
+   "id": "Shanghai → Suzhou",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "CN",
+   "from": {
+    "name": "Shanghai",
+    "lat": 31.23,
+    "lon": 121.474
+   },
+   "to": {
+    "name": "Suzhou",
+    "country": "CN",
+    "lat": 31.30408,
+    "lon": 120.59538
+   },
+   "straight_km": 83.9
+  },
+  {
+   "id": "Tehran → Qom",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IR",
+   "from": {
+    "name": "Tehran",
+    "lat": 35.689,
+    "lon": 51.389
+   },
+   "to": {
+    "name": "Qom",
+    "country": "IR",
+    "lat": 34.6401,
+    "lon": 50.8764
+   },
+   "straight_km": 125.6
+  },
+  {
+   "id": "Riyadh → Al Kharj",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "SA",
+   "from": {
+    "name": "Riyadh",
+    "lat": 24.713,
+    "lon": 46.675
+   },
+   "to": {
+    "name": "Al Kharj",
+    "country": "SA",
+    "lat": 24.15541,
+    "lon": 47.33457
+   },
+   "straight_km": 91.1
+  },
+  {
+   "id": "Istanbul → Bursa",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TR",
+   "from": {
+    "name": "Istanbul",
+    "lat": 41.008,
+    "lon": 28.978
+   },
+   "to": {
+    "name": "Bursa",
+    "country": "TR",
+    "lat": 40.19559,
+    "lon": 29.06013
+   },
+   "straight_km": 90.6
+  },
+  {
+   "id": "Kabul → Jalālābād",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "AF",
+   "from": {
+    "name": "Kabul",
+    "lat": 34.528,
+    "lon": 69.172
+   },
+   "to": {
+    "name": "Jalālābād",
+    "country": "AF",
+    "lat": 34.42647,
+    "lon": 70.45153
+   },
+   "straight_km": 117.8
+  },
+  {
+   "id": "Almaty → Konayev",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "KZ",
+   "from": {
+    "name": "Almaty",
+    "lat": 43.238,
+    "lon": 76.946
+   },
+   "to": {
+    "name": "Konayev",
+    "country": "KZ",
+    "lat": 43.86681,
+    "lon": 77.06304
+   },
+   "straight_km": 70.6
+  },
+  {
+   "id": "Lagos → Ibadan",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "NG",
+   "from": {
+    "name": "Lagos",
+    "lat": 6.524,
+    "lon": 3.379
+   },
+   "to": {
+    "name": "Ibadan",
+    "country": "NG",
+    "lat": 7.37756,
+    "lon": 3.90591
+   },
+   "straight_km": 111.3
+  },
+  {
+   "id": "Nairobi → Nakuru",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "KE",
+   "from": {
+    "name": "Nairobi",
+    "lat": -1.286,
+    "lon": 36.817
+   },
+   "to": {
+    "name": "Nakuru",
+    "country": "KE",
+    "lat": -0.30719,
+    "lon": 36.07225
+   },
+   "straight_km": 136.8
+  },
+  {
+   "id": "Cairo → Suez",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "EG",
+   "from": {
+    "name": "Cairo",
+    "lat": 30.044,
+    "lon": 31.236
+   },
+   "to": {
+    "name": "Suez",
+    "country": "EG",
+    "lat": 29.97371,
+    "lon": 32.52627
+   },
+   "straight_km": 124.5
+  },
+  {
+   "id": "Addis Ababa → Nazrēt",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "ET",
+   "from": {
+    "name": "Addis Ababa",
+    "lat": 9.03,
+    "lon": 38.74
+   },
+   "to": {
+    "name": "Nazrēt",
+    "country": "ET",
+    "lat": 8.55,
+    "lon": 39.26667
+   },
+   "straight_km": 78.7
+  },
+  {
+   "id": "Kinshasa → Mbanza-Ngungu",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "CD",
+   "from": {
+    "name": "Kinshasa",
+    "lat": -4.441,
+    "lon": 15.266
+   },
+   "to": {
+    "name": "Mbanza-Ngungu",
+    "country": "CD",
+    "lat": -5.25837,
+    "lon": 14.85838
+   },
+   "straight_km": 101.5
+  },
+  {
+   "id": "Johannesburg → Pretoria",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "ZA",
+   "from": {
+    "name": "Johannesburg",
+    "lat": -26.204,
+    "lon": 28.047
+   },
+   "to": {
+    "name": "Pretoria",
+    "country": "ZA",
+    "lat": -25.74486,
+    "lon": 28.18783
+   },
+   "straight_km": 53.0
+  },
+  {
+   "id": "Accra → Cape Coast",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "GH",
+   "from": {
+    "name": "Accra",
+    "lat": 5.604,
+    "lon": -0.187
+   },
+   "to": {
+    "name": "Cape Coast",
+    "country": "GH",
+    "lat": 5.10535,
+    "lon": -1.2466
+   },
+   "straight_km": 129.8
+  },
+  {
+   "id": "Dakar → Thiès",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "SN",
+   "from": {
+    "name": "Dakar",
+    "lat": 14.716,
+    "lon": -17.467
+   },
+   "to": {
+    "name": "Thiès",
+    "country": "SN",
+    "lat": 14.78944,
+    "lon": -16.92602
+   },
+   "straight_km": 58.7
+  },
+  {
+   "id": "Casablanca → Rabat",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "MA",
+   "from": {
+    "name": "Casablanca",
+    "lat": 33.573,
+    "lon": -7.59
+   },
+   "to": {
+    "name": "Rabat",
+    "country": "MA",
+    "lat": 34.01325,
+    "lon": -6.83255
+   },
+   "straight_km": 85.4
+  },
+  {
+   "id": "Kampala → Njeru",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "UG",
+   "from": {
+    "name": "Kampala",
+    "lat": 0.348,
+    "lon": 32.582
+   },
+   "to": {
+    "name": "Njeru",
+    "country": "UG",
+    "lat": 0.44166,
+    "lon": 33.17917
+   },
+   "straight_km": 67.2
+  },
+  {
+   "id": "Tripoli → Zliten",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "LY",
+   "from": {
+    "name": "Tripoli",
+    "lat": 32.887,
+    "lon": 13.191
+   },
+   "to": {
+    "name": "Zliten",
+    "country": "LY",
+    "lat": 32.46739,
+    "lon": 14.56874
+   },
+   "straight_km": 137.1
+  },
+  {
+   "id": "London → Leicester",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "GB",
+   "from": {
+    "name": "London",
+    "lat": 51.507,
+    "lon": -0.128
+   },
+   "to": {
+    "name": "Leicester",
+    "country": "GB",
+    "lat": 52.6386,
+    "lon": -1.13169
+   },
+   "straight_km": 143.3
+  },
+  {
+   "id": "Paris → Reims",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "FR",
+   "from": {
+    "name": "Paris",
+    "lat": 48.857,
+    "lon": 2.352
+   },
+   "to": {
+    "name": "Reims",
+    "country": "FR",
+    "lat": 49.26526,
+    "lon": 4.02853
+   },
+   "straight_km": 130.3
+  },
+  {
+   "id": "Berlin → Leipzig",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "DE",
+   "from": {
+    "name": "Berlin",
+    "lat": 52.52,
+    "lon": 13.405
+   },
+   "to": {
+    "name": "Leipzig",
+    "country": "DE",
+    "lat": 51.33962,
+    "lon": 12.37129
+   },
+   "straight_km": 149.2
+  },
+  {
+   "id": "Madrid → Guadalajara",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "ES",
+   "from": {
+    "name": "Madrid",
+    "lat": 40.417,
+    "lon": -3.704
+   },
+   "to": {
+    "name": "Guadalajara",
+    "country": "ES",
+    "lat": 40.62862,
+    "lon": -3.16185
+   },
+   "straight_km": 51.5
+  },
+  {
+   "id": "Rome → Perugia",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "IT",
+   "from": {
+    "name": "Rome",
+    "lat": 41.903,
+    "lon": 12.496
+   },
+   "to": {
+    "name": "Perugia",
+    "country": "IT",
+    "lat": 43.1122,
+    "lon": 12.38878
+   },
+   "straight_km": 134.7
+  },
+  {
+   "id": "Warsaw → Łódź",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "PL",
+   "from": {
+    "name": "Warsaw",
+    "lat": 52.23,
+    "lon": 21.012
+   },
+   "to": {
+    "name": "Łódź",
+    "country": "PL",
+    "lat": 51.77058,
+    "lon": 19.47395
+   },
+   "straight_km": 117.0
+  },
+  {
+   "id": "Kyiv → Chernihiv",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "UA",
+   "from": {
+    "name": "Kyiv",
+    "lat": 50.45,
+    "lon": 30.523
+   },
+   "to": {
+    "name": "Chernihiv",
+    "country": "UA",
+    "lat": 51.50541,
+    "lon": 31.28656
+   },
+   "straight_km": 129.0
+  },
+  {
+   "id": "Stockholm → Uppsala",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "SE",
+   "from": {
+    "name": "Stockholm",
+    "lat": 59.329,
+    "lon": 18.069
+   },
+   "to": {
+    "name": "Uppsala",
+    "country": "SE",
+    "lat": 59.85882,
+    "lon": 17.63889
+   },
+   "straight_km": 63.7
+  },
+  {
+   "id": "Athens → Chalkída",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "GR",
+   "from": {
+    "name": "Athens",
+    "lat": 37.984,
+    "lon": 23.728
+   },
+   "to": {
+    "name": "Chalkída",
+    "country": "GR",
+    "lat": 38.46354,
+    "lon": 23.60284
+   },
+   "straight_km": 54.4
+  },
+  {
+   "id": "New York → Philadelphia",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "New York",
+    "lat": 40.713,
+    "lon": -74.006
+   },
+   "to": {
+    "name": "Philadelphia",
+    "country": "US",
+    "lat": 39.95238,
+    "lon": -75.16362
+   },
+   "straight_km": 129.5
+  },
+  {
+   "id": "Los Angeles → Riverside",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Los Angeles",
+    "lat": 34.052,
+    "lon": -118.244
+   },
+   "to": {
+    "name": "Riverside",
+    "country": "US",
+    "lat": 33.95335,
+    "lon": -117.39616
+   },
+   "straight_km": 78.9
+  },
+  {
+   "id": "Chicago → Milwaukee",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Chicago",
+    "lat": 41.878,
+    "lon": -87.63
+   },
+   "to": {
+    "name": "Milwaukee",
+    "country": "US",
+    "lat": 43.0389,
+    "lon": -87.90647
+   },
+   "straight_km": 131.1
+  },
+  {
+   "id": "Mexico City → Puebla",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "North America",
+   "country": "MX",
+   "from": {
+    "name": "Mexico City",
+    "lat": 19.433,
+    "lon": -99.133
+   },
+   "to": {
+    "name": "Puebla",
+    "country": "MX",
+    "lat": 19.04778,
+    "lon": -98.20723
+   },
+   "straight_km": 106.2
+  },
+  {
+   "id": "Toronto → Hamilton",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "North America",
+   "country": "CA",
+   "from": {
+    "name": "Toronto",
+    "lat": 43.653,
+    "lon": -79.383
+   },
+   "to": {
+    "name": "Hamilton",
+    "country": "CA",
+    "lat": 43.25011,
+    "lon": -79.84963
+   },
+   "straight_km": 58.5
+  },
+  {
+   "id": "Guatemala City → Cobán",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "North America",
+   "country": "GT",
+   "from": {
+    "name": "Guatemala City",
+    "lat": 14.634,
+    "lon": -90.507
+   },
+   "to": {
+    "name": "Cobán",
+    "country": "GT",
+    "lat": 15.47025,
+    "lon": -90.37455
+   },
+   "straight_km": 94.1
+  },
+  {
+   "id": "Havana → Matanzas",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "North America",
+   "country": "CU",
+   "from": {
+    "name": "Havana",
+    "lat": 23.113,
+    "lon": -82.366
+   },
+   "to": {
+    "name": "Matanzas",
+    "country": "CU",
+    "lat": 23.04388,
+    "lon": -81.58284
+   },
+   "straight_km": 80.5
+  },
+  {
+   "id": "São Paulo → Campinas",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "South America",
+   "country": "BR",
+   "from": {
+    "name": "São Paulo",
+    "lat": -23.551,
+    "lon": -46.633
+   },
+   "to": {
+    "name": "Campinas",
+    "country": "BR",
+    "lat": -22.90556,
+    "lon": -47.06083
+   },
+   "straight_km": 84.0
+  },
+  {
+   "id": "Buenos Aires → La Plata",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "South America",
+   "country": "AR",
+   "from": {
+    "name": "Buenos Aires",
+    "lat": -34.604,
+    "lon": -58.382
+   },
+   "to": {
+    "name": "La Plata",
+    "country": "AR",
+    "lat": -34.92126,
+    "lon": -57.95442
+   },
+   "straight_km": 52.6
+  },
+  {
+   "id": "Lima → Huaral",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "South America",
+   "country": "PE",
+   "from": {
+    "name": "Lima",
+    "lat": -12.046,
+    "lon": -77.043
+   },
+   "to": {
+    "name": "Huaral",
+    "country": "PE",
+    "lat": -11.495,
+    "lon": -77.20778
+   },
+   "straight_km": 63.8
+  },
+  {
+   "id": "Bogotá → Ibagué",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CO",
+   "from": {
+    "name": "Bogotá",
+    "lat": 4.711,
+    "lon": -74.072
+   },
+   "to": {
+    "name": "Ibagué",
+    "country": "CO",
+    "lat": 4.43573,
+    "lon": -75.20289
+   },
+   "straight_km": 129.0
+  },
+  {
+   "id": "Santiago → Viña del Mar",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CL",
+   "from": {
+    "name": "Santiago",
+    "lat": -33.449,
+    "lon": -70.669
+   },
+   "to": {
+    "name": "Viña del Mar",
+    "country": "CL",
+    "lat": -33.02457,
+    "lon": -71.55183
+   },
+   "straight_km": 94.7
+  },
+  {
+   "id": "Sydney → Newcastle",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Oceania",
+   "country": "AU",
+   "from": {
+    "name": "Sydney",
+    "lat": -33.869,
+    "lon": 151.209
+   },
+   "to": {
+    "name": "Newcastle",
+    "country": "AU",
+    "lat": -32.92953,
+    "lon": 151.7801
+   },
+   "straight_km": 117.1
+  },
+  {
+   "id": "Auckland → Hamilton",
+   "kind": "next city",
+   "mode": "car",
+   "continent": "Oceania",
+   "country": "NZ",
+   "from": {
+    "name": "Auckland",
+    "lat": -36.849,
+    "lon": 174.763
+   },
+   "to": {
+    "name": "Hamilton",
+    "country": "NZ",
+    "lat": -37.78333,
+    "lon": 175.28333
+   },
+   "straight_km": 113.6
+  },
+  {
+   "id": "Bhubaneswar → Kolkata",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Bhubaneswar",
+    "lat": 20.296,
+    "lon": 85.825
+   },
+   "to": {
+    "name": "Kolkata",
+    "country": "IN",
+    "lat": 22.56263,
+    "lon": 88.36304
+   },
+   "straight_km": 364.0
+  },
+  {
+   "id": "Delhi → Jaipur",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Delhi",
+    "lat": 28.614,
+    "lon": 77.209
+   },
+   "to": {
+    "name": "Jaipur",
+    "country": "IN",
+    "lat": 26.91962,
+    "lon": 75.78781
+   },
+   "straight_km": 234.6
+  },
+  {
+   "id": "Mumbai → Ahmedabad",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Mumbai",
+    "lat": 19.076,
+    "lon": 72.878
+   },
+   "to": {
+    "name": "Ahmedabad",
+    "country": "IN",
+    "lat": 23.02579,
+    "lon": 72.58727
+   },
+   "straight_km": 440.2
+  },
+  {
+   "id": "Bengaluru → Hyderabad",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Bengaluru",
+    "lat": 12.972,
+    "lon": 77.595
+   },
+   "to": {
+    "name": "Hyderabad",
+    "country": "IN",
+    "lat": 17.38405,
+    "lon": 78.45636
+   },
+   "straight_km": 499.2
+  },
+  {
+   "id": "Kolkata → Patna",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Kolkata",
+    "lat": 22.573,
+    "lon": 88.364
+   },
+   "to": {
+    "name": "Patna",
+    "country": "IN",
+    "lat": 25.59408,
+    "lon": 85.13563
+   },
+   "straight_km": 469.3
+  },
+  {
+   "id": "Dhaka → Chattogram",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "BD",
+   "from": {
+    "name": "Dhaka",
+    "lat": 23.811,
+    "lon": 90.413
+   },
+   "to": {
+    "name": "Chattogram",
+    "country": "BD",
+    "lat": 22.3384,
+    "lon": 91.83168
+   },
+   "straight_km": 218.8
+  },
+  {
+   "id": "Karachi → Quetta",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "PK",
+   "from": {
+    "name": "Karachi",
+    "lat": 24.861,
+    "lon": 67.01
+   },
+   "to": {
+    "name": "Quetta",
+    "country": "PK",
+    "lat": 30.18414,
+    "lon": 67.00141
+   },
+   "straight_km": 591.9
+  },
+  {
+   "id": "Kathmandu → Biratnagar",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "NP",
+   "from": {
+    "name": "Kathmandu",
+    "lat": 27.717,
+    "lon": 85.324
+   },
+   "to": {
+    "name": "Biratnagar",
+    "country": "NP",
+    "lat": 26.45505,
+    "lon": 87.27007
+   },
+   "straight_km": 238.3
+  },
+  {
+   "id": "Colombo → Jaffna",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "LK",
+   "from": {
+    "name": "Colombo",
+    "lat": 6.927,
+    "lon": 79.861
+   },
+   "to": {
+    "name": "Jaffna",
+    "country": "LK",
+    "lat": 9.66845,
+    "lon": 80.00742
+   },
+   "straight_km": 305.3
+  },
+  {
+   "id": "Bangkok → Lampang",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TH",
+   "from": {
+    "name": "Bangkok",
+    "lat": 13.756,
+    "lon": 100.502
+   },
+   "to": {
+    "name": "Lampang",
+    "country": "TH",
+    "lat": 18.29232,
+    "lon": 99.49277
+   },
+   "straight_km": 515.8
+  },
+  {
+   "id": "Hanoi → Huế",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "VN",
+   "from": {
+    "name": "Hanoi",
+    "lat": 21.028,
+    "lon": 105.854
+   },
+   "to": {
+    "name": "Huế",
+    "country": "VN",
+    "lat": 16.4619,
+    "lon": 107.59546
+   },
+   "straight_km": 539.8
+  },
+  {
+   "id": "Tokyo → Osaka",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "JP",
+   "from": {
+    "name": "Tokyo",
+    "lat": 35.681,
+    "lon": 139.767
+   },
+   "to": {
+    "name": "Osaka",
+    "country": "JP",
+    "lat": 34.69379,
+    "lon": 135.50107
+   },
+   "straight_km": 402.9
+  },
+  {
+   "id": "Seoul → Busan",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "KR",
+   "from": {
+    "name": "Seoul",
+    "lat": 37.566,
+    "lon": 126.978
+   },
+   "to": {
+    "name": "Busan",
+    "country": "KR",
+    "lat": 35.10168,
+    "lon": 129.03004
+   },
+   "straight_km": 329.9
+  },
+  {
+   "id": "Shanghai → Hangzhou",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "CN",
+   "from": {
+    "name": "Shanghai",
+    "lat": 31.23,
+    "lon": 121.474
+   },
+   "to": {
+    "name": "Hangzhou",
+    "country": "CN",
+    "lat": 30.29365,
+    "lon": 120.16142
+   },
+   "straight_km": 163.0
+  },
+  {
+   "id": "Tehran → Isfahan",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IR",
+   "from": {
+    "name": "Tehran",
+    "lat": 35.689,
+    "lon": 51.389
+   },
+   "to": {
+    "name": "Isfahan",
+    "country": "IR",
+    "lat": 32.65246,
+    "lon": 51.67462
+   },
+   "straight_km": 338.7
+  },
+  {
+   "id": "Riyadh → Dammam",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "SA",
+   "from": {
+    "name": "Riyadh",
+    "lat": 24.713,
+    "lon": 46.675
+   },
+   "to": {
+    "name": "Dammam",
+    "country": "SA",
+    "lat": 26.43442,
+    "lon": 50.10326
+   },
+   "straight_km": 393.5
+  },
+  {
+   "id": "Istanbul → Ankara",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TR",
+   "from": {
+    "name": "Istanbul",
+    "lat": 41.008,
+    "lon": 28.978
+   },
+   "to": {
+    "name": "Ankara",
+    "country": "TR",
+    "lat": 39.91987,
+    "lon": 32.85427
+   },
+   "straight_km": 349.5
+  },
+  {
+   "id": "Kabul → Mazār-e Sharīf",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "AF",
+   "from": {
+    "name": "Kabul",
+    "lat": 34.528,
+    "lon": 69.172
+   },
+   "to": {
+    "name": "Mazār-e Sharīf",
+    "country": "AF",
+    "lat": 36.70904,
+    "lon": 67.11087
+   },
+   "straight_km": 305.8
+  },
+  {
+   "id": "Almaty → Taraz",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "KZ",
+   "from": {
+    "name": "Almaty",
+    "lat": 43.238,
+    "lon": 76.946
+   },
+   "to": {
+    "name": "Taraz",
+    "country": "KZ",
+    "lat": 42.89799,
+    "lon": 71.37334
+   },
+   "straight_km": 454.2
+  },
+  {
+   "id": "Lagos → Abuja",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "NG",
+   "from": {
+    "name": "Lagos",
+    "lat": 6.524,
+    "lon": 3.379
+   },
+   "to": {
+    "name": "Abuja",
+    "country": "NG",
+    "lat": 9.05785,
+    "lon": 7.49508
+   },
+   "straight_km": 533.8
+  },
+  {
+   "id": "Nairobi → Kakamega",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "KE",
+   "from": {
+    "name": "Nairobi",
+    "lat": -1.286,
+    "lon": 36.817
+   },
+   "to": {
+    "name": "Kakamega",
+    "country": "KE",
+    "lat": 0.28422,
+    "lon": 34.75229
+   },
+   "straight_km": 288.4
+  },
+  {
+   "id": "Cairo → Alexandria",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "EG",
+   "from": {
+    "name": "Cairo",
+    "lat": 30.044,
+    "lon": 31.236
+   },
+   "to": {
+    "name": "Alexandria",
+    "country": "EG",
+    "lat": 31.20176,
+    "lon": 29.91582
+   },
+   "straight_km": 180.4
+  },
+  {
+   "id": "Addis Ababa → Jijiga",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "ET",
+   "from": {
+    "name": "Addis Ababa",
+    "lat": 9.03,
+    "lon": 38.74
+   },
+   "to": {
+    "name": "Jijiga",
+    "country": "ET",
+    "lat": 9.35,
+    "lon": 42.8
+   },
+   "straight_km": 447.1
+  },
+  {
+   "id": "Kinshasa → Kikwit",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "CD",
+   "from": {
+    "name": "Kinshasa",
+    "lat": -4.441,
+    "lon": 15.266
+   },
+   "to": {
+    "name": "Kikwit",
+    "country": "CD",
+    "lat": -5.04098,
+    "lon": 18.81619
+   },
+   "straight_km": 399.0
+  },
+  {
+   "id": "Johannesburg → Durban",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "ZA",
+   "from": {
+    "name": "Johannesburg",
+    "lat": -26.204,
+    "lon": 28.047
+   },
+   "to": {
+    "name": "Durban",
+    "country": "ZA",
+    "lat": -29.8579,
+    "lon": 31.0292
+   },
+   "straight_km": 500.7
+  },
+  {
+   "id": "Accra → Kumasi",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "GH",
+   "from": {
+    "name": "Accra",
+    "lat": 5.604,
+    "lon": -0.187
+   },
+   "to": {
+    "name": "Kumasi",
+    "country": "GH",
+    "lat": 6.68848,
+    "lon": -1.62443
+   },
+   "straight_km": 199.5
+  },
+  {
+   "id": "Dakar → Touba",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "SN",
+   "from": {
+    "name": "Dakar",
+    "lat": 14.716,
+    "lon": -17.467
+   },
+   "to": {
+    "name": "Touba",
+    "country": "SN",
+    "lat": 14.86229,
+    "lon": -15.87532
+   },
+   "straight_km": 171.9
+  },
+  {
+   "id": "Casablanca → Fes",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "MA",
+   "from": {
+    "name": "Casablanca",
+    "lat": 33.573,
+    "lon": -7.59
+   },
+   "to": {
+    "name": "Fes",
+    "country": "MA",
+    "lat": 34.03313,
+    "lon": -5.00028
+   },
+   "straight_km": 244.7
+  },
+  {
+   "id": "Kampala → Mbarara",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "UG",
+   "from": {
+    "name": "Kampala",
+    "lat": 0.348,
+    "lon": 32.582
+   },
+   "to": {
+    "name": "Mbarara",
+    "country": "UG",
+    "lat": -0.60467,
+    "lon": 30.64851
+   },
+   "straight_km": 239.7
+  },
+  {
+   "id": "Dar es Salaam → Dodoma",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "TZ",
+   "from": {
+    "name": "Dar es Salaam",
+    "lat": -6.792,
+    "lon": 39.208
+   },
+   "to": {
+    "name": "Dodoma",
+    "country": "TZ",
+    "lat": -6.17221,
+    "lon": 35.73947
+   },
+   "straight_km": 389.4
+  },
+  {
+   "id": "Tripoli → Misratah",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "LY",
+   "from": {
+    "name": "Tripoli",
+    "lat": 32.887,
+    "lon": 13.191
+   },
+   "to": {
+    "name": "Misratah",
+    "country": "LY",
+    "lat": 32.37535,
+    "lon": 15.09254
+   },
+   "straight_km": 186.9
+  },
+  {
+   "id": "London → Birmingham",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "GB",
+   "from": {
+    "name": "London",
+    "lat": 51.507,
+    "lon": -0.128
+   },
+   "to": {
+    "name": "Birmingham",
+    "country": "GB",
+    "lat": 52.48142,
+    "lon": -1.89983
+   },
+   "straight_km": 162.6
+  },
+  {
+   "id": "Paris → Lyon",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "FR",
+   "from": {
+    "name": "Paris",
+    "lat": 48.857,
+    "lon": 2.352
+   },
+   "to": {
+    "name": "Lyon",
+    "country": "FR",
+    "lat": 45.74906,
+    "lon": 4.84789
+   },
+   "straight_km": 393.5
+  },
+  {
+   "id": "Berlin → Hamburg",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "DE",
+   "from": {
+    "name": "Berlin",
+    "lat": 52.52,
+    "lon": 13.405
+   },
+   "to": {
+    "name": "Hamburg",
+    "country": "DE",
+    "lat": 53.55073,
+    "lon": 9.99302
+   },
+   "straight_km": 255.3
+  },
+  {
+   "id": "Madrid → Barcelona",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "ES",
+   "from": {
+    "name": "Madrid",
+    "lat": 40.417,
+    "lon": -3.704
+   },
+   "to": {
+    "name": "Barcelona",
+    "country": "ES",
+    "lat": 41.38879,
+    "lon": 2.15899
+   },
+   "straight_km": 504.3
+  },
+  {
+   "id": "Rome → Milan",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "IT",
+   "from": {
+    "name": "Rome",
+    "lat": 41.903,
+    "lon": 12.496
+   },
+   "to": {
+    "name": "Milan",
+    "country": "IT",
+    "lat": 45.46427,
+    "lon": 9.18951
+   },
+   "straight_km": 476.9
+  },
+  {
+   "id": "Warsaw → Kraków",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "PL",
+   "from": {
+    "name": "Warsaw",
+    "lat": 52.23,
+    "lon": 21.012
+   },
+   "to": {
+    "name": "Kraków",
+    "country": "PL",
+    "lat": 50.06143,
+    "lon": 19.93658
+   },
+   "straight_km": 252.5
+  },
+  {
+   "id": "Kyiv → Kharkiv",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "UA",
+   "from": {
+    "name": "Kyiv",
+    "lat": 50.45,
+    "lon": 30.523
+   },
+   "to": {
+    "name": "Kharkiv",
+    "country": "UA",
+    "lat": 49.98177,
+    "lon": 36.25475
+   },
+   "straight_km": 411.0
+  },
+  {
+   "id": "Stockholm → Gothenburg",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "SE",
+   "from": {
+    "name": "Stockholm",
+    "lat": 59.329,
+    "lon": 18.069
+   },
+   "to": {
+    "name": "Gothenburg",
+    "country": "SE",
+    "lat": 57.70716,
+    "lon": 11.96679
+   },
+   "straight_km": 397.4
+  },
+  {
+   "id": "Athens → Thessaloníki",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "GR",
+   "from": {
+    "name": "Athens",
+    "lat": 37.984,
+    "lon": 23.728
+   },
+   "to": {
+    "name": "Thessaloníki",
+    "country": "GR",
+    "lat": 40.64072,
+    "lon": 22.93493
+   },
+   "straight_km": 303.2
+  },
+  {
+   "id": "New York → Washington",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "New York",
+    "lat": 40.713,
+    "lon": -74.006
+   },
+   "to": {
+    "name": "Washington",
+    "country": "US",
+    "lat": 38.89511,
+    "lon": -77.03637
+   },
+   "straight_km": 328.4
+  },
+  {
+   "id": "Los Angeles → Phoenix",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Los Angeles",
+    "lat": 34.052,
+    "lon": -118.244
+   },
+   "to": {
+    "name": "Phoenix",
+    "country": "US",
+    "lat": 33.44838,
+    "lon": -112.07404
+   },
+   "straight_km": 574.3
+  },
+  {
+   "id": "Chicago → Columbus",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Chicago",
+    "lat": 41.878,
+    "lon": -87.63
+   },
+   "to": {
+    "name": "Columbus",
+    "country": "US",
+    "lat": 39.96118,
+    "lon": -82.99879
+   },
+   "straight_km": 443.6
+  },
+  {
+   "id": "Mexico City → Santiago de Querétaro",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "North America",
+   "country": "MX",
+   "from": {
+    "name": "Mexico City",
+    "lat": 19.433,
+    "lon": -99.133
+   },
+   "to": {
+    "name": "Santiago de Querétaro",
+    "country": "MX",
+    "lat": 20.58806,
+    "lon": -100.38806
+   },
+   "straight_km": 183.6
+  },
+  {
+   "id": "Toronto → Montréal",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "North America",
+   "country": "CA",
+   "from": {
+    "name": "Toronto",
+    "lat": 43.653,
+    "lon": -79.383
+   },
+   "to": {
+    "name": "Montréal",
+    "country": "CA",
+    "lat": 45.50884,
+    "lon": -73.58781
+   },
+   "straight_km": 503.1
+  },
+  {
+   "id": "Guatemala City → Puerto Barrios",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "North America",
+   "country": "GT",
+   "from": {
+    "name": "Guatemala City",
+    "lat": 14.634,
+    "lon": -90.507
+   },
+   "to": {
+    "name": "Puerto Barrios",
+    "country": "GT",
+    "lat": 15.72724,
+    "lon": -88.59787
+   },
+   "straight_km": 238.2
+  },
+  {
+   "id": "Havana → Camagüey",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "North America",
+   "country": "CU",
+   "from": {
+    "name": "Havana",
+    "lat": 23.113,
+    "lon": -82.366
+   },
+   "to": {
+    "name": "Camagüey",
+    "country": "CU",
+    "lat": 21.38083,
+    "lon": -77.91694
+   },
+   "straight_km": 496.7
+  },
+  {
+   "id": "São Paulo → Rio de Janeiro",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "South America",
+   "country": "BR",
+   "from": {
+    "name": "São Paulo",
+    "lat": -23.551,
+    "lon": -46.633
+   },
+   "to": {
+    "name": "Rio de Janeiro",
+    "country": "BR",
+    "lat": -22.90642,
+    "lon": -43.18223
+   },
+   "straight_km": 359.8
+  },
+  {
+   "id": "Buenos Aires → Rosario",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "South America",
+   "country": "AR",
+   "from": {
+    "name": "Buenos Aires",
+    "lat": -34.604,
+    "lon": -58.382
+   },
+   "to": {
+    "name": "Rosario",
+    "country": "AR",
+    "lat": -32.94682,
+    "lon": -60.63932
+   },
+   "straight_km": 278.3
+  },
+  {
+   "id": "Lima → Trujillo",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "South America",
+   "country": "PE",
+   "from": {
+    "name": "Lima",
+    "lat": -12.046,
+    "lon": -77.043
+   },
+   "to": {
+    "name": "Trujillo",
+    "country": "PE",
+    "lat": -8.11599,
+    "lon": -79.02998
+   },
+   "straight_km": 488.1
+  },
+  {
+   "id": "Bogotá → Cali",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CO",
+   "from": {
+    "name": "Bogotá",
+    "lat": 4.711,
+    "lon": -74.072
+   },
+   "to": {
+    "name": "Cali",
+    "country": "CO",
+    "lat": 3.43054,
+    "lon": -76.5199
+   },
+   "straight_km": 306.6
+  },
+  {
+   "id": "Santiago → Concepción",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CL",
+   "from": {
+    "name": "Santiago",
+    "lat": -33.449,
+    "lon": -70.669
+   },
+   "to": {
+    "name": "Concepción",
+    "country": "CL",
+    "lat": -36.82699,
+    "lon": -73.04977
+   },
+   "straight_km": 433.5
+  },
+  {
+   "id": "Sydney → Canberra",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Oceania",
+   "country": "AU",
+   "from": {
+    "name": "Sydney",
+    "lat": -33.869,
+    "lon": 151.209
+   },
+   "to": {
+    "name": "Canberra",
+    "country": "AU",
+    "lat": -35.28346,
+    "lon": 149.12807
+   },
+   "straight_km": 247.0
+  },
+  {
+   "id": "Auckland → Wellington",
+   "kind": "long trip",
+   "mode": "car",
+   "continent": "Oceania",
+   "country": "NZ",
+   "from": {
+    "name": "Auckland",
+    "lat": -36.849,
+    "lon": 174.763
+   },
+   "to": {
+    "name": "Wellington",
+    "country": "NZ",
+    "lat": -41.28664,
+    "lon": 174.77557
+   },
+   "straight_km": 493.4
+  },
+  {
+   "id": "Delhi → Kasur",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Delhi",
+    "lat": 28.614,
+    "lon": 77.209
+   },
+   "to": {
+    "name": "Kasur",
+    "country": "PK",
+    "lat": 31.11866,
+    "lon": 74.45025
+   },
+   "straight_km": 385.1
+  },
+  {
+   "id": "Kolkata → Dhaka",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IN",
+   "from": {
+    "name": "Kolkata",
+    "lat": 22.573,
+    "lon": 88.364
+   },
+   "to": {
+    "name": "Dhaka",
+    "country": "BD",
+    "lat": 23.7104,
+    "lon": 90.40744
+   },
+   "straight_km": 244.2
+  },
+  {
+   "id": "Dhaka → Kolkata",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "BD",
+   "from": {
+    "name": "Dhaka",
+    "lat": 23.811,
+    "lon": 90.413
+   },
+   "to": {
+    "name": "Kolkata",
+    "country": "IN",
+    "lat": 22.56263,
+    "lon": 88.36304
+   },
+   "straight_km": 251.3
+  },
+  {
+   "id": "Karachi → Gāndhīdhām",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "PK",
+   "from": {
+    "name": "Karachi",
+    "lat": 24.861,
+    "lon": 67.01
+   },
+   "to": {
+    "name": "Gāndhīdhām",
+    "country": "IN",
+    "lat": 23.08333,
+    "lon": 70.13333
+   },
+   "straight_km": 373.8
+  },
+  {
+   "id": "Kathmandu → Patna",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "NP",
+   "from": {
+    "name": "Kathmandu",
+    "lat": 27.717,
+    "lon": 85.324
+   },
+   "to": {
+    "name": "Patna",
+    "country": "IN",
+    "lat": 25.59408,
+    "lon": 85.13563
+   },
+   "straight_km": 236.8
+  },
+  {
+   "id": "Bangkok → Myeik",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TH",
+   "from": {
+    "name": "Bangkok",
+    "lat": 13.756,
+    "lon": 100.502
+   },
+   "to": {
+    "name": "Myeik",
+    "country": "MM",
+    "lat": 12.43954,
+    "lon": 98.60028
+   },
+   "straight_km": 252.7
+  },
+  {
+   "id": "Hanoi → Nanning",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "VN",
+   "from": {
+    "name": "Hanoi",
+    "lat": 21.028,
+    "lon": 105.854
+   },
+   "to": {
+    "name": "Nanning",
+    "country": "CN",
+    "lat": 22.81667,
+    "lon": 108.31667
+   },
+   "straight_km": 322.6
+  },
+  {
+   "id": "Tehran → Astara",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "IR",
+   "from": {
+    "name": "Tehran",
+    "lat": 35.689,
+    "lon": 51.389
+   },
+   "to": {
+    "name": "Astara",
+    "country": "AZ",
+    "lat": 38.45598,
+    "lon": 48.87498
+   },
+   "straight_km": 380.0
+  },
+  {
+   "id": "Istanbul → Plovdiv",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "TR",
+   "from": {
+    "name": "Istanbul",
+    "lat": 41.008,
+    "lon": 28.978
+   },
+   "to": {
+    "name": "Plovdiv",
+    "country": "BG",
+    "lat": 42.15387,
+    "lon": 24.75001
+   },
+   "straight_km": 374.0
+  },
+  {
+   "id": "Kabul → Peshawar",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "AF",
+   "from": {
+    "name": "Kabul",
+    "lat": 34.528,
+    "lon": 69.172
+   },
+   "to": {
+    "name": "Peshawar",
+    "country": "PK",
+    "lat": 34.008,
+    "lon": 71.57849
+   },
+   "straight_km": 228.6
+  },
+  {
+   "id": "Almaty → Bishkek",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Asia",
+   "country": "KZ",
+   "from": {
+    "name": "Almaty",
+    "lat": 43.238,
+    "lon": 76.946
+   },
+   "to": {
+    "name": "Bishkek",
+    "country": "KG",
+    "lat": 42.87,
+    "lon": 74.59
+   },
+   "straight_km": 195.7
+  },
+  {
+   "id": "Lagos → Lomé",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "NG",
+   "from": {
+    "name": "Lagos",
+    "lat": 6.524,
+    "lon": 3.379
+   },
+   "to": {
+    "name": "Lomé",
+    "country": "TG",
+    "lat": 6.12874,
+    "lon": 1.22154
+   },
+   "straight_km": 242.5
+  },
+  {
+   "id": "Nairobi → Arusha",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "KE",
+   "from": {
+    "name": "Nairobi",
+    "lat": -1.286,
+    "lon": 36.817
+   },
+   "to": {
+    "name": "Arusha",
+    "country": "TZ",
+    "lat": -3.36667,
+    "lon": 36.68333
+   },
+   "straight_km": 231.8
+  },
+  {
+   "id": "Kinshasa → Pointe-Noire",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "CD",
+   "from": {
+    "name": "Kinshasa",
+    "lat": -4.441,
+    "lon": 15.266
+   },
+   "to": {
+    "name": "Pointe-Noire",
+    "country": "CG",
+    "lat": -4.77609,
+    "lon": 11.86352
+   },
+   "straight_km": 379.0
+  },
+  {
+   "id": "Johannesburg → Maseru",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "ZA",
+   "from": {
+    "name": "Johannesburg",
+    "lat": -26.204,
+    "lon": 28.047
+   },
+   "to": {
+    "name": "Maseru",
+    "country": "LS",
+    "lat": -29.31667,
+    "lon": 27.48333
+   },
+   "straight_km": 350.5
+  },
+  {
+   "id": "Accra → Lomé",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "GH",
+   "from": {
+    "name": "Accra",
+    "lat": 5.604,
+    "lon": -0.187
+   },
+   "to": {
+    "name": "Lomé",
+    "country": "TG",
+    "lat": 6.12874,
+    "lon": 1.22154
+   },
+   "straight_km": 166.4
+  },
+  {
+   "id": "Dakar → Bissau",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "SN",
+   "from": {
+    "name": "Dakar",
+    "lat": 14.716,
+    "lon": -17.467
+   },
+   "to": {
+    "name": "Bissau",
+    "country": "GW",
+    "lat": 11.86357,
+    "lon": -15.59767
+   },
+   "straight_km": 376.2
+  },
+  {
+   "id": "Kampala → Kakamega",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "UG",
+   "from": {
+    "name": "Kampala",
+    "lat": 0.348,
+    "lon": 32.582
+   },
+   "to": {
+    "name": "Kakamega",
+    "country": "KE",
+    "lat": 0.28422,
+    "lon": 34.75229
+   },
+   "straight_km": 241.4
+  },
+  {
+   "id": "Dar es Salaam → Mombasa",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "TZ",
+   "from": {
+    "name": "Dar es Salaam",
+    "lat": -6.792,
+    "lon": 39.208
+   },
+   "to": {
+    "name": "Mombasa",
+    "country": "KE",
+    "lat": -4.05466,
+    "lon": 39.66359
+   },
+   "straight_km": 308.5
+  },
+  {
+   "id": "Tripoli → Sfax",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Africa",
+   "country": "LY",
+   "from": {
+    "name": "Tripoli",
+    "lat": 32.887,
+    "lon": 13.191
+   },
+   "to": {
+    "name": "Sfax",
+    "country": "TN",
+    "lat": 34.74056,
+    "lon": 10.76028
+   },
+   "straight_km": 304.8
+  },
+  {
+   "id": "Paris → Brussels",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "FR",
+   "from": {
+    "name": "Paris",
+    "lat": 48.857,
+    "lon": 2.352
+   },
+   "to": {
+    "name": "Brussels",
+    "country": "BE",
+    "lat": 50.85045,
+    "lon": 4.34878
+   },
+   "straight_km": 263.8
+  },
+  {
+   "id": "Berlin → Prague",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "DE",
+   "from": {
+    "name": "Berlin",
+    "lat": 52.52,
+    "lon": 13.405
+   },
+   "to": {
+    "name": "Prague",
+    "country": "CZ",
+    "lat": 50.08804,
+    "lon": 14.42076
+   },
+   "straight_km": 279.5
+  },
+  {
+   "id": "Madrid → Viseu",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "ES",
+   "from": {
+    "name": "Madrid",
+    "lat": 40.417,
+    "lon": -3.704
+   },
+   "to": {
+    "name": "Viseu",
+    "country": "PT",
+    "lat": 40.66165,
+    "lon": -7.90905
+   },
+   "straight_km": 356.3
+  },
+  {
+   "id": "Warsaw → Lviv",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "PL",
+   "from": {
+    "name": "Warsaw",
+    "lat": 52.23,
+    "lon": 21.012
+   },
+   "to": {
+    "name": "Lviv",
+    "country": "UA",
+    "lat": 49.83826,
+    "lon": 24.02324
+   },
+   "straight_km": 339.2
+  },
+  {
+   "id": "Kyiv → Homyel'",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "Europe",
+   "country": "UA",
+   "from": {
+    "name": "Kyiv",
+    "lat": 50.45,
+    "lon": 30.523
+   },
+   "to": {
+    "name": "Homyel'",
+    "country": "BY",
+    "lat": 52.4345,
+    "lon": 30.9754
+   },
+   "straight_km": 222.9
+  },
+  {
+   "id": "Los Angeles → Tijuana",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Los Angeles",
+    "lat": 34.052,
+    "lon": -118.244
+   },
+   "to": {
+    "name": "Tijuana",
+    "country": "MX",
+    "lat": 32.5027,
+    "lon": -117.00371
+   },
+   "straight_km": 207.3
+  },
+  {
+   "id": "Chicago → Windsor",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "North America",
+   "country": "US",
+   "from": {
+    "name": "Chicago",
+    "lat": 41.878,
+    "lon": -87.63
+   },
+   "to": {
+    "name": "Windsor",
+    "country": "CA",
+    "lat": 42.30008,
+    "lon": -83.01654
+   },
+   "straight_km": 383.5
+  },
+  {
+   "id": "Toronto → Detroit",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "North America",
+   "country": "CA",
+   "from": {
+    "name": "Toronto",
+    "lat": 43.653,
+    "lon": -79.383
+   },
+   "to": {
+    "name": "Detroit",
+    "country": "US",
+    "lat": 42.33143,
+    "lon": -83.04575
+   },
+   "straight_km": 332.1
+  },
+  {
+   "id": "Guatemala City → Tegucigalpa",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "North America",
+   "country": "GT",
+   "from": {
+    "name": "Guatemala City",
+    "lat": 14.634,
+    "lon": -90.507
+   },
+   "to": {
+    "name": "Tegucigalpa",
+    "country": "HN",
+    "lat": 14.0818,
+    "lon": -87.20681
+   },
+   "straight_km": 360.8
+  },
+  {
+   "id": "Buenos Aires → Salto",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "South America",
+   "country": "AR",
+   "from": {
+    "name": "Buenos Aires",
+    "lat": -34.604,
+    "lon": -58.382
+   },
+   "to": {
+    "name": "Salto",
+    "country": "UY",
+    "lat": -31.38811,
+    "lon": -57.95983
+   },
+   "straight_km": 359.8
+  },
+  {
+   "id": "Bogotá → San Cristóbal",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CO",
+   "from": {
+    "name": "Bogotá",
+    "lat": 4.711,
+    "lon": -74.072
+   },
+   "to": {
+    "name": "San Cristóbal",
+    "country": "VE",
+    "lat": 7.76593,
+    "lon": -72.23576
+   },
+   "straight_km": 395.7
+  },
+  {
+   "id": "Santiago → Ciudad de Las Heras",
+   "kind": "across a border",
+   "mode": "car",
+   "continent": "South America",
+   "country": "CL",
+   "from": {
+    "name": "Santiago",
+    "lat": -33.449,
+    "lon": -70.669
+   },
+   "to": {
+    "name": "Ciudad de Las Heras",
+    "country": "AR",
+    "lat": -32.85094,
+    "lon": -68.83602
+   },
+   "straight_km": 183.1
+  },
+  {
+   "id": "São Paulo → Vila Mariana on foot",
+   "kind": "on foot",
+   "mode": "foot",
+   "continent": "South America",
+   "country": "BR",
+   "from": {
+    "name": "São Paulo",
+    "lat": -23.551,
+    "lon": -46.633
+   },
+   "to": {
+    "name": "Vila Mariana",
+    "country": "BR",
+    "lat": -23.58833,
+    "lon": -46.63464
+   },
+   "straight_km": 4.2
+  },
+  {
+   "id": "Sydney → Mosman on foot",
+   "kind": "on foot",
+   "mode": "foot",
+   "continent": "Oceania",
+   "country": "AU",
+   "from": {
+    "name": "Sydney",
+    "lat": -33.869,
+    "lon": 151.209
+   },
+   "to": {
+    "name": "Mosman",
+    "country": "AU",
+    "lat": -33.83902,
+    "lon": 151.23956
+   },
+   "straight_km": 4.4
+  },
+  {
+   "id": "Auckland → North Shore on foot",
+   "kind": "on foot",
+   "mode": "foot",
+   "continent": "Oceania",
+   "country": "NZ",
+   "from": {
+    "name": "Auckland",
+    "lat": -36.849,
+    "lon": 174.763
+   },
+   "to": {
+    "name": "North Shore",
+    "country": "NZ",
+    "lat": -36.8,
+    "lon": 174.75
+   },
+   "straight_km": 5.6
+  }
+ ]
+}
