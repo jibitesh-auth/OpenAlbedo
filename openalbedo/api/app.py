@@ -1775,7 +1775,8 @@ def _map_files() -> Dict[str, str]:
     manifest = world_map.get_manifest()
     if _MAP_FILES_MEMO["at"] != (id(manifest), manifest.get("updated_at")):
         files: Dict[str, str] = {}
-        for r in manifest.get("regions", []) + ([manifest["overview"]] if manifest.get("overview") else []):
+        extra = [manifest[k] for k in ("overview", "landcover") if manifest.get(k)]
+        for r in manifest.get("regions", []) + extra:
             for key in ("url", "buildings_url"):
                 url = r.get(key) or ""
                 if url.startswith("https://huggingface.co/") and url.endswith(".pmtiles"):
@@ -2002,13 +2003,19 @@ def map_layers(
     theme: str = Query(default="light", pattern="^(light|dark)$"),
     source: str = Query(default="openalbedo", pattern="^[A-Za-z0-9_-]{1,64}$"),
     buildings: Optional[str] = Query(default=None, pattern="^[A-Za-z0-9_-]{1,64}$"),
+    landcover: Optional[str] = Query(default=None, pattern="^[A-Za-z0-9_-]{1,64}$"),
 ):
     """MapLibre layers (OpenMapTiles schema) for one archive source, to add to your own style.
 
     Pass buildings=<source id> when the region has an Overture buildings file (its buildings_url
     in /api/v1/map/regions): buildings are then drawn from that source from zoom 13.
+    Pass landcover=<source id> for the land-cover file (landcover.url in /api/v1/map/regions):
+    its fill comes first, to go under everything else.
     """
-    return JSONResponse({"layers": world_map.style_layers(source, theme, buildings)}, headers=_MAP_PUBLIC_HEADERS)
+    layers = world_map.style_layers(source, theme, buildings)
+    if landcover:
+        layers = world_map.landcover_layers(landcover, theme) + layers
+    return JSONResponse({"layers": layers}, headers=_MAP_PUBLIC_HEADERS)
 
 
 @app.get("/api/v1/map/style.json", tags=["OpenAlbedo Maps"])
