@@ -379,7 +379,10 @@
 
   /* directions: worked out on this device from the region's road file, no server */
   const dir = $("[data-mp-dir]"), dirA = $("[data-mp-dir-a]"), dirB = $("[data-mp-dir-b]");
-  const dirSum = $("[data-mp-dir-sum]"), dirSteps = $("[data-mp-dir-steps]");
+  const dirSum = $("[data-mp-dir-sum]"), dirSteps = $("[data-mp-dir-steps]"), dirSay = $("[data-mp-dir-say]");
+  const ARROW = { straight: "↑", "slight left": "↖", "slight right": "↗", left: "←", right: "→",
+                  "sharp left": "↙", "sharp right": "↘", uturn: "↶", roundabout: "↻", arrive: "◉" };
+  let shownTurns = [];
   const ROUTE = "mp-route";
   const roadFiles = new Map();          // url -> OpenAlbedoRouting road file, kept for the next route
   let from = null, to = null, mode = "car", routeData = null, routeRun = 0;
@@ -403,8 +406,18 @@
     routeData = null; routeRun++;
     [ROUTE, ROUTE + "-casing"].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
     if (map.getSource(ROUTE)) map.removeSource(ROUTE);
-    dirSum.textContent = ""; dirSteps.hidden = true; dirSteps.replaceChildren();
+    dirSum.textContent = ""; dirSteps.hidden = true; dirSteps.replaceChildren(); dirSay.hidden = true; shownTurns = [];
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
   }
+  // Read the instructions out, in the page's language voice, on this device.
+  dirSay.addEventListener("click", () => {
+    speechSynthesis.cancel();
+    shownTurns.forEach((t, k) => {
+      const far = t.distance_m >= 1000 ? `${(t.distance_m / 1000).toFixed(1)} kilometres` : `${Math.round(t.distance_m / 10) * 10} metres`;
+      const line = k === shownTurns.length - 1 ? t.text : `${t.text}, then go ${far}.`;
+      speechSynthesis.speak(new SpeechSynthesisUtterance(line));
+    });
+  });
   // Region layers and satellite imagery are added as the map moves; keep the route on top of them.
   map.on("idle", () => {
     if (!routeData) return;
@@ -448,18 +461,19 @@
       dirSum.replaceChildren();
       const b = document.createElement("b"); b.textContent = duration(r.duration_s);
       dirSum.append(b, ` · ${metres(r.distance_m)}`);
-      // Short pieces between two parts of the same road are folded into it.
-      const steps = [];
-      r.steps.filter((s) => s.distance_m >= 40).forEach((s) => {
-        const last = steps[steps.length - 1];
-        if (last && last.name === s.name) last.distance_m += s.distance_m; else steps.push({ ...s });
-      });
-      const rows = steps.map((s) => {
-        const li = document.createElement("li"); li.className = "mp-sug-note";
-        li.textContent = `${s.name || "Unnamed road"} · ${metres(s.distance_m)}`;
+      // One row per turn: an arrow, what to do, and how far to go after it.
+      shownTurns = r.instructions || [];
+      const rows = shownTurns.map((t, k) => {
+        const li = document.createElement("li"); li.className = "mp-turn";
+        const arrow = document.createElement("span"); arrow.className = "mp-turn-arrow"; arrow.setAttribute("aria-hidden", "true");
+        arrow.textContent = ARROW[t.type === "roundabout" ? "roundabout" : t.type === "arrive" ? "arrive" : t.modifier] || "↑";
+        const txt = document.createElement("span"); txt.textContent = k === shownTurns.length - 1 && to.title ? `Arrive at ${to.title}` : t.text;
+        li.append(arrow, txt);
+        if (t.distance_m > 0) { const sm = document.createElement("small"); sm.textContent = metres(t.distance_m); li.append(sm); }
+        li.addEventListener("click", () => map.easeTo({ center: t.location, zoom: Math.max(map.getZoom(), 16) }));
         return li;
       });
-      dirSteps.replaceChildren(...rows); dirSteps.hidden = !rows.length;
+      dirSteps.replaceChildren(...rows); dirSteps.hidden = !rows.length; dirSay.hidden = !rows.length || !("speechSynthesis" in window);
       const bb = new maplibregl.LngLatBounds(r.coordinates[0], r.coordinates[0]);
       r.coordinates.forEach((c) => bb.extend(c));
       map.fitBounds(bb, { padding: { top: 80, bottom: 80, left: Math.min(420, window.innerWidth / 2), right: 80 }, maxZoom: 17 });

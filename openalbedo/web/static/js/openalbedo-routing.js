@@ -3,6 +3,9 @@
    const roads = OpenAlbedoRouting.open("https://huggingface.co/datasets/openalbedo/openalbedo-world-map/resolve/main/openalbedo-roads-asia-india-eastern-zone.bin");
    const r = await roads.route({ lat: 20.2961, lon: 85.8245 }, { lat: 20.2445, lon: 85.8181 }, "car");
    // r.distance_m, r.duration_s, r.coordinates ([lon, lat] pairs), r.steps ([{ name, distance_m }])
+   // r.instructions: [{ type, modifier, exit, name, text, distance_m, location }], one per turn:
+   //   type depart | turn | continue | fork | roundabout | arrive; modifier left | slight left | sharp left |
+   //   straight | uturn | ... ; distance_m is how far to go after it, up to the next one.
 
    Each region has one road file on Hugging Face (scripts/build_road_graph.py), split into squares of
    0.25 degrees. Only the squares a route passes through are read, with HTTP range requests, and kept
@@ -15,6 +18,7 @@
   const SPEED = { bicycle: 15, foot: 5 };  // km/h; cars use each road's own speed
   const MAX_CAR_KMH = 90;                    // for the A* estimate: no road is faster
   const NONE = 0xffffffff;
+  const ROUNDABOUT = 8;                      // flag in the modes byte (files built since 2026-12)
 
   async function readRange(url, start, length) {
     const res = await fetch(url, { headers: { Range: `bytes=${start}-${start + length - 1}` } });
@@ -71,6 +75,114 @@
       }
       return top;
     }
+  }
+
+  /* Compass bearing in degrees from one [lon, lat] to another. */
+  function bearing(p, q) {
+    const r = Math.PI / 180, y = Math.sin((q[0] - p[0]) * r) * Math.cos(q[1] * r);
+    const x = Math.cos(p[1] * r) * Math.sin(q[1] * r) - Math.sin(p[1] * r) * Math.cos(q[1] * r) * Math.cos((q[0] - p[0]) * r);
+    return (Math.atan2(y, x) / r + 360) % 360;
+  }
+  /* Direction a line leaves its first point, taken some metres along so a kink at the junction
+     does not decide it. */
+  function leaving(pts, along = 20) {
+    let d = 0;
+    for (let k = 1; k < pts.length; k++) {
+      d += metres(pts[k - 1][1], pts[k - 1][0], pts[k][1], pts[k][0]);
+      if (d >= along || k === pts.length - 1) return bearing(pts[0], pts[k]);
+    }
+    return null;
+  }
+  const arriving = (pts, along) => { const r = pts.slice().reverse(), b = leaving(r, along); return b === null ? null : (b + 180) % 360; };
+  const turnAngle = (inB, outB) => ((outB - inB + 540) % 360) - 180;   // + right, - left
+  const COMPASS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+  const ORD = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+
+  function modifierOf(a) {
+    const s = a < 0 ? "left" : "right", m = Math.abs(a);
+    if (m < 30) return "straight";
+    if (m < 60) return `slight ${s}`;
+    if (m < 140) return s;
+    if (m < 170) return `sharp ${s}`;
+    return "uturn";
+  }
+
+  function textOf(i) {
+    const onto = i.name ? ` onto ${i.name}` : "";
+    switch (i.type) {
+      case "depart": return `Head ${i.heading}${i.name ? ` on ${i.name}` : ""}`;
+      case "arrive": return "Arrive at your destination";
+      case "roundabout": return `At the roundabout, take the ${ORD(i.exit || 1)} exit${onto}`;
+      case "fork": return `Keep ${i.modifier.replace("slight ", "")}${onto}`;
+      case "continue": return i.name ? `Continue onto ${i.name}` : "Continue straight";
+      default:
+        if (i.modifier === "uturn") return `Make a U-turn${onto}`;
+        if (i.modifier.startsWith("slight")) return `Bear ${i.modifier.slice(7)}${onto}`;
+        if (i.modifier.startsWith("sharp")) return `Turn sharp ${i.modifier.slice(6)}${onto}`;
+        return `Turn ${i.modifier}${onto}`;
+    }
+  }
+
+  /* Turn-by-turn instructions from the legs of a route. Each leg: { pts ([lon, lat] from its start
+     junction to its end junction), name, len, round, others } where `others` are the directions
+     (bearings) of the other ways the traveller could take at the leg's start junction, without
+     going back. A junction gets an instruction when the route does not simply go the straightest
+     way, when the road name changes, and at roundabouts (with the number of the exit). */
+  function instructionsFor(legs, end) {
+    const out = [];
+    if (!legs.length) return out;
+    let cur = null, round = null, lastName = null;
+    const push = (i) => { i.distance_m = 0; out.push(i); cur = i; return i; };
+    legs.forEach((leg, k) => {
+      const at = leg.pts[0];
+      if (k === 0) {
+        const b = leaving(leg.pts);
+        push({ type: "depart", heading: COMPASS[Math.round((b || 0) / 45) % 8], modifier: "straight", name: leg.name, location: at });
+        if (leg.round) round = push({ type: "roundabout", modifier: "right", exit: 0, name: null, location: at });
+      } else {
+        const prev = legs[k - 1];
+        const inB = arriving(prev.pts), outB = leaving(leg.pts);
+        const a = inB === null || outB === null ? 0 : turnAngle(inB, outB);
+        const alts = leg.others.map((b) => (inB === null ? 0 : turnAngle(inB, b)));
+        if (leg.round && !prev.round) {
+          round = push({ type: "roundabout", modifier: a < 0 ? "left" : "right", exit: 0, name: null, location: at });
+        } else if (leg.round && prev.round) {
+          if (leg.others.length) round.exit++;           // an exit the route passes by
+        } else if (!leg.round && prev.round) {
+          if (round) { round.exit++; round.name = leg.name; }
+          round = null;
+        } else {
+          const straightest = alts.every((x) => Math.abs(x) > Math.abs(a) + 10);
+          const renamed = leg.name && leg.name !== lastName;
+          const m = modifierOf(a);
+          if (!straightest && alts.length && Math.abs(a) < 30) {
+            // A fork: two ways ahead; say which side.
+            const side = alts.some((x) => Math.abs(x) < 45 && x > a) ? "slight left" : "slight right";
+            push({ type: "fork", modifier: side, name: leg.name, location: at });
+          } else if (!straightest && alts.length) {
+            push({ type: "turn", modifier: m, name: leg.name, location: at });
+          } else if (renamed) {
+            push(Math.abs(a) >= 30 && alts.length ? { type: "turn", modifier: m, name: leg.name, location: at }
+              : { type: "continue", modifier: "straight", name: leg.name, location: at });
+          }
+        }
+      }
+      if (leg.name) lastName = leg.name;
+      cur.distance_m += leg.len;
+    });
+    push({ type: "arrive", modifier: "straight", name: null, location: end });
+    // A name that lasts only a few metres (a named square, a bridge) is not worth saying, and
+    // without it the road may simply go on under the name it had before.
+    const kept = [out[0]];
+    for (let k = 1; k < out.length; k++) {
+      const i = out[k], last = kept[kept.length - 1];
+      const brief = i.type === "continue" && i.distance_m < 30 && k < out.length - 1;
+      const same = i.type === "continue" && i.name && i.name === last.name;
+      if (brief || same) last.distance_m += i.distance_m; else kept.push(i);
+    }
+    out.length = 0; out.push(...kept);
+    out.forEach((i) => { i.distance_m = Math.round(i.distance_m); if (i.type === "roundabout") i.exit = Math.max(1, i.exit); i.text = textOf(i); });
+    return out;
   }
 
   class Roads {
@@ -178,7 +290,23 @@
       return false;
     }
 
-    /* A route between two points: { distance_m, duration_s, coordinates, steps } or throws. */
+    /* Directions of the ways out of node i of square s that the mode may take, other than edge
+       `taken` and the way back to node `came`. */
+    async otherWays(s, i, taken, came, bit) {
+      const out = [], at = [s.lon[i] / 1e6, s.lat[i] / 1e6];
+      for (let e = s.firstEdge[i]; e < s.firstEdge[i + 1]; e++) {
+        if (e === taken || !(s.modes[e] & bit) || s.to[e] === came) continue;
+        const pts = [at];
+        for (let k = s.firstPoint[e]; k < s.firstPoint[e + 1]; k++) pts.push([s.points[2 * k + 1] / 1e6, s.points[2 * k] / 1e6]);
+        const vs = await this.nodeSquareOrNull(s.to[e]);
+        if (vs) pts.push([vs.lon[s.to[e] - vs.first] / 1e6, vs.lat[s.to[e] - vs.first] / 1e6]);
+        const b = pts.length > 1 ? leaving(pts) : null;
+        if (b !== null) out.push(b);
+      }
+      return out;
+    }
+
+    /* A route between two points: { distance_m, duration_s, coordinates, steps, instructions } or throws. */
     async route(from, to, mode = "car", opts = {}) {
       const bit = MODE[mode];
       if (!bit) throw new Error(`Unknown mode ${mode}`);
@@ -229,29 +357,34 @@
       for (let v = b.id; v !== a.id;) { const p = prev.get(v); legs.push(p); v = p[0]; }
       legs.reverse();
       const coords = [[a.lon, a.lat]];
-      const steps = [];
+      const steps = [], turns = [];
       let distance = 0;
       for (const [u, key, e] of legs) {
         const s = this.squares.get(key);
-        for (let k = s.firstPoint[e]; k < s.firstPoint[e + 1]; k++) coords.push([s.points[2 * k + 1] / 1e6, s.points[2 * k] / 1e6]);
+        const ui = u - s.first, pts = [[s.lon[ui] / 1e6, s.lat[ui] / 1e6]];
+        for (let k = s.firstPoint[e]; k < s.firstPoint[e + 1]; k++) pts.push([s.points[2 * k + 1] / 1e6, s.points[2 * k] / 1e6]);
         const vs = await this.nodeSquare(s.to[e]);
         const vi = s.to[e] - vs.first;
-        coords.push([vs.lon[vi] / 1e6, vs.lat[vi] / 1e6]);
+        pts.push([vs.lon[vi] / 1e6, vs.lat[vi] / 1e6]);
+        coords.push(...pts.slice(1));
         const len = s.lengthDm[e] / 10;
         distance += len;
         const name = s.name[e] === NONE ? null : s.names[s.name[e]];
         const last = steps[steps.length - 1];
         if (last && last.name === name) last.distance_m += len; else steps.push({ name, distance_m: len });
+        turns.push({ pts, name, len, round: !!(s.modes[e] & ROUNDABOUT), others: await this.otherWays(s, ui, e, prevNode(u), bit) });
       }
+      function prevNode(u) { const p = prev.get(u); return p ? p[0] : -1; }
       steps.forEach((st) => { st.distance_m = Math.round(st.distance_m); });
+      const instructions = instructionsFor(turns, [b.lon, b.lat]);
       return {
         mode, distance_m: Math.round(distance), duration_s: Math.round(g.get(b.id)),
-        coordinates: coords, steps, from: [a.lon, a.lat], to: [b.lon, b.lat],
+        coordinates: coords, steps, instructions, from: [a.lon, a.lat], to: [b.lon, b.lat],
         credit: "© OpenStreetMap contributors",
       };
     }
   }
 
   const open = (url) => new Roads(url);
-  global.OpenAlbedoRouting = { open, version: "1.0.0" };
+  global.OpenAlbedoRouting = { open, version: "1.1.0" };
 })(typeof window !== "undefined" ? window : globalThis);

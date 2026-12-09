@@ -28,7 +28,8 @@ node is found from the index alone. A square, once decompressed:
     u32 first_point[m + 1]                 shape points of edge e, between its two ends
     i32 points[2 g]                        lat, lon pairs, micro-degrees
     u8 speed[m]                            km/h by car
-    u8 modes[m]                            1 car, 2 bicycle, 4 on foot, in this direction
+    u8 modes[m]                            1 car, 2 bicycle, 4 on foot, in this direction;
+                                           8 marks a roundabout (for "take the 2nd exit")
     u8 road_class[m]                       index into CLASSES
     names                                  JSON list of road names
 
@@ -56,6 +57,7 @@ OUT_DIR = ROOT / "data" / "sovereign_tiles"
 MAGIC = b"OAROADS1"
 CELL_DEG = 0.25
 CAR, BIKE, FOOT = 1, 2, 4
+ROUNDABOUT = 8      # not a mode: a flag in the same byte, so older routers simply ignore it
 NO_NAME = 0xFFFFFFFF
 
 CLASSES = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "service",
@@ -149,6 +151,9 @@ class _Ways:
         fwd, back = modes(tags, cls)
         if not (fwd or back):
             return
+        if tags.get("junction") in ("roundabout", "circular"):
+            fwd |= ROUNDABOUT if fwd else 0
+            back |= ROUNDABOUT if back else 0
         speed = parse_speed(tags.get("maxspeed")) or CAR_SPEED.get(cls, 10)
         name = tags.get("name:en") or tags.get("name") or ""
         ref = tags.get("ref") or ""
@@ -321,7 +326,7 @@ def write_file(g: Dict[str, object], out: Path, slug: str, log=print) -> Dict[st
         blobs.append(blob)
     lat, lon = g["node_lat"] / 1e6, g["node_lon"] / 1e6
     index = {"version": 1, "region": slug, "cell_deg": CELL_DEG, "classes": CLASSES,
-             "modes": {"car": CAR, "bicycle": BIKE, "foot": FOOT},
+             "modes": {"car": CAR, "bicycle": BIKE, "foot": FOOT}, "flags": {"roundabout": ROUNDABOUT},
              "bounds": [round(float(lon.min()), 5), round(float(lat.min()), 5), round(float(lon.max()), 5), round(float(lat.max()), 5)],
              "nodes": n_nodes, "edges": int(len(g["e_from"])),
              "built": time.strftime("%Y-%m-%d", time.gmtime()),
