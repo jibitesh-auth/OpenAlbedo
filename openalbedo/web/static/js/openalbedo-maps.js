@@ -38,7 +38,8 @@
   const MIN_Z = 5;
   const CREDIT = "OpenAlbedo Maps · © OpenStreetMap contributors";
   const CREDIT_BUILDINGS = "Overture Maps Foundation";
-  const VERSION = "2.0.0"; // also busts cached layer lists when the map style changes
+  const CREDIT_LANDCOVER = "ESA WorldCover 2021 (CC BY 4.0)";
+  const VERSION = "2.1.0"; // also busts cached layer lists when the map style changes
   let protocol = null;
 
   function ensureProtocol() {
@@ -359,6 +360,9 @@
   const OPENFREEMAP = "https://tiles.openfreemap.org/planet";
   const OPENFREEMAP_CREDIT = "OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors";
   const SRC = "openalbedo", OVER = "openalbedo-overview", OVERVIEW_MAX_Z = 8;
+  // Land cover under everything (ESA WorldCover): the desert, forest and fields where
+  // OpenStreetMap drew nothing, so no land is plain white.
+  const LC = "openalbedo-landcover";
 
   function attach(map, options) {
     ensureProtocol();
@@ -373,6 +377,7 @@
     let regions = [], theme = opts.theme, baseIds = [], baseHidden = false, minZ = MIN_Z, manifest = null;
     const owned = new Set();     // our region layers
     const overIds = new Set();   // our overview layers (part of the base)
+    const lcIds = new Set();     // land cover: under the overview and our regions, never hidden
     const tpl = {};
 
     const say = (text, region) => { if (opts.onStatus) opts.onStatus(text, region || null); };
@@ -380,6 +385,14 @@
     async function layersFor(t) {
       if (!tpl[t]) tpl[t] = (await (await fetch(`${api}/api/v1/map/layers?theme=${t}&source=SRC&v=${VERSION}`)).json()).layers;
       return tpl[t];
+    }
+    async function landcoverLayersFor(t) {
+      const key = `lc-${t}`;
+      if (!tpl[key]) {
+        const all = (await (await fetch(`${api}/api/v1/map/layers?theme=${t}&source=SRC&landcover=${LC}&v=${VERSION}`)).json()).layers;
+        tpl[key] = all.filter((l) => l.source === LC);
+      }
+      return tpl[key];
     }
     const cloneFor = (layers, id) => JSON.parse(JSON.stringify(layers)
       .replaceAll('"SRC"', JSON.stringify(id)).replaceAll('"SRC-', `"${id}-`));
@@ -391,7 +404,16 @@
     // Our fills and lines go just above the overview, under anything the app added; our
     // labels go on top of everything.
     function firstAppLayer() {
-      return (map.getStyle().layers || []).map((l) => l.id).find((id) => !baseIds.includes(id) && !owned.has(id));
+      return (map.getStyle().layers || []).map((l) => l.id).find((id) => !baseIds.includes(id) && !owned.has(id) && !lcIds.has(id));
+    }
+    // Land cover goes right above the base style's background, under every other layer.
+    function aboveBackground() {
+      return (map.getStyle().layers || []).find((l) => l.type !== "background" && !lcIds.has(l.id))?.id;
+    }
+    async function addLandcoverLayers() {
+      if (!map.getSource(LC)) return;
+      const before = aboveBackground();
+      (await landcoverLayersFor(theme)).forEach((l) => tryAdd(l, before, lcIds));
     }
 
     async function addOverviewLayers() {
@@ -498,7 +520,13 @@
         regions = manifest.regions || [];
         world.regions = regions;
         indexCells(world, manifest);
-        const ov = manifest.overview;
+        const ov = manifest.overview, lc = manifest.landcover;
+        if (lc && lc.url) {
+          const url = absolute(lc.url);
+          file(url, api);
+          map.addSource(LC, { type: "vector", url: `pmtiles://${url}`, attribution: CREDIT_LANDCOVER });
+          await addLandcoverLayers();
+        }
         if (opts.overview) {
           if (ov && ov.url) {
             const url = absolute(ov.url);
@@ -535,6 +563,7 @@
       async setTheme(t) {
         if (t === theme) return;
         theme = t;
+        if (lcIds.size) { removeLayers(lcIds); await addLandcoverLayers(); }
         if (overIds.size) { removeLayers(overIds); await addOverviewLayers(); }
         if (owned.size) { removeLayers(owned); await addWorldLayers(); }
         paintBackground();

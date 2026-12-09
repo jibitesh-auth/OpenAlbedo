@@ -857,6 +857,31 @@ def maps_service_worker():
                         media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
+# The Android app (apps/android) opens /maps full screen only if this site names the app and the
+# key it is signed with. The debug key is in the repository (apps/android/debug.keystore) and is
+# not secret; add a release key's SHA-256 in OPENALBEDO_ANDROID_CERT_SHA256 (comma-separated).
+ANDROID_APP_ID = "org.openalbedo.maps"
+ANDROID_DEBUG_CERT_SHA256 = "3C:A6:40:88:39:10:47:1A:DB:DB:CF:48:37:8C:7E:C0:E6:A2:F1:43:B3:FD:8B:EC:3A:59:27:9E:EB:FC:86:13"
+
+
+@app.get("/.well-known/assetlinks.json", include_in_schema=False)
+def android_asset_links():
+    extra = [f.strip().upper() for f in os.environ.get("OPENALBEDO_ANDROID_CERT_SHA256", "").split(",")]
+    prints = [ANDROID_DEBUG_CERT_SHA256] + [f for f in extra if re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", f)]
+    return JSONResponse([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {"namespace": "android_app", "package_name": ANDROID_APP_ID,
+                   "sha256_cert_fingerprints": list(dict.fromkeys(prints))},
+    }], headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/maps.webmanifest", include_in_schema=False)
+def maps_web_manifest():
+    """The install file for OpenAlbedo Maps as a phone or desktop app (scope /maps)."""
+    return FileResponse(STATIC_DIR / "maps.webmanifest", media_type="application/manifest+json",
+                        headers={"Cache-Control": "public, max-age=3600"})
+
+
 @app.get("/maps", response_class=HTMLResponse, tags=["Public Website"])
 def maps_page(request: Request):
     m = world_map.get_manifest()
@@ -1750,7 +1775,8 @@ def _map_files() -> Dict[str, str]:
     manifest = world_map.get_manifest()
     if _MAP_FILES_MEMO["at"] != (id(manifest), manifest.get("updated_at")):
         files: Dict[str, str] = {}
-        for r in manifest.get("regions", []) + ([manifest["overview"]] if manifest.get("overview") else []):
+        extra = [manifest[k] for k in ("overview", "landcover") if manifest.get(k)]
+        for r in manifest.get("regions", []) + extra:
             for key in ("url", "buildings_url"):
                 url = r.get(key) or ""
                 if url.startswith("https://huggingface.co/") and url.endswith(".pmtiles"):
@@ -1977,13 +2003,19 @@ def map_layers(
     theme: str = Query(default="light", pattern="^(light|dark)$"),
     source: str = Query(default="openalbedo", pattern="^[A-Za-z0-9_-]{1,64}$"),
     buildings: Optional[str] = Query(default=None, pattern="^[A-Za-z0-9_-]{1,64}$"),
+    landcover: Optional[str] = Query(default=None, pattern="^[A-Za-z0-9_-]{1,64}$"),
 ):
     """MapLibre layers (OpenMapTiles schema) for one archive source, to add to your own style.
 
     Pass buildings=<source id> when the region has an Overture buildings file (its buildings_url
     in /api/v1/map/regions): buildings are then drawn from that source from zoom 13.
+    Pass landcover=<source id> for the land-cover file (landcover.url in /api/v1/map/regions):
+    its fill comes first, to go under everything else.
     """
-    return JSONResponse({"layers": world_map.style_layers(source, theme, buildings)}, headers=_MAP_PUBLIC_HEADERS)
+    layers = world_map.style_layers(source, theme, buildings)
+    if landcover:
+        layers = world_map.landcover_layers(landcover, theme) + layers
+    return JSONResponse({"layers": layers}, headers=_MAP_PUBLIC_HEADERS)
 
 
 @app.get("/api/v1/map/style.json", tags=["OpenAlbedo Maps"])

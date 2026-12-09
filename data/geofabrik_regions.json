@@ -1,6 +1,6 @@
 {
  "source": "https://download.geofabrik.de/index-v1-nogeom.json",
- "saved": "2026-12-05",
+ "saved": "2026-12-09",
  "regions": [
   {
    "id": "africa/algeria/algeria",
@@ -231,11 +231,6 @@
    "id": "africa/south-africa-and-lesotho/south-africa-and-lesotho",
    "slug": "africa-south-africa-and-lesotho",
    "pbf_url": "https://download.geofabrik.de/africa/south-africa-and-lesotho/south-africa-and-lesotho-latest.osm.pbf"
-  },
-  {
-   "id": "africa/south-africa/south-africa",
-   "slug": "africa-south-africa",
-   "pbf_url": "https://download.geofabrik.de/africa/south-africa/south-africa-latest.osm.pbf"
   },
   {
    "id": "africa/south-sudan/south-sudan",

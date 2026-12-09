@@ -1,0 +1,12 @@
+{
+  "name": "openalbedo-maps-android",
+  "private": true,
+  "description": "OpenAlbedo Maps for Android: the /maps web app in a Trusted Web Activity, generated with Bubblewrap.",
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs"
+  },
+  "dependencies": {
+    "@bubblewrap/core": "1.28.1"
+  }
+}
