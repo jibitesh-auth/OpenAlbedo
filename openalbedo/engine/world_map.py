@@ -104,6 +104,10 @@ def names_file_for(region_id: str) -> str:
 def _region_name(path: str) -> str:
     slug = Path(path).name[len("openalbedo-"):-len(".pmtiles")] if path.startswith("openalbedo-") else Path(path).stem
     parts = slug.split("-")
+    if len(parts) > 1 and parts[-1] == "rest":
+        # Land only a parent extract holds ("central-america-rest"): named after the parent.
+        parent = "-".join(parts[:-1])
+        return "Rest of " + (dict(_CONTINENTS).get(parent) or _region_name(f"openalbedo-{parent}.pmtiles"))
     continents = {"africa", "asia", "europe", "australia", "russia"}
     if parts and parts[0] in continents:
         parts = parts[1:]
