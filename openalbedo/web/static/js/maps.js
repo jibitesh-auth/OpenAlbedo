@@ -61,6 +61,18 @@
 
   /* offline: maps-sw.js keeps what is read; Save offline reads every tile of the view now */
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/maps-sw.js", { scope: "/maps" }).catch(() => {});
+
+  /* install as an app: the browser offers it once the page qualifies; the button shows only then */
+  const installBtn = $("[data-mp-install]");
+  let installPrompt = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; installBtn.hidden = false; });
+  window.addEventListener("appinstalled", () => { installPrompt = null; installBtn.hidden = true; status.textContent = "OpenAlbedo Maps is installed. Open it from your home screen."; });
+  installBtn.addEventListener("click", async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => null);
+    installPrompt = null; installBtn.hidden = true;
+  });
   const MAX_SAVE = 2500;
   const tileXY = (lon, lat, z) => {
     const n = 2 ** z, r = (Math.max(-85.05, Math.min(85.05, lat)) * Math.PI) / 180;

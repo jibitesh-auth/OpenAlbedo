@@ -42,6 +42,8 @@ p.ct-me .oa-btn { margin-right: 6px; }
 .ct-me .oa-btn { justify-self: start; }
 
 @media (max-width: 900px) {
-  .dv, .ct-ways, .ct-grid { grid-template-columns: 1fr; }
+  .dv, .ct-ways, .ct-grid { grid-template-columns: minmax(0, 1fr); }
   .dv-toc { position: static; display: flex; flex-wrap: wrap; gap: 16px; }
+  .dv-table { table-layout: fixed; }
+  .dv-table td, .dv-body p code, .dv-body li code { overflow-wrap: anywhere; }
 }

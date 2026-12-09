@@ -10,6 +10,7 @@ Example (Eastern India ~140 MB PBF -> sovereign vector basemap):
 """
 
 import argparse
+import json
 import os
 import random
 import re
@@ -39,6 +40,9 @@ GEOFABRIK_BASE = "https://download.geofabrik.de"
 # Independent extract providers used when Geofabrik refuses connections from a runner IP.
 OPENSTREETMAP_FR_BASE = "https://download.openstreetmap.fr/extracts"
 BBBIKE_BASE = "https://download.bbbike.org/osm/bbbike"
+# Land Geofabrik serves only inside a parent extract ("<parent>/rest"): the parent is
+# downloaded and cut to this outline with osmium. See scripts/discover_geofabrik_regions.py.
+REST_LIST = Path(__file__).resolve().parents[2] / "data" / "geofabrik_rest_regions.json"
 BROWSER_USER_AGENT = "OpenAlbedoMaps/1.0 (+https://github.com/jibitesh-auth/OpenAlbedo)"  # say who we are
 
 _INDEX_CACHE = None
@@ -78,18 +82,20 @@ def resolve_geofabrik_pbf_url(region: str) -> str:
 
     index = get_geofabrik_index()
     if index:
-        # 1. Exact match on URL suffix
-        target_suffix = f"/{clean_region}-latest.osm.pbf"
-        for feat in index:
-            pbf = feat.get("properties", {}).get("urls", {}).get("pbf", "")
-            if pbf.endswith(target_suffix):
-                return pbf
+        # 1. Exact match on URL suffix: the path as given ("north-america/us/georgia/georgia"),
+        # then with repeated parts dropped.
+        for target_suffix in (f"/{raw_clean}-latest.osm.pbf", f"/{clean_region}-latest.osm.pbf"):
+            for feat in index:
+                pbf = feat.get("properties", {}).get("urls", {}).get("pbf", "")
+                if pbf.endswith(target_suffix):
+                    return pbf
 
-        # 2. Match on feature id
+        # 2. Match on feature id, inside the same continent: a bare "georgia" is the country,
+        # never the US state.
         for feat in index:
             fid = feat.get("properties", {}).get("id", "")
             pbf = feat.get("properties", {}).get("urls", {}).get("pbf", "")
-            if fid and pbf and (fid == clean_region or fid == leaf):
+            if fid and pbf and (fid == clean_region or fid == leaf) and f"/{parts[0]}/" in pbf + "/":
                 return pbf
 
         # 3. Match on leaf name in PBF URL
@@ -232,6 +238,34 @@ def _looks_like_osm_pbf(path: Path) -> bool:
         return False
 
 
+def rest_region(region: str, path: Path = REST_LIST) -> Optional[Dict[str, Any]]:
+    """The rest region with this id (with its parent's pbf address and outline), or None."""
+    try:
+        regions = json.loads(path.read_text(encoding="utf-8"))["regions"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return next((r for r in regions if r["id"] == region.strip("/")), None)
+
+
+def osmium_extract_command(parent_pbf: Path, outline_file: Path, out_pbf: Path) -> List[str]:
+    # --set-bounds: the header's box becomes the outline's, so Planetiler tiles only that box.
+    return ["osmium", "extract", "--polygon", str(outline_file), "--set-bounds", "--overwrite",
+            "-o", str(out_pbf), str(parent_pbf)]
+
+
+def cut_out_rest(rest: Dict[str, Any], parent_pbf: Path, out_pbf: Path) -> None:
+    """Cut the parent extract to the rest region's outline, then drop the parent to free disk."""
+    if shutil.which("osmium") is None:
+        raise RuntimeError("osmium-tool is needed for a rest region (apt-get install osmium-tool)")
+    outline_file = out_pbf.with_name(out_pbf.name.replace(".osm.pbf", "-outline.geojson"))
+    outline_file.write_text(json.dumps({"type": "Feature", "properties": {}, "geometry": rest["outline"]}),
+                            encoding="utf-8")
+    print(f"Cutting {parent_pbf.name} to {rest['id']} ...")
+    subprocess.run(osmium_extract_command(parent_pbf, outline_file, out_pbf), check=True)
+    parent_pbf.unlink(missing_ok=True)
+    outline_file.unlink(missing_ok=True)
+
+
 def region_to_slug(region_path: str) -> str:
     parts = [p for p in region_path.strip("/").split("/") if p]
     dedup = []
@@ -318,7 +352,8 @@ def main():
     pmtiles_path = out_dir / f"openalbedo-{slug}.pmtiles"
     jar_path = out_dir / "planetiler.jar"
 
-    pbf_url = resolve_geofabrik_pbf_url(args.region)
+    rest = rest_region(args.region)
+    pbf_url = rest["pbf_url"] if rest else resolve_geofabrik_pbf_url(args.region)
     cmd = [
         "java", "-Xmx4g", "-jar", str(jar_path),
         "--download=true",
@@ -344,8 +379,9 @@ def main():
         _download_atomic(PLANETILER_URL, jar_path)
 
     if not pbf_path.exists() or pbf_path.stat().st_size == 0:
-        print(f"Downloading Geofabrik PBF -> {pbf_path} ...")
-        rel_path = pbf_url.replace(GEOFABRIK_BASE, "").lstrip("/")
+        # A rest region downloads its parent first and cuts it afterwards.
+        target = out_dir / f"{slug}-parent.osm.pbf" if rest else pbf_path
+        print(f"Downloading Geofabrik PBF -> {target} ...")
 
         parts = [p for p in args.region.strip("/").split("/") if p]
         dedup_parts = []
@@ -354,15 +390,15 @@ def main():
                 dedup_parts.append(p)
         single_rel = f"{'/'.join(dedup_parts)}-latest.osm.pbf"
 
-        mirrors = [
-            pbf_url,
-            pbf_url.replace("https://", "http://"),
-            f"https://download.geofabrik.de/{single_rel}",
-            f"http://download.geofabrik.de/{single_rel}",
-        ]
-        # Different hosts: essential when a runner's egress IP is refused by Geofabrik.
-        mirrors.extend(_osm_fr_extract_urls(args.region))
-        mirrors.extend(_bbbike_extract_urls(args.region))
+        mirrors = [pbf_url, pbf_url.replace("https://", "http://")]
+        if not rest:
+            mirrors += [
+                f"https://download.geofabrik.de/{single_rel}",
+                f"http://download.geofabrik.de/{single_rel}",
+            ]
+            # Different hosts: essential when a runner's egress IP is refused by Geofabrik.
+            mirrors.extend(_osm_fr_extract_urls(args.region))
+            mirrors.extend(_bbbike_extract_urls(args.region))
         unique_mirrors = []
         for m in mirrors:
             if m not in unique_mirrors:
@@ -378,7 +414,7 @@ def main():
                 time.sleep(wait_s)
             for m_url in unique_mirrors:
                 try:
-                    _download_atomic(m_url, pbf_path)
+                    _download_atomic(m_url, target)
                     last_err = None
                     break
                 except FileNotFoundError as exc:
@@ -390,8 +426,10 @@ def main():
                 break
         if last_err is not None:
             raise refused or last_err
-        if not _looks_like_osm_pbf(pbf_path):
-            raise RuntimeError(f"Downloaded file is not a valid OSM PBF: {pbf_path}")
+        if not _looks_like_osm_pbf(target):
+            raise RuntimeError(f"Downloaded file is not a valid OSM PBF: {target}")
+        if rest:
+            cut_out_rest(rest, target, pbf_path)
 
     if args.download_only:
         print(f"[DONE] Downloaded {pbf_path}")

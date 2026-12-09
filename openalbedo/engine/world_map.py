@@ -43,6 +43,9 @@ MANIFEST_PATH = Path(__file__).resolve().parents[2] / "data" / "map_regions.json
 MANIFEST_MAX_AGE_S = 24 * 3600
 HEADER_BYTES = 127
 OVERVIEW_FILE = "openalbedo-world-overview.pmtiles"  # the whole world up to zoom 8 (scripts/build_world_overview.py)
+LANDCOVER_FILE = "openalbedo-landcover.pmtiles"  # ESA WorldCover classes, zooms 0-9 (scripts/build_worldcover_tiles.py)
+LANDCOVER_LAYER = "landcover_esa"
+LANDCOVER_CREDIT = "ESA WorldCover 2021 (CC BY 4.0)"
 BUILDINGS_PREFIX = "openalbedo-buildings-"
 BUILDINGS_LAYER = "buildings"  # the one layer in a buildings file
 ROADS_PREFIX = "openalbedo-roads-"  # road network for directions (scripts/build_road_graph.py)
@@ -104,6 +107,10 @@ def names_file_for(region_id: str) -> str:
 def _region_name(path: str) -> str:
     slug = Path(path).name[len("openalbedo-"):-len(".pmtiles")] if path.startswith("openalbedo-") else Path(path).stem
     parts = slug.split("-")
+    if len(parts) > 1 and parts[-1] == "rest":
+        # Land only a parent extract holds ("central-america-rest"): named after the parent.
+        parent = "-".join(parts[:-1])
+        return "Rest of " + (dict(_CONTINENTS).get(parent) or _region_name(f"openalbedo-{parent}.pmtiles"))
     continents = {"africa", "asia", "europe", "australia", "russia"}
     if parts and parts[0] in continents:
         parts = parts[1:]
@@ -148,6 +155,9 @@ def with_public_fields(manifest: Dict[str, Any]) -> Dict[str, Any]:
     if not overview and (LOCAL_TILES_DIR / OVERVIEW_FILE).exists():
         # Built on this server and not published yet (scripts/build_world_overview.py).
         overview = {"url": f"/tiles/{OVERVIEW_FILE}", "maxzoom": 8}
+    landcover = manifest.get("landcover")
+    if not landcover and (LOCAL_TILES_DIR / LANDCOVER_FILE).exists():
+        landcover = {"url": f"/tiles/{LANDCOVER_FILE}", "maxzoom": 9}
     regions = []
     for r in manifest.get("regions", []):
         extra: Dict[str, Any] = {"continent": continent_of(r["id"]), "download_url": f"/api/v1/map/regions/{r['id']}/download"}
@@ -160,7 +170,7 @@ def with_public_fields(manifest: Dict[str, Any]) -> Dict[str, Any]:
         if r["id"] in cells:
             extra["cells"] = cells[r["id"]]
         regions.append({**r, **extra})
-    return {**manifest, "overview": overview, "cell_zoom": CELL_Z, "regions": regions}
+    return {**manifest, "overview": overview, "landcover": landcover, "cell_zoom": CELL_Z, "regions": regions}
 
 
 def find_region(manifest: Dict[str, Any], region_id: str) -> Optional[Dict[str, Any]]:
@@ -195,7 +205,9 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
     files = [f for f in every if str(f.get("path", "")).endswith(".pmtiles")]
     buildings = {Path(f["path"]).name: f for f in files if is_buildings_file(f["path"])}
     overview_file = next((f for f in files if Path(f["path"]).name == OVERVIEW_FILE), None)
-    files = [f for f in files if not is_buildings_file(f["path"]) and Path(f["path"]).name != OVERVIEW_FILE]
+    landcover_file = next((f for f in files if Path(f["path"]).name == LANDCOVER_FILE), None)
+    files = [f for f in files if not is_buildings_file(f["path"])
+             and Path(f["path"]).name not in (OVERVIEW_FILE, LANDCOVER_FILE)]
 
     def _one(f: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         path = f["path"]
@@ -231,10 +243,16 @@ def build_manifest(repo: str = HF_DATASET_REPO, workers: int = 24, timeout: floa
         head = _one(overview_file)
         if head is not None:
             overview = {k: head[k] for k in ("url", "size_mb", "minzoom", "maxzoom")}
+    landcover = None
+    if landcover_file is not None:
+        head = _one(landcover_file)
+        if head is not None:
+            landcover = {k: head[k] for k in ("url", "size_mb", "minzoom", "maxzoom")}
     return {
         "overview": overview,
+        "landcover": landcover,
         "name": "OpenAlbedo Maps",
-        "licence": "ODbL 1.0, © OpenStreetMap contributors; buildings © Overture Maps Foundation",
+        "licence": "ODbL 1.0, © OpenStreetMap contributors; buildings © Overture Maps Foundation; land cover © ESA WorldCover 2021 (CC BY 4.0)",
         "schema": "OpenMapTiles (Planetiler); buildings: Overture Maps, layer 'buildings'",
         "source": f"https://huggingface.co/datasets/{repo}",
         "updated_at": int(time.time()),
@@ -432,6 +450,31 @@ BUILDING_HEIGHT = ["case",
                    ["has", "num_floors"], ["*", 3, ["to-number", ["get", "num_floors"], 2]],
                    ["has", "render_height"], ["to-number", ["get", "render_height"], 6],
                    6]
+
+
+# Land cover under everything (ESA WorldCover): soft colours a little darker than the land, so
+# the desert, the forest and the fields read at a glance where OpenStreetMap drew nothing.
+LANDCOVER_COLORS = {
+    "light": {"tree": "#cfe3bf", "shrub": "#e2e6c4", "grass": "#e4ecc8", "crop": "#efe9cf", "built": "#e6e1dc",
+              "bare": "#f1e6cf", "snow": "#fbfdff", "wetland": "#d3e6dd", "mangrove": "#c4dcc2", "moss": "#e1e7d6"},
+    "dark": {"tree": "#1b241c", "shrub": "#1f221c", "grass": "#1e231d", "crop": "#22211c", "built": "#212024",
+             "bare": "#24211c", "snow": "#2a2c30", "wetland": "#1a2322", "mangrove": "#19221b", "moss": "#1f221f"},
+}
+
+
+def landcover_layers(source: str, theme: str = "light") -> List[Dict[str, Any]]:
+    """Fill layers for the land-cover file (LANDCOVER_FILE), to go right above the background.
+
+    Its squares stop at zoom 9; MapLibre enlarges them above that. From zoom 12 they fade, as
+    OpenStreetMap's own land use, parks and buildings take over where there are any."""
+    colors = LANDCOVER_COLORS.get(theme, LANDCOVER_COLORS["light"])
+    match: List[Any] = ["match", ["get", "class"]]
+    for name, color in colors.items():
+        match += [name, color]
+    match.append("rgba(0,0,0,0)")
+    return [{"id": f"{source}-landcover-esa", "type": "fill", "source": source, "source-layer": LANDCOVER_LAYER,
+             "paint": {"fill-color": match, "fill-antialias": False,
+                       "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11, 1, 15, 0.45]}}]
 
 
 def style_layers(source: str, theme: str = "light", buildings_source: Optional[str] = None) -> List[Dict[str, Any]]:
