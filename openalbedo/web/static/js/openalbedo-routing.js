@@ -35,8 +35,16 @@
   const NONE = 0xffffffff;
   const ROUNDABOUT = 8;                      // flag in the modes byte (files built since 2026-12)
 
+  const BUSY = [429, 503];                   // the file host is busy: wait and ask again
+  const BUSY_WAIT_S = [1, 3];
   async function readRange(url, start, length) {
-    const res = await fetch(url, { headers: { Range: `bytes=${start}-${start + length - 1}` } });
+    let res;
+    for (let i = 0; ; i++) {
+      res = await fetch(url, { headers: { Range: `bytes=${start}-${start + length - 1}` } });
+      if (!BUSY.includes(res.status) || i >= BUSY_WAIT_S.length) break;
+      const after = Number(res.headers && res.headers.get && res.headers.get("Retry-After"));
+      await new Promise(ok => setTimeout(ok, 1000 * Math.min(10, after > 0 ? after : BUSY_WAIT_S[i])));
+    }
     if (!res.ok) throw new Error(`Road file not available (${res.status})`);
     const buf = await res.arrayBuffer();
     // A server that ignores Range sends the whole file.
@@ -567,5 +575,5 @@
     if (!files.some((f) => f.covers(from.lat, from.lon)) || !files.some((f) => f.covers(to.lat, to.lon))) return null;
     return new Network(files);
   }
-  global.OpenAlbedoRouting = { open, join, trip, version: "1.2.0" };
+  global.OpenAlbedoRouting = { open, join, trip, version: "1.2.1" };
 })(typeof window !== "undefined" ? window : globalThis);

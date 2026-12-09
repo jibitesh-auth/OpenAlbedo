@@ -11,10 +11,26 @@
 const fs = require("fs");
 
 const realFetch = globalThis.fetch;
-let bytes = 0;
+let bytes = 0, waited = 0;
+// The test reads hundreds of files in a row from one machine, far more than one person does, and the
+// file host answers 429 (too many requests) to that. With the dataset token it allows more; when it
+// is still busy the runner waits and asks again, and the waiting is not counted in the trip's time.
+const token = process.env.HF_TOKEN;
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 globalThis.fetch = async (url, opts) => {
   if (/^https?:/.test(url)) {
-    const res = await realFetch(url, opts);
+    const headers = Object.assign({}, opts && opts.headers);
+    if (token && /^https:\/\/huggingface\.co\//.test(url)) headers.Authorization = `Bearer ${token}`;
+    let res;
+    for (let i = 0; i < 8; i++) {
+      res = await realFetch(url, Object.assign({}, opts, { headers }));
+      if (res.status !== 429 && res.status !== 503) break;
+      await res.arrayBuffer();
+      const after = Number(res.headers.get("Retry-After"));
+      const ms = 1000 * Math.min(60, after > 0 ? after : 2 ** i);
+      waited += ms;
+      await sleep(ms);
+    }
     const buf = await res.arrayBuffer();
     bytes += buf.byteLength;
     return new Response(buf, { status: res.status, headers: res.headers });
@@ -35,7 +51,7 @@ const withTimeout = (p, s) => Promise.race([p, new Promise((_, no) => setTimeout
 
 (async () => {
   for (const t of input.trips) {
-    bytes = 0;
+    bytes = 0; waited = 0;
     const started = Date.now();
     const row = { id: t.id, found: false };
     try {
@@ -48,7 +64,8 @@ const withTimeout = (p, s) => Promise.race([p, new Promise((_, no) => setTimeout
     } catch (e) {
       row.error = e.message;
     }
-    row.ms = Date.now() - started;
+    row.ms = Date.now() - started - waited;
+    row.waited_ms = waited;
     row.bytes = bytes;
     process.stdout.write(JSON.stringify(row) + "\n");
   }
