@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import os
 import random
 import shlex
@@ -271,14 +272,42 @@ def build(slug: str, bbox: BBox, outline: Optional[Dict[str, Any]], out_dir: Pat
         n = write_lines(lines, sink)
     finally:
         sink.close()
-    if proc.wait() != 0:
-        raise SystemExit(f"tippecanoe stopped with code {proc.returncode}")
+    code = proc.wait()
     if n == 0:
-        out.unlink(missing_ok=True)
-        print(f"{slug}: no buildings in this region", flush=True)
-        return None, 0
+        # tippecanoe stops with an error when it is given nothing; that is not a failure here
+        # (an uninhabited reef). An empty file is published, so the region counts as done and the
+        # daily planner does not pick it first again every day.
+        write_empty(out, bbox, f"OpenAlbedo buildings {slug}", desc)
+        print(f"{slug}: no buildings in this region; empty file {out}", flush=True)
+        return out, 0
+    if code != 0:
+        raise SystemExit(f"tippecanoe stopped with code {code}")
     print(f"{slug}: {n:,} buildings, {out.stat().st_size / 1e6:.1f} MB, {time.time() - started:.0f}s -> {out}", flush=True)
     return out, n
+
+
+def write_empty(out: Path, bbox: BBox, name: str, description: str) -> None:
+    """A valid buildings file with no buildings: one blank square at MIN_ZOOM in the middle."""
+    import gzip
+
+    from pmtiles.tile import Compression, TileType, zxy_to_tileid
+    from pmtiles.writer import Writer
+
+    w, s, e, n = bbox
+    lon, lat = (w + e) / 2, (s + n) / 2
+    z = MIN_ZOOM
+    x = int((lon + 180.0) / 360.0 * 2 ** z)
+    y = int((1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * 2 ** z)
+    e7 = lambda v: int(round(v * 1e7))  # noqa: E731
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "wb") as fh:
+        writer = Writer(fh)
+        writer.write_tile(zxy_to_tileid(z, x, y), gzip.compress(b""))
+        writer.finalize({"tile_type": TileType.MVT, "tile_compression": Compression.GZIP,
+                         "min_lon_e7": e7(w), "min_lat_e7": e7(s), "max_lon_e7": e7(e), "max_lat_e7": e7(n),
+                         "center_zoom": z, "center_lon_e7": e7(lon), "center_lat_e7": e7(lat)},
+                        {"name": name, "description": description, "attribution": ATTRIBUTION,
+                         "vector_layers": [{"id": LAYER, "fields": {}, "minzoom": MIN_ZOOM, "maxzoom": MAX_ZOOM}]})
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:

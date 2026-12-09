@@ -135,6 +135,36 @@ def test_build_streams_buildings_into_tippecanoe(tmp_path, monkeypatch):
     assert b"\r\n" not in raw
 
 
+def test_a_region_with_no_buildings_gets_an_empty_file_not_a_failure(tmp_path, monkeypatch):
+    """Clipperton and Ashmore-Cartier have no buildings; tippecanoe stops with code 110 when it
+    is given nothing, and the job failed every day, so the planner picked them first again."""
+    fake = tmp_path / "fake_tippecanoe.py"
+    fake.write_text("import sys\nsys.stdin.buffer.read()\nprint('Did not read any valid geometries')\nsys.exit(110)\n",
+                    encoding="utf-8")
+    monkeypatch.setattr(bt, "overture_batches", lambda bbox, release=None: [])
+    tippecanoe = f'"{Path(sys.executable).as_posix()}" "{fake.as_posix()}"'
+    out, n = bt.build("australia-oceania-ile-de-clipperton", (-109.25, 10.27, -109.19, 10.33), None, tmp_path,
+                      tippecanoe, release="2026-11-18.0")
+    assert n == 0 and out == tmp_path / "openalbedo-buildings-australia-oceania-ile-de-clipperton.pmtiles"
+    from pmtiles.reader import MmapSource, Reader
+    with open(out, "rb") as fh:
+        r = Reader(MmapSource(fh))
+        head = r.header()
+        assert head["min_zoom"] == bt.MIN_ZOOM and -109.26 < head["min_lon_e7"] / 1e7 < -109.24
+        assert r.metadata()["vector_layers"][0]["id"] == bt.LAYER
+    # The published file's header gives its box back, as for any other buildings file.
+    assert bt.header_bounds(out.read_bytes()[:127])[0] == -109.25
+
+
+def test_tippecanoe_failing_with_buildings_still_fails(tmp_path, monkeypatch):
+    fake = tmp_path / "fake_tippecanoe.py"
+    fake.write_text("import sys\nsys.stdin.buffer.read()\nsys.exit(1)\n", encoding="utf-8")
+    monkeypatch.setattr(bt, "overture_batches", lambda bbox, release=None: [_batch([box(0.1, 0.1, 0.2, 0.2)], [None], [None])])
+    tippecanoe = f'"{Path(sys.executable).as_posix()}" "{fake.as_posix()}"'
+    with pytest.raises(SystemExit):
+        bt.build("europe-test", (0, 0, 1, 1), None, tmp_path, tippecanoe, release="2026-11-18.0")
+
+
 # ------------------------------------------------------------------ planner
 
 def test_dataset_files_are_told_apart():
