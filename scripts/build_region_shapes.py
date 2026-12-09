@@ -47,6 +47,11 @@ def main() -> None:
             geom = shape(f["geometry"]).simplify(a.tolerance, preserve_topology=True)
             shapes[rid] = mapping(geom)
 
+    # Rest regions (land Geofabrik serves only inside a parent extract): the outline they were cut to.
+    rest = ROOT / "data" / "geofabrik_rest_regions.json"
+    if rest.exists():
+        for r in json.loads(rest.read_text(encoding="utf-8"))["regions"]:
+            shapes["openalbedo-" + r["slug"]] = r["outline"]
     Path(a.out).write_text(json.dumps(shapes, separators=(",", ":")), encoding="utf-8")
     missing = sorted(wanted - set(shapes))
     print(f"{len(shapes)} of {len(wanted)} regions have outlines -> {a.out}")

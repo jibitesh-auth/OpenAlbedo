@@ -32,6 +32,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+      - name: Install osmium (a rest region is cut out of its parent extract)
+        if: ${{ endsWith(matrix.region, '/rest') }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

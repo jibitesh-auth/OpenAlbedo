@@ -2,7 +2,14 @@
 
 {% block title %}OpenAlbedo Maps — a free map of the world{% endblock %}
 
+{% block manifest %}<link rel="manifest" href="/maps.webmanifest">{% endblock %}
+{% block body_class %}mp-page{% endblock %}
+
 {% block head %}
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Maps">
+<link rel="apple-touch-icon" href="/static/img/app/apple-touch-icon.png">
 <meta name="description" content="OpenAlbedo Maps: a free map of the whole world with satellite view, search and an open API. No key, no fees.">
 <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd" crossorigin="anonymous" rel="stylesheet">
 <script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js" integrity="sha384-TVqWxbDHWILsUUzJNOvfZ9KwUw3sPdYRiGed9YeAkFlxMjTG8vRl2HDuYAsTh11I" crossorigin="anonymous" defer></script>
@@ -26,6 +33,7 @@
       <button type="button" class="mp-btn" data-mp-3d aria-pressed="false">3D</button>
       <button type="button" class="mp-btn" data-mp-save title="Save this area to use without a connection">Offline</button>
       <a class="mp-btn mp-btn-link" href="#developers">Map API</a>
+      <button type="button" class="mp-btn mp-btn-install" data-mp-install hidden>Install app</button>
     </div>
   </div>
   <aside class="mp-card" data-mp-card aria-live="polite" hidden>
@@ -58,8 +66,10 @@
     </div>
     <ol class="mp-card-list" data-mp-card-list hidden></ol>
   </aside>
-  <button type="button" class="mp-fix mp-help" data-mp-game-open>Help the map</button>
-  <button type="button" class="mp-fix" data-mp-fix-open>Suggest an edit</button>
+  <div class="mp-fabs" role="group" aria-label="Improve the map">
+    <button type="button" class="mp-fix mp-help" data-mp-game-open>Help the map</button>
+    <button type="button" class="mp-fix" data-mp-fix-open>Suggest an edit</button>
+  </div>
   <aside class="mp-card mp-game" data-mp-game aria-live="polite" hidden>
     <button type="button" class="mp-card-close" data-mp-game-close aria-label="Stop">&times;</button>
     <h2>Help the map</h2>

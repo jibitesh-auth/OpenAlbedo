@@ -21,6 +21,14 @@ file is rebuilt once it is 30 days old. --kind roads plans the road networks for
 
 GitHub's runners are sometimes refused by Geofabrik. The region list is then read from
 data/geofabrik_regions.json, saved in the repository, so a run never stops at this step.
+
+Rest regions. Geofabrik serves some land only inside a parent extract: the Lesser Antilles,
+Cayman and Turks and Caicos only in central-america, Saint Petersburg's district only in
+russia/northwestern-fed-district (its one child is Kaliningrad), San Marino only in italy. For
+every parent, the part of its outline that none of our leaf regions covers and where GeoNames
+has a populated place becomes one more region, "<parent>/rest": the parent extract cut to that
+outline with osmium. --save-list works them out again and keeps them, with their outlines, in
+data/geofabrik_rest_regions.json.
 """
 
 import argparse
@@ -30,7 +38,7 @@ import logging
 import os
 import socket
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -40,6 +48,11 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 GEOFABRIK_INDEX_URL = "https://download.geofabrik.de/index-v1-nogeom.json"
 SAVED_LIST = ROOT / "data" / "geofabrik_regions.json"
+REST_LIST = ROOT / "data" / "geofabrik_rest_regions.json"
+GEOFABRIK_SHAPES_URL = "https://download.geofabrik.de/index-v1.json"
+PLACES_URL = "https://download.geonames.org/export/dump/cities1000.zip"  # CC BY 4.0
+REST = "rest"
+MAX_PARENT_MB = 7000  # a rest region downloads its whole parent; asia (16 GB) is too much
 USER_AGENT = "OpenAlbedoMaps/1.0 (+https://github.com/jibitesh-auth/OpenAlbedo)"
 MAX_PBF_MB = 2200  # what a free runner builds within its disk and time limits
 MAP_PREFIX = "openalbedo-"
@@ -100,13 +113,110 @@ def fetch_region_list(sess: requests.Session) -> List[Dict[str, str]]:
 
 
 def load_regions(sess: requests.Session) -> List[Dict[str, str]]:
+    """Geofabrik's leaf regions, then our rest regions."""
+    regions = None
     try:
         regions = fetch_region_list(sess)
-        if len(regions) > 100:
-            return regions
+        if len(regions) <= 100:
+            regions = None
     except (requests.RequestException, ValueError) as exc:
         logger.warning("Geofabrik index not reachable (%s); using the saved list", exc)
-    return json.loads(SAVED_LIST.read_text(encoding="utf-8"))["regions"]
+    if regions is None:
+        regions = json.loads(SAVED_LIST.read_text(encoding="utf-8"))["regions"]
+    ids = {r["id"] for r in regions}
+    return regions + [{k: r[k] for k in ("id", "slug", "pbf_url", "clip")}
+                      for r in load_rest_regions() if r["id"] not in ids]
+
+
+def load_rest_regions(path: Path = REST_LIST) -> List[Dict[str, Any]]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["regions"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def rest_regions(features: List[Dict[str, Any]], leaf_urls: Iterable[str], places: List[Tuple[float, float]],
+                 sizes_mb: Optional[Dict[str, float]] = None, max_parent_mb: float = MAX_PARENT_MB,
+                 sliver: float = 0.005) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Land that only a parent extract holds: (rest regions, parents skipped as too big).
+
+    features: Geofabrik's index-v1.json features (with outlines). leaf_urls: pbf addresses of the
+    leaf regions we build. places: (lon, lat) of populated places. Parents are taken smallest
+    first, and each keeps only what no leaf and no smaller parent's rest already holds, so no
+    place is built twice. Parts with no populated place (sea, slivers between two outlines) are
+    left out. The outline is widened by `sliver` degrees so a coast on the cut is not lost.
+    """
+    from shapely.geometry import MultiPolygon, Point, mapping, shape
+    from shapely.ops import unary_union
+    from shapely.strtree import STRtree
+    from shapely.validation import make_valid
+
+    leaf_urls = set(leaf_urls)
+    by_id = {str(f["properties"]["id"]): f for f in features if f.get("geometry")}
+    outline = {i: make_valid(shape(f["geometry"])) for i, f in by_id.items()}
+    parents = {str(f["properties"].get("parent")) for f in by_id.values() if f["properties"].get("parent")}
+    covered = unary_union([outline[i] for i, f in by_id.items()
+                           if (f["properties"].get("urls") or {}).get("pbf") in leaf_urls])
+    points = [Point(lon, lat) for lon, lat in places]
+    tree = STRtree(points)
+    prefix, suffix = "https://download.geofabrik.de/", "-latest.osm.pbf"
+    found, skipped = [], []
+    for pid in sorted((p for p in parents if p in by_id), key=lambda p: outline[p].area):
+        url = str((by_id[pid]["properties"].get("urls") or {}).get("pbf", ""))
+        if not (url.startswith(prefix) and url.endswith(suffix)):
+            continue
+        gap = outline[pid].difference(covered).buffer(-sliver).buffer(sliver)
+        parts = [g for g in getattr(gap, "geoms", [gap])
+                 if not g.is_empty and len(tree.query(g, predicate="contains"))]
+        if not parts:
+            continue
+        kept = unary_union(parts)
+        covered = unary_union([covered, kept])
+        path = url[len(prefix):-len(suffix)]
+        rid = f"{path}/{REST}"
+        size = (sizes_mb or {}).get(url, -1.0)
+        entry = {"id": rid, "slug": region_to_slug(rid), "pbf_url": url, "clip": True,
+                 "parent": path, "parent_mb": round(size, 1),
+                 "places": sum(len(tree.query(g, predicate="contains")) for g in parts)}
+        if size > max_parent_mb:
+            skipped.append(entry)
+            continue
+        wide = kept.buffer(sliver).simplify(sliver / 2, preserve_topology=True)
+        if wide.geom_type == "Polygon":
+            wide = MultiPolygon([wide])
+        entry["outline"] = mapping(wide)
+        found.append(entry)
+    return sorted(found, key=lambda r: r["id"]), sorted(skipped, key=lambda r: r["id"])
+
+
+def read_places(raw_zip: bytes) -> List[Tuple[float, float]]:
+    """(lon, lat) of every place in GeoNames' cities1000."""
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(raw_zip)) as z:
+        text = z.read("cities1000.txt").decode("utf-8")
+    out = []
+    for line in text.splitlines():
+        f = line.split("\t")
+        if len(f) > 5:
+            out.append((float(f[5]), float(f[4])))
+    return out
+
+
+def save_rest_list(sess: requests.Session, leaf_urls: Iterable[str]) -> List[Dict[str, Any]]:
+    features = sess.get(GEOFABRIK_SHAPES_URL, timeout=180).json()["features"]
+    places = read_places(sess.get(PLACES_URL, timeout=180).content)
+    leaf_urls = set(leaf_urls)
+    candidates = [str((f["properties"].get("urls") or {}).get("pbf", "")) for f in features
+                  if f["properties"].get("id") in {str(g["properties"].get("parent")) for g in features}]
+    sizes = {u: _size_mb(sess, u) for u in candidates if u}
+    found, skipped = rest_regions(features, leaf_urls, places, sizes)
+    REST_LIST.write_text(json.dumps({"source": GEOFABRIK_SHAPES_URL, "places": PLACES_URL,
+                                     "saved": dt.date.today().isoformat(), "max_parent_mb": MAX_PARENT_MB,
+                                     "skipped_parent_too_big": skipped, "regions": found},
+                                    separators=(",", ":")), encoding="utf-8")
+    return found
 
 
 def file_kind(name: str) -> Optional[str]:
@@ -186,7 +296,7 @@ def plan(mode: str, batch_size: int, chunk: int, chunks: int, max_age_days: floa
     for r in oldest_first(regions, dates, max_age_days, now):
         if len(picked) >= batch_size:
             break
-        if 0 <= _size_mb(sess, r["pbf_url"]) > MAX_PBF_MB:
+        if not r.get("clip") and 0 <= _size_mb(sess, r["pbf_url"]) > MAX_PBF_MB:
             continue  # too big for a free runner; Geofabrik splits these into smaller regions
         picked.append(r["id"])
     return picked
@@ -228,13 +338,17 @@ def main():
                     help="update mode: leave files newer than this (default 7 for map, 30 for buildings)")
     ap.add_argument("--chunk", type=int, default=0, help="full mode: which part of the list")
     ap.add_argument("--chunks", type=int, default=1, help="full mode: in how many parts")
-    ap.add_argument("--save-list", action="store_true", help="save Geofabrik's region list to data/geofabrik_regions.json")
+    ap.add_argument("--save-list", action="store_true",
+                    help="save Geofabrik's region list to data/geofabrik_regions.json and the rest regions to "
+                         "data/geofabrik_rest_regions.json")
     a = ap.parse_args()
     if a.save_list:
         regions = fetch_region_list(_session())
         SAVED_LIST.write_text(json.dumps({"source": GEOFABRIK_INDEX_URL, "saved": dt.date.today().isoformat(),
                                           "regions": regions}, indent=1), encoding="utf-8")
         print(f"Saved {len(regions)} regions to {SAVED_LIST}")
+        rest = save_rest_list(_session(), [r["pbf_url"] for r in regions])
+        print(f"Saved {len(rest)} rest regions to {REST_LIST}: " + ", ".join(r["id"] for r in rest))
         return
     max_age = a.max_age_days if a.max_age_days is not None else {"buildings": 30.0, "roads": 14.0}.get(a.kind, 7.0)
     args = (a.mode, max(1, min(250, a.batch_size)), a.chunk, max(1, a.chunks), max_age)

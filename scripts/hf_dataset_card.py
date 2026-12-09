@@ -148,6 +148,8 @@ When you show the map, credit:
 > OpenAlbedo Maps · © OpenStreetMap contributors
 
 With the buildings files, also credit Overture Maps Foundation (ODbL 1.0).
+With the land-cover file (openalbedo-landcover.pmtiles), also credit "ESA WorldCover project 2021 /
+Contains modified Copernicus Sentinel data (2021)" (CC BY 4.0).
 
 The place-name index is from [GeoNames](https://www.geonames.org/) under CC BY 4.0. The places
 squares are from [Overture Maps](https://overturemaps.org/) under CDLA Permissive 2.0.
