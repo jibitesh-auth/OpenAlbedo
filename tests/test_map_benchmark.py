@@ -2,6 +2,8 @@
 import io
 import zipfile
 
+import pytest
+
 from openalbedo.maps.quality import cities, coverage, report, search_score, truth
 
 BHUBANESWAR = cities.CITIES[0]
@@ -112,3 +114,93 @@ def test_osm_spot_replaces_a_rough_wikidata_point(tmp_path):
     assert truth.spot(qs[0]) == (20.2433, 85.8434) and truth.spot(qs[2]) == (20.0, 85.0)
     hit = search_score.score_one(qs[0], [{"name": "Rajarani Temple", "lat": 20.2434, "lon": 85.8433}], 10)
     assert hit["right_first"] and hit["spot"] == "openstreetmap"
+
+
+# ------------------------------------------------------------------ directions
+
+def _town(i, name, cc, lat, lon, pop):
+    return {"id": i, "name": name, "country": cc, "lat": lat, "lon": lon, "population": pop}
+
+
+def test_route_pairs_are_one_of_each_kind_per_city(monkeypatch):
+    from openalbedo.maps.quality import routing
+
+    monkeypatch.setattr(cities, "CITIES", [cities.City("Bhubaneswar", "Asia", 20.296, 85.825)])
+    towns = [_town(1, "Bhubaneswar", "IN", 20.27, 85.84, 800_000),
+             _town(2, "Cuttack", "IN", 20.46, 85.88, 600_000),          # 19 km: across town
+             _town(3, "Khordha", "IN", 20.18, 85.62, 50_000),            # 25 km, smaller
+             _town(4, "Puri", "IN", 19.81, 85.83, 200_000),              # 55 km: next city
+             _town(5, "Kolkata", "IN", 22.57, 88.36, 4_500_000),         # 364 km: long trip
+             _town(6, "Khulna", "BD", 22.82, 89.55, 660_000),            # 480 km over the border: too far
+             _town(7, "Satkhira", "BD", 22.72, 89.07, 120_000),          # 433 km: too far as well
+             _town(8, "Saheed Nagar", "IN", 20.28, 85.85, 30_000)]       # 3 km: on foot
+    pairs = routing.make_pairs(towns)
+    assert [(p["kind"], p["to"]["name"], p["mode"]) for p in pairs] == [
+        ("across town", "Cuttack", "car"), ("next city", "Puri", "car"), ("long trip", "Kolkata", "car"),
+        ("on foot", "Saheed Nagar", "foot")]
+    assert pairs[0]["id"] == "Bhubaneswar → Cuttack" and pairs[3]["id"] == "Bhubaneswar → Saheed Nagar on foot"
+    assert pairs[2]["straight_km"] == pytest.approx(364, abs=2)
+    assert [p["kind"] for p in routing.make_pairs(towns, total=2)] == ["across town", "next city"]
+
+
+def test_the_saved_trips_are_200_on_every_continent():
+    from openalbedo.maps.quality import routing
+
+    pairs = routing.load_pairs()
+    assert len(pairs) == 200 and len({p["id"] for p in pairs}) == 200
+    assert {p["continent"] for p in pairs} == {"Asia", "Africa", "Europe", "North America", "South America", "Oceania"}
+    kinds = {p["kind"] for p in pairs}
+    assert {"across town", "next city", "long trip", "across a border"} <= kinds
+    assert all(p["to"]["country"] != p["country"] for p in pairs if p["kind"] == "across a border")
+    assert not any(f"{c} → " in p["id"] for p in pairs for (c, k) in routing.SKIP if p["kind"] == k)
+
+
+def test_route_scoring_and_summary():
+    from openalbedo.maps.quality import routing
+
+    pair = {"id": "A → B", "kind": "next city", "continent": "Asia", "country": "IN",
+            "from": {"lat": 20.0, "lon": 85.0}, "to": {"lat": 20.0, "lon": 86.0}}
+    ok = routing.score_one(pair, {"found": True, "distance_m": 130_000, "duration_s": 6000, "ms": 2500,
+                                  "bytes": 4_000_000, "files": 1})
+    assert ok["found"] and ok["covered"] and ok["ratio"] == pytest.approx(130 / 104.5, abs=0.01)
+    assert ok["seconds"] == 2.5 and ok["mb"] == 4.0 and ok["minutes"] == 100
+    lost = routing.score_one(pair, {"found": False, "error": "No route found between these points.", "ms": 900})
+    bare = routing.score_one(pair, {"found": False, "error": routing.NO_FILE, "ms": 10})
+    assert not lost["found"] and lost["covered"] and not bare["covered"]
+    w = routing.summarise([ok, lost, bare])["world"]
+    assert w["trips"] == 3 and w["found"] == pytest.approx(0.333, abs=0.001)
+    assert w["covered"] == 2 and w["found_where_covered"] == 0.5 and w["median_seconds"] == 2.5
+    assert routing.score(w) == pytest.approx(60 * 0.5 + 25 + 15, abs=0.1)
+    rep = report.build(None, None, routing_rows=[ok, lost, bare])
+    assert rep["routing"]["score"] == routing.score(w) and rep["routing"]["failures"][0]["id"] == "A → B"
+    text = report.markdown(rep)
+    assert "**Directions**, 3 trips" in text and "No route found between these points." in text
+
+
+def test_routing_runs_the_browser_router(tmp_path):
+    import shutil
+    import sys
+
+    from openalbedo.maps.quality import routing
+
+    if shutil.which("node") is None:
+        pytest.skip("needs Node.js")
+    pytest.importorskip("numpy")
+    sys.path.insert(0, str(routing.ROOT / "scripts"))
+    import build_road_graph as rg
+
+    w = rg._Ways()
+    w.add({"highway": "primary", "name": "Long Road"}, [(i, 10.0, 76.0 + i / 100) for i in range(51)])
+    w.add({"highway": "residential", "name": "Side Street"}, [(0, 10.0, 76.0), (100, 10.01, 76.0)])
+    path = tmp_path / rg.roads_file_name("asia-test")
+    rg.write_file(rg.build_graph(w, log=lambda *a: None), path, "asia-test", log=lambda *a: None)
+    regions = [{"id": "openalbedo-asia-test", "bounds": [75.9, 9.9, 76.6, 10.1], "roads_url": str(path)},
+               {"id": "openalbedo-asia-none", "bounds": [0, 0, 1, 1]}]
+    pairs = [{"id": "west → east", "kind": "next city", "continent": "Asia",
+              "from": {"lat": 10.009, "lon": 76.0}, "to": {"lat": 10.0, "lon": 76.5}},
+             {"id": "nowhere", "kind": "next city", "continent": "Africa",
+              "from": {"lat": 0.5, "lon": 0.5}, "to": {"lat": 10.0, "lon": 76.5}}]
+    rows = routing.run(pairs, regions, log=lambda *a: None)
+    assert rows[0]["found"] and rows[0]["route_km"] == pytest.approx(55.9, abs=1) and rows[0]["mb"] >= 0
+    assert 1.0 < rows[0]["ratio"] < 1.1 and rows[0]["seconds"] < 30
+    assert not rows[1]["found"] and not rows[1]["covered"]
