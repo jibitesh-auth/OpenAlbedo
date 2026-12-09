@@ -383,6 +383,7 @@ body.oa-site {
 .oa-stat strong { display: block; font-weight: 500; font-size: clamp(34px, 3.4vw, 52px); letter-spacing: -0.045em; line-height: 1; font-variant-numeric: tabular-nums; }
 .oa-stat strong small { font-size: .45em; letter-spacing: 0; color: var(--mute); margin-left: 4px; }
 .oa-stat span { display: block; margin-top: 12px; font-size: 14px; color: var(--mute); max-width: 16em; }
+.oa-stat span .oa-range { display: block; margin-top: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .oa-night .oa-stats { border-color: rgba(255,255,255,.5); }
 .oa-night .oa-stat + .oa-stat { border-color: var(--rule-night); }
 

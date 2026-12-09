@@ -18,10 +18,11 @@ Total Rooftop Surface Area: 23.274 km2
 --------------------------------------------------------------------------------
 2. INDOOR HEAT AND COATING SAFETY
 --------------------------------------------------------------------------------
-- Mean top-floor room peak, as built: 40.54 C
-- Mean room peak with coated roofs: 35.94 C (4.6 C mean relief)
+- Mean top-floor room peak, as built: 40.54 C (range 38.5 to 43.1 C)
+- Mean room peak with coated roofs: 35.94 C (range 35.2 to 38.4 C)
+- Mean room relief: 4.6 C (range 2.8 to 5.4 C)
 - Mean room low at night: 32.24 C
-- Mean indoor wet-bulb relief: 0.34 C
+- Mean indoor wet-bulb relief: 0.34 C (range 0.18 to 0.54 C)
 - Rooms above 28 C indoor wet-bulb: 232,140
 - Rooms above 32 C indoor wet-bulb: 0
 - Heat dose over the spell: 36.22 million C-hours as built, 27.83 million coated
@@ -29,6 +30,22 @@ Total Rooftop Surface Area: 23.274 km2
   room peak would be 40.06 C (thin roofs heat faster by day and lose it faster)
 - Roofs gated (roof sky view < 0.35, taller buildings opposite): 4
 - Living green roofs protected: 0
+
+--------------------------------------------------------------------------------
+HOW SURE THESE FIGURES ARE
+--------------------------------------------------------------------------------
+The ranges above are the 5th to 95th percentile of 150 runs of the room model on 1,500
+buildings picked at random, each run with every uncertain input set to a different plausible
+value: roof albedo (+-0.03), coating ageing (0 to 0.15 albedo lost), outdoor air (+-0.8 C),
+sunlight (+-10 %), roof-to-air and ceiling-to-room heat transfer, air changes (x0.6 to 1.5),
+roof conductance, people and appliances, the share of metal roofs (0 to 12 %), and how much the
+city's air cools for a given albedo rise (1.5 to 4.5 C per unit, Santamouris 2014).
+Code: openalbedo/core/uncertainty.py and scripts/city_uncertainty.py.
+
+Separately, the room model was compared with measured rooms (16 homes in Ahmedabad, 2017): it
+reads 0.66 C warm on average, RMSE 1.02 C. In the one measured pair of a bare and a
+white-painted tin roof, the model's relief was 3.0 C against 1.7 C measured, so the lower part
+of the relief range is the safer number to plan with until roofs in Bhubaneswar are measured.
 
 --------------------------------------------------------------------------------
 3. SUBSTRATE & URBAN TYPOLOGY DISTRIBUTION
@@ -46,7 +63,9 @@ Typology Breakdown:
 Scenario I — Universal Adoption (All Structurally & Geometrically Safe Roofs):
 - Buildings Retrofitted: 232,136
 - Total Effective Cool Area: 11.403 km2
-- Citywide Ambient Air Cooling (Delta T_city): -0.338 C
+- Citywide Ambient Air Cooling (Delta T_city): -0.338 C (range -0.11 to -0.35 C)
+  This figure assumes a fresh coating and a city response near the top of published studies;
+  with coatings dirtied over a few years and the middle of the studies it is about -0.2 C.
 
 Scenario II — Efficiency Priority (Top 10% Largest Rooftops):
 - Buildings Retrofitted: 23,214
