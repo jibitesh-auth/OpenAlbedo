@@ -155,6 +155,35 @@ def test_a_region_with_no_roads_gets_an_empty_file(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ the browser router
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_the_browser_router_asks_again_when_the_file_host_is_busy(roads_file, tmp_path):
+    # Every other read is refused with 429 once: the route is still found, not "no road near".
+    script = tmp_path / "busy.js"
+    script.write_text(r"""
+const fs = require("fs");
+const file = fs.readFileSync(process.argv[2]);
+let calls = 0, busy = 0;
+globalThis.fetch = async (url, opts) => {
+  calls++;
+  if (calls % 2 === 1) { busy++; return new Response("", { status: 429, headers: { "Retry-After": "0" } }); }
+  const m = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range);
+  return new Response(file.subarray(+m[1], +m[2] + 1), { status: 206 });
+};
+require(process.argv[3]);
+(async () => {
+  const roads = OpenAlbedoRouting.open("roads.bin");
+  roads.minReach = 3;
+  const r = await roads.route({ lat: 20.2901, lon: 85.7449 }, { lat: 20.3, lon: 85.775 }, "car");
+  console.log(JSON.stringify({ distance_m: r.distance_m, busy }));
+})().catch((e) => { console.error(e); process.exit(1); });
+""", encoding="utf-8")
+    js = ROOT / "openalbedo" / "web" / "static" / "js" / "openalbedo-routing.js"
+    res = subprocess.run(["node", str(script), str(roads_file), str(js)], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    assert out["busy"] > 0 and 4000 < out["distance_m"] < 4500
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
 def test_the_browser_router_finds_routes_in_the_file(roads_file, tmp_path):
     script = tmp_path / "run.js"
     script.write_text(r"""
