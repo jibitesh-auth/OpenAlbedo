@@ -43,13 +43,13 @@ Imagery for display) and costs nothing to use or to run.
 
 Run against Overture Maps GeoParquet Release `2026-11-18.0` (`85.755, 20.205, 85.895, 20.365`), through the city's hottest recorded heatwave (3 days from 2024-05-28, peak `37.9 C` at `57% RH`, ERA5):
 
-- **Rooms**: every top-floor room run hour by hour with the room model checked against indoor loggers. Mean peak `40.54 C`, night low `32.24 C`.
-- **Cool roofs**: mean room peak falls to `35.94 C` (`-4.6 C`), wet-bulb `-0.34 C`; heat dose over the spell falls from `36.22` to `27.83` million C-hours.
+- **Rooms**: every top-floor room run hour by hour with the room model checked against indoor loggers. Mean peak `40.54 C` (range `38.5`-`43.1 C`), night low `32.24 C`.
+- **Cool roofs**: mean room peak falls to `35.94 C` (`-4.6 C`, range `-2.8` to `-5.4 C`), wet-bulb `-0.34 C`; heat dose over the spell falls from `36.22` to `27.83` million C-hours.
 - **Roof type**: concrete unless mapped or reported by a contributor; if every roof were metal sheet the mean peak would be `40.06 C`.
-- **Scenario I (Universal Safe Rollout)**: `232,136` retrofitted -> `0.338 C` citywide air cooling.
+- **Scenario I (Universal Safe Rollout)**: `232,136` retrofitted -> `0.338 C` citywide air cooling (range `0.11`-`0.35 C`; about `0.2 C` once coatings age).
 - **Scenario III (Top 10% Wet-Bulb Equity)**: `23,214` homes, `-4.72 C` room relief.
 
-All values are modeled, not measured. Figures were revised in December 2026 after the equation review; earlier versions used Stull (2011) wet-bulb and the street-level sky view factor.
+All values are modeled, not measured. Ranges are the 5th-95th percentile of 150 runs with every uncertain input varied (`scripts/city_uncertainty.py`); against measured rooms the model is within `1.0 C` RMSE. Figures were revised in December 2026 after the equation review; earlier versions used Stull (2011) wet-bulb and the street-level sky view factor.
 
 See full details in [reports/BHUBANESWAR_HEAT_RELIEF_REPORT.md](reports/BHUBANESWAR_HEAT_RELIEF_REPORT.md).
 

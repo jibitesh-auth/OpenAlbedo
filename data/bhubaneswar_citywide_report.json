@@ -66,5 +66,51 @@
     "name": "four-node day-and-night room network (openalbedo/core/heat_dose.py)",
     "field_check": "Ahmedabad homes with indoor loggers, RMSE 1.02 \u00b0C (doi:10.4103/ijoem.IJOEM_120_19)",
     "indoor_moisture": "0.32 kg per m\u00b2 floor a day"
+  },
+  "uncertainty": {
+    "range": "5th to 95th percentile",
+    "draws": 150,
+    "buildings_per_draw": 1500,
+    "ranges": {
+      "mean_baseline_t_in_c": [
+        38.5,
+        43.14
+      ],
+      "mean_cooled_t_in_c": [
+        35.17,
+        38.36
+      ],
+      "mean_indoor_dry_bulb_relief_c": [
+        2.82,
+        5.42
+      ],
+      "mean_indoor_wet_bulb_relief_c": [
+        0.18,
+        0.54
+      ],
+      "citywide_ambient_cooling_c": [
+        0.11,
+        0.347
+      ]
+    },
+    "varied": [
+      "roof albedo +-0.03",
+      "coating ageing 0-0.15",
+      "outdoor air +-0.8 \u00b0C",
+      "sunlight +-10 %",
+      "roof-to-air 7-15 W/m\u00b2K",
+      "ceiling-to-room 1.5-3 W/m\u00b2K",
+      "air changes x0.6-1.5",
+      "roof conductance x0.8-1.25",
+      "people and appliances 3-10 W/m\u00b2",
+      "metal roofs 0-12 %",
+      "city air cooling 1.5-4.5 \u00b0C per unit albedo"
+    ],
+    "field_check": {
+      "homes": "16 homes, Ahmedabad, 2017 (doi:10.4103/ijoem.IJOEM_120_19)",
+      "rmse_c": 1.02,
+      "bias_c": 0.66
+    },
+    "how": "openalbedo/core/uncertainty.py, scripts/city_uncertainty.py"
   }
 }
