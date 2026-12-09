@@ -53,3 +53,25 @@ def test_help_and_edit_buttons_share_one_group(client):
     html = client.get("/maps").text
     group = html.split('class="mp-fabs"', 1)[1].split("</div>", 1)[0]
     assert "data-mp-game-open" in group and "data-mp-fix-open" in group
+
+
+def test_android_app_is_trusted_by_the_site(client, monkeypatch):
+    from openalbedo.api.app import ANDROID_APP_ID, ANDROID_DEBUG_CERT_SHA256
+    release = ":".join(["AB"] * 32)
+    monkeypatch.setenv("OPENALBEDO_ANDROID_CERT_SHA256", f"{release.lower()}, not-a-key")
+    links = client.get("/.well-known/assetlinks.json").json()
+    target = links[0]["target"]
+    assert links[0]["relation"] == ["delegate_permission/common.handle_all_urls"]
+    assert target["package_name"] == ANDROID_APP_ID
+    assert target["sha256_cert_fingerprints"] == [ANDROID_DEBUG_CERT_SHA256, release]
+
+
+def test_android_app_matches_the_web_app():
+    from pathlib import Path
+    from openalbedo.api.app import ANDROID_APP_ID
+    twa = json.loads((Path(__file__).parents[1] / "apps" / "android" / "twa-manifest.json").read_text(encoding="utf-8"))
+    web = json.loads((STATIC_DIR / "maps.webmanifest").read_text(encoding="utf-8"))
+    assert twa["packageId"] == ANDROID_APP_ID
+    assert twa["startUrl"].startswith(web["scope"])
+    for key in ("iconUrl", "maskableIconUrl"):
+        assert (STATIC_DIR / twa[key].removeprefix("/static/")).is_file()
