@@ -76,6 +76,9 @@ CELL_DEG = 0.25
 FAR_DEG = 1.0        # squares of the main-road layer
 FAR_MAX_CLASS = 3    # motorway, trunk, primary, secondary (and their links)
 CHAIN_M = 5000.0     # longest joined main-road link
+# 2: roundabout flags and the main-road layer. "version" is the index's first key, so the daily
+# planner reads it from the first bytes of a published file (discover_geofabrik_regions.py).
+FORMAT_VERSION = 2
 CAR, BIKE, FOOT = 1, 2, 4
 ROUNDABOUT = 8      # not a mode: a flag in the same byte, so older routers simply ignore it
 NO_NAME = 0xFFFFFFFF
@@ -220,6 +223,10 @@ def _haversine_m(lat1, lon1, lat2, lon2):
     return 6371008.8 * 2 * np.arcsin(np.sqrt(np.minimum(1.0, a)))
 
 
+class NoRoads(SystemExit):
+    """The region has no road anyone may travel on (an uninhabited island)."""
+
+
 def build_graph(ways: _Ways, log=print) -> Dict[str, object]:
     """Junctions become nodes; the stretches of way between them become edges, both directions."""
     refs = np.frombuffer(ways.refs, dtype=np.int64)
@@ -227,7 +234,7 @@ def build_graph(ways: _Ways, log=print) -> Dict[str, object]:
     lon = np.frombuffer(ways.lon, dtype=np.int32)
     starts = np.frombuffer(ways.way_start, dtype=np.int64)
     if len(refs) == 0:
-        raise SystemExit("No roads in this file.")
+        raise NoRoads("No roads in this file.")
 
     uniq, inverse, counts = np.unique(refs, return_inverse=True, return_counts=True)
     is_node = counts[inverse] > 1                 # shared by two ways, or used twice by one
@@ -497,7 +504,7 @@ def write_file(g: Dict[str, object], out: Path, slug: str, log=print) -> Dict[st
         far_cells[key] = [0, len(blob), len(nodes)]
         blobs.append(blob)
     lat, lon = g["node_lat"] / 1e6, g["node_lon"] / 1e6
-    index = {"version": 1, "region": slug, "cell_deg": CELL_DEG, "classes": CLASSES,
+    index = {"version": FORMAT_VERSION, "region": slug, "cell_deg": CELL_DEG, "classes": CLASSES,
              "modes": {"car": CAR, "bicycle": BIKE, "foot": FOOT}, "flags": {"roundabout": ROUNDABOUT},
              "bounds": [round(float(lon.min()), 5), round(float(lat.min()), 5), round(float(lon.max()), 5), round(float(lat.max()), 5)],
              "nodes": n_nodes, "edges": int(len(g["e_from"])),
@@ -525,6 +532,21 @@ def write_file(g: Dict[str, object], out: Path, slug: str, log=print) -> Dict[st
     return index
 
 
+def write_empty(out: Path, slug: str, log=print) -> Dict[str, object]:
+    """A valid road file with no roads, for a region that has none: the region counts as done, so
+    the daily run does not try it again every day, and directions there say there is no road."""
+    index = {"version": FORMAT_VERSION, "region": slug, "cell_deg": CELL_DEG, "classes": CLASSES,
+             "modes": {"car": CAR, "bicycle": BIKE, "foot": FOOT}, "flags": {"roundabout": ROUNDABOUT},
+             "bounds": None, "nodes": 0, "edges": 0, "built": time.strftime("%Y-%m-%d", time.gmtime()),
+             "source": "© OpenStreetMap contributors (ODbL)", "cells": {},
+             "far": {"cell_deg": FAR_DEG, "max_class": FAR_MAX_CLASS, "chain_m": CHAIN_M, "cells": {}}}
+    head = json.dumps(index, separators=(",", ":")).encode("utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(MAGIC + struct.pack("<I", len(head)) + head)
+    log(f"{out.name}: no roads in this region, empty file written")
+    return index
+
+
 def roads_file_name(slug: str) -> str:
     slug = slug.strip().strip("-")
     if not slug or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in slug):
@@ -541,7 +563,12 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
     log = lambda m: print(m, flush=True)  # noqa: E731
     started = time.time()
     out = Path(a.out_dir) / roads_file_name(a.slug)
-    write_file(build_graph(read_pbf(Path(a.pbf), log), log), out, a.slug, log)
+    try:
+        graph = build_graph(read_pbf(Path(a.pbf), log), log)
+    except NoRoads:
+        write_empty(out, a.slug, log)
+    else:
+        write_file(graph, out, a.slug, log)
     log(f"done in {time.time() - started:.0f}s")
 
 

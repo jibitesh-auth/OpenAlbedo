@@ -14,7 +14,9 @@ name: Build OpenAlbedo Maps
 # monthly). 40 a day; set buildings_batch to 0 to skip. single-region builds every file.
 #
 # Roads: openalbedo-roads-<slug>.bin, the road network for directions worked out on the user's
-# own device. Missing first, then files older than 14 days. 40 a day; set roads_batch to 0 to skip.
+# own device. Missing first, then files of an older format (scripts/build_road_graph.py
+# FORMAT_VERSION), then files older than 14 days. 100 a day (a road file takes about 5 minutes,
+# 6 at a time), so every region is new within a week; set roads_batch to 0 to skip.
 #
 # Needs the repository secrets HF_TOKEN (or HF_TOKEN_ANKITA) and HF_DATASET_REPO.
 # Free: the repository is public, so GitHub Actions minutes cost nothing.
@@ -46,7 +48,7 @@ on:
       roads_batch:
         description: "Road networks for directions: how many regions this run (0 = none)"
         required: false
-        default: "40"
+        default: "100"
         type: string
       search_data:
         description: "Also rebuild the search data (GeoNames and Overture places)"
@@ -99,7 +101,7 @@ jobs:
           BATCH: ${{ github.event.inputs.batch_size || '40' }}
           REGION: ${{ github.event.inputs.region || 'asia/india/eastern-zone' }}
           BUILDINGS_BATCH: ${{ github.event.inputs.buildings_batch || '40' }}
-          ROADS_BATCH: ${{ github.event.inputs.roads_batch || '40' }}
+          ROADS_BATCH: ${{ github.event.inputs.roads_batch || '100' }}
         run: |
           # A run can hold at most 256 jobs per list, so the world is split into three lists.
           if [ "$MODE" = "single-region" ]; then
