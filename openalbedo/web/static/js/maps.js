@@ -414,19 +414,9 @@
     if (layers[layers.length - 1].id !== ROUTE) { map.moveLayer(ROUTE + "-casing"); map.moveLayer(ROUTE); }
   });
 
-  async function roadsFor(a, b) {
-    const at = async (p) => {
-      const res = await fetch(`/api/v1/map/regions/at?lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}`);
-      return res.ok ? (await res.json()).regions || [] : [];
-    };
-    const [ra, rb] = await Promise.all([at(a), at(b)]);
-    const ids = new Set(rb.map((r) => r.id));
-    const both = ra.filter((r) => r.roads_url && ids.has(r.id));
-    if (!both.length) return null;
-    const url = both[0].roads_url;
-    if (!roadFiles.has(url)) roadFiles.set(url, OpenAlbedoRouting.open(url));
-    return roadFiles.get(url);
-  }
+  /* The road files for a route: every region with roads along the way, joined into one network,
+     so routes cross region and country borders (OpenAlbedoRouting.trip). */
+  const roadsFor = (a, b) => OpenAlbedoRouting.trip(map.openalbedo.regions(), a, b, { cache: roadFiles });
 
   async function findRoute() {
     dir.hidden = false;
@@ -439,7 +429,7 @@
     const run = routeRun;
     dirSum.textContent = "Finding the way…";
     try {
-      const roads = await roadsFor(from, to);
+      const roads = roadsFor(from, to);
       if (run !== routeRun) return;
       if (!roads) { dirSum.textContent = "Directions are not ready for this area yet."; return; }
       const r = await roads.route(from, to, mode);

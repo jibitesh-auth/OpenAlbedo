@@ -166,7 +166,7 @@ require(process.argv[3]);
   roads.minReach = 3;
   const out = {};
   out.car = await roads.route({ lat: 20.2901, lon: 85.7449 }, { lat: 20.3, lon: 85.775 }, "car");
-  try { await roads.route({ lat: 20.3, lon: 85.775 }, { lat: 20.29, lon: 85.745 }, "car"); out.back = "found"; }
+  try { out.back = (await roads.route({ lat: 20.3, lon: 85.775 }, { lat: 20.29, lon: 85.745 }, "car")).from; }
   catch (e) { out.back = e.message; }
   out.foot = await roads.route({ lat: 20.29, lon: 85.745 }, { lat: 20.3, lon: 85.76 }, "walk");
   out.reads = reads;
@@ -185,7 +185,9 @@ require(process.argv[3]);
     assert car["coordinates"][0] == [85.745, 20.29] and car["coordinates"][-1] == [85.775, 20.3]
     assert [85.752, 20.291] in car["coordinates"]                    # the bend in Main Road
     assert car["duration_s"] > 0 and "OpenStreetMap" in car["credit"]
-    assert out["back"] == "No route found between these points."   # NH 16 is one way; the walk is foot only
+    # NH 16 is one way and Park Walk is foot only: by car, node 5 leads nowhere, so the way back
+    # starts from the nearest junction a car can leave (node 3).
+    assert out["back"] == [85.775, 20.29]
     assert [s["name"] for s in out["foot"]["steps"]] == ["Main Road", "Park Walk"]
     assert out["reads"] == 4                                         # header, index, two squares
     assert out["island"]["steps"][0]["name"] == "Main Road"
@@ -261,6 +263,125 @@ require(process.argv[3]);
     assert 500 < turns[0]["distance_m"] < 600                      # South Road, up to the ring
     assert 500 < turns[2]["distance_m"] < 600 and turns[3]["distance_m"] == 0
     assert turns[2]["location"] == [76.0, 10.01]
+
+
+# ------------------------------------------------------------------ long routes and region borders
+
+# A main road along 10 N from 76.00 E to 77.00 E (a junction every 0.01 degree), with a side street at
+# both ends and one in the middle. Region "west" has the road up to 76.60, region "east" from 76.50:
+# like Geofabrik extracts, both keep the whole way that crosses the border (76.50 to 76.60).
+def _main_road_ways(lo: float, hi: float):
+    w = rg._Ways()
+    lons = [round(76.0 + i / 100, 2) for i in range(101)]
+    nid = lambda lon: int(round(lon * 100))  # noqa: E731
+    pieces = [(76.0, 76.5, "NH 66"), (76.5, 76.6, "NH 66"), (76.6, 77.0, "NH 66")]
+    for a, b, name in pieces:
+        if b <= lo or a >= hi:
+            continue
+        w.add({"highway": "primary", "ref": name}, [(nid(x), 10.0, x) for x in lons if a <= x <= b])
+    for x, street in ((76.0, "Beach Road"), (76.3, "Market Street"), (77.0, "Temple Street")):
+        if lo <= x <= hi:
+            w.add({"highway": "residential", "name": street}, [(nid(x), 10.0, x), (90000 + nid(x), 10.01, x)])
+    for x in lons[2:-1:2]:                                          # a lane every 2.2 km, to the south
+        if lo <= x <= hi and x != 76.3:
+            w.add({"highway": "residential", "name": f"Lane {nid(x)}"}, [(nid(x), 10.0, x), (80000 + nid(x), 9.995, x)])
+    return w
+
+
+def _region_file(tmp_path, slug, lo, hi):
+    out = tmp_path / rg.roads_file_name(slug)
+    rg.write_file(rg.build_graph(_main_road_ways(lo, hi), log=lambda *a: None), out, slug, log=lambda *a: None)
+    return out
+
+
+def test_main_road_layer_joins_plain_stretches(tmp_path):
+    index, _ = _read(_region_file(tmp_path, "asia-india-whole", 75.9, 77.1))
+    far = index["far"]
+    assert far["cell_deg"] == 1.0 and far["max_class"] == 3 and set(far["cells"]) == {"76_10", "77_10"}
+    raw = (tmp_path / rg.roads_file_name("asia-india-whole")).read_bytes()
+    off, length, nodes = far["cells"]["76_10"]
+    blob = gzip.decompress(raw[off:off + length])
+    n, m, g, nb = struct.unpack_from("<IIII", blob, 0)
+    ids = np.frombuffer(blob, "<u4", n, 16)
+    o = 16 + 4 * n * 3 + 4 * (n + 1) + 4 * m
+    length_dm = np.frombuffer(blob, "<u4", m, o)
+    # 50 junctions along the 110 km road; kept: its two ends, Market Street, and the first junction
+    # past every 5 km. The lanes on the way are joined into the links.
+    assert n == nodes and 10 <= n <= 18 and list(ids) == sorted(ids)
+    assert 5000 <= length_dm.max() / 10 <= 5000 + 2300
+    assert m == 2 * (n - 1) + 1                                     # both ways, and on into 77_10
+    assert sum(length_dm) / 10 / 2 == pytest.approx(106_000, rel=0.03)
+
+
+ROUTE_JS = r"""
+const fs = require("fs");
+const reads = {};
+globalThis.fetch = async (url, opts) => {
+  const file = fs.readFileSync(url);
+  const m = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range);
+  reads[url] = (reads[url] || 0) + 1;
+  return new Response(file.subarray(+m[1], +m[2] + 1), { status: 206 });
+};
+require(process.argv[2]);
+const [whole, west, east] = process.argv.slice(3);
+(async () => {
+  const out = {};
+  const from = { lat: 10.005, lon: 76.0 }, to = { lat: 10.005, lon: 77.0 };
+  for (const far of [true, false]) {
+    const roads = OpenAlbedoRouting.open(whole); roads.minReach = 3;
+    const r = await roads.route(from, to, "car", { far });
+    out[far ? "far" : "full"] = { km: r.distance_m / 1000, min: r.duration_s / 60, turns: r.instructions.map((i) => i.text),
+      squares: [...roads.squares.keys()].sort() };
+  }
+  const files = [{ url: west, bounds: [75.9, 9.9, 76.6, 10.1] }, { url: east, bounds: [76.5, 9.9, 77.1, 10.1] }];
+  for (const far of [true, false]) {
+    const net = OpenAlbedoRouting.join(files); net.files.forEach((f) => { f.minReach = 3; });
+    const r = await net.route(from, to, "car", { far });
+    out[far ? "joined" : "joinedFull"] = { km: r.distance_m / 1000, files: r.files, turns: r.instructions.map((i) => i.text) };
+  }
+  // From the region index: the two regions along the way, not the one elsewhere (never read).
+  const regions = [{ id: "w", roads_url: west, bounds: files[0].bounds }, { id: "e", roads_url: east, bounds: files[1].bounds },
+                   { id: "x", roads_url: "nowhere.bin", bounds: [20, 40, 21, 41] }, { id: "y", bounds: [75, 9, 78, 11] }];
+  const net = OpenAlbedoRouting.trip(regions, from, to); net.files.forEach((f) => { f.minReach = 3; });
+  out.trip = { files: net.files.length, km: (await net.route(from, to, "car")).distance_m / 1000 };
+  out.tripElsewhere = OpenAlbedoRouting.trip(regions, { lat: 50, lon: 50 }, to);
+  try { const net = OpenAlbedoRouting.join([files[0]]); net.files[0].minReach = 3; await net.route(from, to, "car"); out.westOnly = "found"; }
+  catch (e) { out.westOnly = e.message; }
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_long_routes_use_main_roads_and_cross_region_borders(tmp_path):
+    whole = _region_file(tmp_path, "asia-india-whole", 75.9, 77.1)
+    west = _region_file(tmp_path, "asia-india-west", 75.9, 76.6)
+    east = _region_file(tmp_path, "asia-india-east", 76.5, 77.1)
+    script = tmp_path / "long.js"
+    script.write_text(ROUTE_JS, encoding="utf-8")
+    js = ROOT / "openalbedo" / "web" / "static" / "js" / "openalbedo-routing.js"
+    res = subprocess.run(["node", str(script), str(js), str(whole), str(west), str(east)],
+                         capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    far, full = out["far"], out["full"]
+    assert far["km"] == pytest.approx(full["km"], abs=0.01) == pytest.approx(111.7, abs=1.5)
+    assert far["min"] == pytest.approx(full["min"], rel=0.01)
+    assert far["turns"] == full["turns"] == [
+        "Head south on Beach Road", "Turn left onto NH 66", "Turn left onto Temple Street", "Arrive at your destination"]
+    # The middle of the trip is read from the main-road layer: full squares only near the two ends.
+    full_squares = [k for k in far["squares"] if not k.startswith("f")]
+    assert any(k.startswith("f") for k in far["squares"]) and len(full_squares) < len(full["squares"])
+    assert "305_40" not in full_squares                               # 76.25 to 76.50 E, mid-route
+    # Two region files, joined where they share the junctions of the way across the border.
+    for key in ("joined", "joinedFull"):
+        j = out[key]
+        assert j["km"] == pytest.approx(full["km"], abs=0.01)
+        assert [Path(f).name for f in j["files"]] == [west.name, east.name]
+        assert j["turns"] == full["turns"]
+    assert out["trip"] == {"files": 2, "km": pytest.approx(full["km"], abs=0.01)}
+    assert out["tripElsewhere"] is None                               # an end with no road file
+    assert out["westOnly"] == "No road near one of the points."
 
 
 # ------------------------------------------------------------------ publishing, planning, serving

@@ -33,6 +33,23 @@ node is found from the index alone. A square, once decompressed:
     u8 road_class[m]                       index into CLASSES
     names                                  JSON list of road names
 
+Main roads for long routes. A route of a few hundred kilometres would otherwise read every street of
+every square along the way (about 1 MB each). So the file also holds a second, much smaller layer:
+motorways, trunk, primary and secondary roads only, in squares of 1 degree, with the stretches between
+main-road junctions joined into one link (cut at the first junction past CHAIN_M, so no link jumps past
+a town). The
+router uses it away from both ends of a route; near the ends it uses every street. The index lists it
+under "far": {"cell_deg": 1, "max_class": 3, "chain_m": ..., "cells": {"ix_iy": [offset, length, nodes]}}.
+A far square has the layout above with two more columns, so its nodes keep their ids from the full
+layer and a route can move between the two at any main-road junction:
+
+    u32 id[n]                              after the four counts: node ids, ascending
+    ...                                    then lat, lon, first_edge ... as above, and after points:
+    i32 to_lat[m], i32 to_lon[m]           where each link ends, before speed / modes / road_class
+
+speed is the average over the joined link. Neighbouring region files share the junctions near their
+border (Geofabrik keeps whole ways), at the same coordinates: the router joins files there.
+
 Data: OpenStreetMap contributors, ODbL. Needs pyosmium and numpy.
 """
 
@@ -56,6 +73,9 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "data" / "sovereign_tiles"
 MAGIC = b"OAROADS1"
 CELL_DEG = 0.25
+FAR_DEG = 1.0        # squares of the main-road layer
+FAR_MAX_CLASS = 3    # motorway, trunk, primary, secondary (and their links)
+CHAIN_M = 5000.0     # longest joined main-road link
 CAR, BIKE, FOOT = 1, 2, 4
 ROUNDABOUT = 8      # not a mode: a flag in the same byte, so older routers simply ignore it
 NO_NAME = 0xFFFFFFFF
@@ -307,6 +327,153 @@ def _cell_blob(g: Dict[str, object], node_ids: np.ndarray, edges: np.ndarray) ->
     return b"".join(parts)
 
 
+def far_layer(g: Dict[str, object], log=print) -> Dict[str, Tuple[List[int], list]]:
+    """The main-road layer: links between main-road junctions, grouped by the 1-degree square of their
+    start. Returns square key -> (nodes, links): every kept junction in the square (also those with no
+    link out, such as the end of a one-way road, so the router knows the main roads stop there) and
+    [(from, to, length_m, seconds_by_car, modes, class, name, points)], where points index the way-point
+    arrays (lat, lon) in order between the two ends, and -1 - node for a joined junction.
+
+    A node is kept when it is not simply a point along one road: it has other than two main-road
+    neighbours, or the road changes name, modes or one-way-ness there. Long stretches are cut at the
+    first junction past CHAIN_M, so that a route never needs to stop in the middle of a link to reach
+    a nearby place."""
+    cls = np.asarray(g["e_cls"], dtype=np.int64)
+    major = np.nonzero(cls <= FAR_MAX_CLASS)[0]
+    e_from, e_to = g["e_from"], np.asarray(g["e_to"], dtype=np.int64)
+    outs: Dict[int, List[int]] = {}
+    ins: Dict[int, List[int]] = {}
+    for e in major.tolist():
+        outs.setdefault(int(e_from[e]), []).append(e)
+        ins.setdefault(int(e_to[e]), []).append(e)
+    names, modes = g["e_name"], g["e_modes"]
+
+    def sig(e: int) -> Tuple[int, int]:
+        return names[e], modes[e]
+
+    def is_chain(v: int) -> bool:
+        o, i = outs.get(v, []), ins.get(v, [])
+        nb = {int(e_to[e]) for e in o} | {int(e_from[e]) for e in i}
+        if len(nb) != 2 or v in nb:
+            return False
+        a, b = sorted(nb)
+        if len(o) == 1 and len(i) == 1:                       # one way through
+            return int(e_from[i[0]]) != int(e_to[o[0]]) and sig(i[0]) == sig(o[0])
+        if len(o) == 2 and len(i) == 2:                       # both ways through
+            fwd = {int(e_to[e]): e for e in o}
+            back = {int(e_from[e]): e for e in i}
+            return set(fwd) == {a, b} == set(back) and sig(back[a]) == sig(fwd[b]) and sig(back[b]) == sig(fwd[a])
+        return False
+
+    nodes = set(outs) | set(ins)
+    kept = {v for v in nodes if not is_chain(v)}
+    # Cut long stretches, and closed loops of plain road with no junction at all.
+    walked: set = set()
+
+    def cut_from(k: int) -> None:
+        for e in outs.get(k, []):
+            prev, v, run = k, int(e_to[e]), g["e_len"][e]
+            while v not in kept and v not in walked:
+                walked.add(v)
+                if run >= CHAIN_M:
+                    kept.add(v)
+                    run = 0.0
+                nxt = [x for x in outs[v] if int(e_to[x]) != prev]
+                if not nxt:
+                    break
+                e = nxt[0]
+                run += g["e_len"][e]
+                prev, v = v, int(e_to[e])
+
+    for k in list(kept):
+        cut_from(k)
+    for v in nodes:
+        if v not in kept and v not in walked:
+            kept.add(v)
+            cut_from(v)
+
+    # Links from every kept node, following plain points to the next kept node.
+    lat, lon = g["node_lat"], g["node_lon"]
+    squares: Dict[str, Tuple[List[int], list]] = {}
+
+    def square_of(v: int) -> Tuple[List[int], list]:
+        key = f"{math.floor(lon[v] / 1e6 / FAR_DEG)}_{math.floor(lat[v] / 1e6 / FAR_DEG)}"
+        return squares.setdefault(key, ([], []))
+
+    for k in sorted(kept):
+        square_of(k)[0].append(k)
+        for e in outs.get(k, []):
+            pts: List[int] = []
+            length = seconds = 0.0
+            prev, cur = k, e
+            while True:
+                (a, b), rev = g["e_pts"][cur]
+                pts.extend(range(b - 1, a - 1, -1) if rev else range(a, b))
+                length += g["e_len"][cur]
+                seconds += g["e_len"][cur] / max(g["e_speed"][cur], 1) * 3.6
+                v = int(e_to[cur])
+                if v in kept:
+                    break
+                pts.append(-1 - v)                            # a joined node: its own position
+                nxt = [x for x in outs[v] if int(e_to[x]) != prev]
+                prev, cur = v, nxt[0]
+            square_of(k)[1].append((k, v, length, seconds, modes[e], int(cls[e]), names[e], pts))
+    log(f"main-road layer: {len(kept):,} junctions, {sum(len(x[1]) for x in squares.values()):,} links "
+        f"(from {len(major):,}), {len(squares)} squares")
+    return squares
+
+
+def _far_blob(g: Dict[str, object], nodes: List[int], links: list) -> bytes:
+    """One square of the main-road layer, as laid out in the module notes, before compression."""
+    links = sorted(links, key=lambda x: x[0])
+    ids = sorted(nodes)
+    pos = {v: i for i, v in enumerate(ids)}
+    n, m = len(ids), len(links)
+    first_edge = np.zeros(n + 1, dtype=np.uint32)
+    for x in links:
+        first_edge[pos[x[0]] + 1] += 1
+    first_edge = np.cumsum(first_edge, dtype=np.uint32)
+    names_local: Dict[int, int] = {}
+    names_out: List[str] = []
+    to = np.empty(m, dtype=np.uint32)
+    to_lat = np.empty(m, dtype=np.int32)
+    to_lon = np.empty(m, dtype=np.int32)
+    length_dm = np.empty(m, dtype=np.uint32)
+    name_col = np.empty(m, dtype=np.uint32)
+    speed = np.empty(m, dtype=np.uint8)
+    modes_col = np.empty(m, dtype=np.uint8)
+    cls = np.empty(m, dtype=np.uint8)
+    first_point = np.zeros(m + 1, dtype=np.uint32)
+    pts: List[int] = []
+    lat, lon, n_lat, n_lon = g["lat"], g["lon"], g["node_lat"], g["node_lon"]
+    for k, (u, v, length, seconds, md, c, nm, p) in enumerate(links):
+        to[k], to_lat[k], to_lon[k] = v, n_lat[v], n_lon[v]
+        length_dm[k] = min(int(round(length * 10)), 0xFFFFFFFF)
+        speed[k] = max(1, min(255, int(round(length / seconds * 3.6)) if seconds > 0 else 1))
+        modes_col[k], cls[k] = md, c
+        if nm == NO_NAME:
+            name_col[k] = NO_NAME
+        else:
+            if nm not in names_local:
+                names_local[nm] = len(names_out)
+                names_out.append(g["names"][nm])
+            name_col[k] = names_local[nm]
+        for i in p:
+            if i < 0:
+                pts.extend((int(n_lat[-1 - i]), int(n_lon[-1 - i])))
+            else:
+                pts.extend((int(lat[i]), int(lon[i])))
+        first_point[k + 1] = len(pts) // 2
+    names_bytes = json.dumps(names_out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ids_a = np.asarray(ids, dtype=np.uint32)
+    parts = [struct.pack("<IIII", n, m, int(first_point[-1]), len(names_bytes)), ids_a.tobytes(),
+             n_lat[ids_a].astype(np.int32).tobytes(), n_lon[ids_a].astype(np.int32).tobytes(),
+             first_edge.tobytes(), to.tobytes(), length_dm.tobytes(), name_col.tobytes(), first_point.tobytes(),
+             np.asarray(pts, dtype=np.int32).tobytes(), to_lat.tobytes(), to_lon.tobytes(),
+             speed.tobytes(), modes_col.tobytes(), cls.tobytes(), names_bytes]
+    return b"".join(parts)
+
+
 def write_file(g: Dict[str, object], out: Path, slug: str, log=print) -> Dict[str, object]:
     n_nodes = len(g["node_lat"])
     ix, iy = g["ix"], g["iy"]
@@ -324,19 +491,25 @@ def write_file(g: Dict[str, object], out: Path, slug: str, log=print) -> Dict[st
         blob = gzip.compress(_cell_blob(g, node_ids, e_order[lo:hi]), compresslevel=9, mtime=0)
         cells[f"{int(ix[s])}_{int(iy[s])}"] = [0, len(blob), s, e - s]
         blobs.append(blob)
+    far_cells: Dict[str, list] = {}
+    for key, (nodes, links) in sorted(far_layer(g, log).items()):
+        blob = gzip.compress(_far_blob(g, nodes, links), compresslevel=9, mtime=0)
+        far_cells[key] = [0, len(blob), len(nodes)]
+        blobs.append(blob)
     lat, lon = g["node_lat"] / 1e6, g["node_lon"] / 1e6
     index = {"version": 1, "region": slug, "cell_deg": CELL_DEG, "classes": CLASSES,
              "modes": {"car": CAR, "bicycle": BIKE, "foot": FOOT}, "flags": {"roundabout": ROUNDABOUT},
              "bounds": [round(float(lon.min()), 5), round(float(lat.min()), 5), round(float(lon.max()), 5), round(float(lat.max()), 5)],
              "nodes": n_nodes, "edges": int(len(g["e_from"])),
              "built": time.strftime("%Y-%m-%d", time.gmtime()),
-             "source": "© OpenStreetMap contributors (ODbL)", "cells": cells}
+             "source": "© OpenStreetMap contributors (ODbL)", "cells": cells,
+             "far": {"cell_deg": FAR_DEG, "max_class": FAR_MAX_CLASS, "chain_m": CHAIN_M, "cells": far_cells}}
     # Offsets depend on the index length, which depends on the offsets: two passes settle it.
     for _ in range(3):
         head = json.dumps(index, separators=(",", ":")).encode("utf-8")
         offset = len(MAGIC) + 4 + len(head)
-        for key, blob in zip(cells, blobs):
-            cells[key][0] = offset
+        for ref, blob in zip(list(cells.values()) + list(far_cells.values()), blobs):
+            ref[0] = offset
             offset += len(blob)
         if len(json.dumps(index, separators=(",", ":")).encode("utf-8")) == len(head):
             break
