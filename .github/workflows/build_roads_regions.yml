@@ -32,8 +32,8 @@ jobs:
     continue-on-error: true
     strategy:
       fail-fast: false
-      # Kind to Geofabrik, like the map builds.
-      max-parallel: 4
+      # Kind to Geofabrik: six downloads at a time.
+      max-parallel: 6
       matrix:
         region: ${{ fromJson(inputs.regions) }}
     steps:

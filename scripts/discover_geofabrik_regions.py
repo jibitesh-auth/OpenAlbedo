@@ -256,6 +256,35 @@ def published_dates(repo_id: str, token: str, kind: str = "map") -> Dict[str, dt
     return out
 
 
+ROADS_VERSION = 2   # road files of an older format lack roundabouts and the main-road layer
+
+
+def roads_versions(repo_id: str, token: str, slugs: Iterable[str], workers: int = 16) -> Dict[str, int]:
+    """slug -> format version of its published road file, from its first 64 bytes (the index starts
+    with "version"). A file that cannot be read is left out: the age rule decides for it."""
+    import re
+    from concurrent.futures import ThreadPoolExecutor
+
+    sess = _session()
+    headers = {"Range": "bytes=0-63"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    def one(slug: str) -> Tuple[str, Optional[int]]:
+        url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/openalbedo-roads-{slug}.bin"
+        try:
+            r = sess.get(url, headers=headers, timeout=30)
+        except requests.RequestException:
+            return slug, None
+        if r.status_code not in (200, 206) or r.content[:8] != b"OAROADS1":
+            return slug, None
+        m = re.search(rb'"version":(\d+)', r.content[12:64])
+        return slug, int(m.group(1)) if m else 0
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return {s: v for s, v in pool.map(one, list(slugs)) if v is not None}
+
+
 def oldest_first(regions: List[Dict[str, str]], dates: Dict[str, dt.datetime], max_age_days: float,
                  now: dt.datetime) -> List[Dict[str, str]]:
     """Regions with no file first, then files older than max_age_days, oldest first."""
@@ -325,7 +354,16 @@ def plan_buildings(mode: str, batch_size: int, chunk: int, chunks: int, max_age_
     # Buildings files always use the full slug, so the short legacy name does not count here.
     dates = {r["slug"]: buildings[r["slug"]] for r in with_map if r["slug"] in buildings}
     now = dt.datetime.now(dt.timezone.utc)
-    return [r["id"] for r in oldest_first(with_map, dates, max_age_days, now)][:batch_size]
+    order = oldest_first(with_map, dates, max_age_days, now)
+    if kind == "roads":
+        # Missing first, then files of an older format (oldest first), then the rest by age.
+        versions = roads_versions(repo, token, dates)
+        old = sorted((r for r in with_map if versions.get(r["slug"], ROADS_VERSION) < ROADS_VERSION),
+                     key=lambda r: dates[r["slug"]])
+        missing = [r for r in with_map if r["slug"] not in dates]
+        first = missing + old
+        order = first + [r for r in order if r not in first]
+    return [r["id"] for r in order][:batch_size]
 
 
 def main():

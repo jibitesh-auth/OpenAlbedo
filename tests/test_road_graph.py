@@ -142,9 +142,14 @@ def test_name_and_number_together():
     assert list(w.names) == ["Cuttack Road (NH 16)", "NH 16 Bypass"]
 
 
-def test_an_empty_file_stops_the_build():
-    with pytest.raises(SystemExit):
+def test_a_region_with_no_roads_gets_an_empty_file(tmp_path, monkeypatch):
+    with pytest.raises(rg.NoRoads):
         rg.build_graph(rg._Ways(), log=lambda *a: None)
+    monkeypatch.setattr(rg, "read_pbf", lambda path, log=print: rg._Ways())
+    rg.main(["--pbf", "x.osm.pbf", "--slug", "australia-oceania-heard-mcdonald", "--out-dir", str(tmp_path)])
+    index, squares = _read(tmp_path / "openalbedo-roads-australia-oceania-heard-mcdonald.bin")
+    assert index["version"] == rg.FORMAT_VERSION and index["nodes"] == 0 and squares == {}
+    pub._validate_artifact(tmp_path / "openalbedo-roads-australia-oceania-heard-mcdonald.bin")
 
 
 # ------------------------------------------------------------------ the browser router
@@ -408,7 +413,29 @@ def test_roads_plan_takes_missing_then_oldest(monkeypatch):
     roads = {"europe-a": now - dt.timedelta(days=20), "europe-b": now - dt.timedelta(days=1)}
     monkeypatch.setattr(dg, "load_regions", lambda sess: regions)
     monkeypatch.setattr(dg, "published_dates", lambda repo, token, kind="map": maps if kind == "map" else roads)
+    monkeypatch.setattr(dg, "roads_versions", lambda repo, token, slugs: {"europe-a": 2, "europe-b": 2})
     assert dg.plan_buildings("update", 10, 0, 1, 14.0, kind="roads") == ["europe/c", "europe/a"]
+    # A file of the older format (no main-road layer) comes right after the missing ones.
+    monkeypatch.setattr(dg, "roads_versions", lambda repo, token, slugs: {"europe-a": 2, "europe-b": 1})
+    assert dg.plan_buildings("update", 10, 0, 1, 14.0, kind="roads") == ["europe/c", "europe/b", "europe/a"]
+
+
+def test_road_file_versions_are_read_from_the_first_bytes(monkeypatch, tmp_path, roads_file):
+    head = roads_file.read_bytes()[:64]
+    old = head.replace(b'"version":2', b'"version":1')
+
+    class Res:
+        def __init__(self, status, content):
+            self.status_code, self.content = status, content
+
+    class Sess:
+        def get(self, url, headers, timeout):
+            assert headers["Range"] == "bytes=0-63" and headers["Authorization"] == "Bearer t"
+            slug = url.rsplit("openalbedo-roads-", 1)[1][:-4]
+            return {"europe-new": Res(206, head), "europe-old": Res(206, old)}.get(slug, Res(404, b""))
+
+    monkeypatch.setattr(dg, "_session", lambda: Sess())
+    assert dg.roads_versions("o/r", "t", ["europe-new", "europe-old", "europe-gone"]) == {"europe-new": 2, "europe-old": 1}
 
 
 def test_workflow_builds_and_publishes_road_files():
@@ -419,6 +446,8 @@ def test_workflow_builds_and_publishes_road_files():
     assert {"roads-0", "roads-1", "roads-2"} <= set(wf["jobs"]["publish-index"]["needs"])
     text = (ROOT / ".github/workflows/build_roads_regions.yml").read_text(encoding="utf-8")
     assert "build_road_graph.py" in text and "--download-only" in text and "openalbedo-roads-" in text
+    plan = wf["jobs"]["plan"]["steps"][-1]["env"]
+    assert "|| '100'" in plan["ROADS_BATCH"]                            # every region new within a week
 
 
 def test_region_road_file_names_and_local_files(tmp_path, monkeypatch):
