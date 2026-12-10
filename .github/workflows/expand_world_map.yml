@@ -62,6 +62,7 @@ on:
         type: boolean
   schedule:
     - cron: "23 4 * * *"   # map update, daily
+    - cron: "23 16 * * *"  # map update again, in case GitHub delays or skips the morning run
     - cron: "17 5 1 * *"   # search data, monthly
 
 concurrency:
@@ -76,7 +77,7 @@ env:
 jobs:
   # ---------------------------------------------------------------- map regions
   plan:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '23 4 * * *' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule != '17 5 1 * *' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -282,7 +283,7 @@ jobs:
 
   # ---------------------------------------------------------------- cleanup
   remove-duplicates:
-    if: ${{ github.event.inputs.remove_duplicates == 'true' || github.event.schedule == '23 4 * * *' }}
+    if: ${{ github.event.inputs.remove_duplicates == 'true' || (github.event_name == 'schedule' && github.event.schedule != '17 5 1 * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
